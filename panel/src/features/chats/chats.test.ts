@@ -121,7 +121,7 @@ it("says before the yes that messages will not be confirmed one by one and a del
 it("says before a chat may wake apps who starts the agent there, and nothing that is not true of this chat", () => {
   const ask = (c: Partial<Chat>, noSend = false) => wakeQuestion(chat({ title: "Склад", ...c }), noSend).text
   const texts = [ask({}), ask({ kind: "bot" }), ask({ kind: "group" }), ask({ kind: "supergroup", username: "sklad" }), ask({ kind: "channel", username: "news" })]
-  for (const text of texts) expect(text).toMatch(/^"Склад": кожне нове повідомлення .* запускатиме агента .*прочитає чат, .*спробувати ним керувати.*витрачає ліміти.*одразу не пише, навіть туди, де ти це дозволив/)
+  for (const text of texts) expect(text).toMatch(/^"Склад": кожне нове повідомлення .* запускатиме агента .*прочитає чат, .*спробувати ним керувати.*витрачає ліміти.*\n\nІншим .*одразу не пише, навіть туди, де ти це дозволив/)
   expect(texts.map((text) => /повідомлення (цієї людини|цього бота|тут від будь-кого, крім тебе,) саме/.exec(text)?.[1])).toEqual(["цієї людини", "цього бота", ...Array(3).fill("тут від будь-кого, крім тебе,")])
   expect(texts.map((text) => [text.includes("запусків буде багато"), text.includes("Група публічна")])).toEqual([[false, false], [false, false], [true, false], [false, true], [true, false]])
   expect(ask({ username: "ivan" })).not.toContain("відкрита")   // of a person it is a name, not a door

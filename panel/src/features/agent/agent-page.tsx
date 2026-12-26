@@ -54,6 +54,7 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
     setAsking(false)
   }
   const busy = account == null ? accounts.fetching : asking
+  const connected = <AppsSection data={apps.data} error={apps.error} busy={apps.isFetching} onRetry={() => void apps.refetch()} />
   const notice = failure && (
     <LoadError title={tr("Could not load the data", "Не вдалося отримати дані")} text={failure.message} onRetry={() => void retry()} busy={busy} />
   )
@@ -62,7 +63,7 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
     <Page title={tr("Agent", "Агент")}
       about={tr("What the agent asks you to allow and what has been changed.", "Що агент просить дозволити і що вже змінено.")}
       action={<RefreshButton onClick={() => void retry()} busy={busy} />}>
-      {accounts.list && !accounts.own ? <NoAccount list={accounts.list} onConnect={onConnect} />
+      {accounts.list && !accounts.own ? <div className="flex flex-col gap-8"><NoAccount list={accounts.list} onConnect={onConnect} />{connected /* what was saved is still open to them */}</div>
         : !data ? notice ?? <div aria-busy className="grid gap-3"><Skeleton className="h-6 w-36" /><Skeleton className="h-40 rounded-xl" /><Skeleton className="mt-3 h-6 w-36" />{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-11 rounded-lg" />)}</div> : (
           <div className="flex flex-col gap-8">
             <section aria-labelledby="agent-requests" className="flex flex-col gap-3">
@@ -85,7 +86,7 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
               {notice /* under the cards: above them it would push the buttons away from the pointer */}
             </section>
             <AnsweredList requests={answered} />
-            <AppsSection data={apps.data} error={apps.error} busy={apps.isFetching} onRetry={() => void apps.refetch()} />
+            {connected}
             <JournalSection journal={data.journal} requests={data.requests} actions={actions} still={rowsStill} />
           </div>
         )}

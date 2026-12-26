@@ -87,8 +87,8 @@ export function wakeQuestion(c: Chat, noSend: boolean): Question {
     text: tr(
       `"${c.title}": every new message ${from} will by itself start the agent of a connected app that has asked for it. It will read the chat, and what is written there may try to steer it. Each start uses up the limits of that app${often}.`,
       `"${c.title}": кожне нове повідомлення ${from} саме запускатиме агента в підключеному застосунку, який про це попросив. Він прочитає чат, а написане там може спробувати ним керувати. Кожен запуск витрачає ліміти застосунку${often}.`)
-      + (noSend ? "" : tr(` Such an app writes nothing to others at once, not even ${where}: you confirm each message.`,
-        ` Іншим такий застосунок одразу не пише, навіть ${where}: кожне повідомлення підтверджуєш ти.`)),
+      + (noSend ? "" : tr(`\n\nSuch an app writes nothing to others at once, not even ${where}: you confirm each message.`,
+        `\n\nІншим такий застосунок одразу не пише, навіть ${where}: кожне повідомлення підтверджуєш ти.`)),
   }
 }
 

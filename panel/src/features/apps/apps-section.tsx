@@ -22,8 +22,8 @@ const LIST = "connected-apps", list = () => document.getElementById(LIST)
 
 export const revokeQuestion = (app: ConnectedApp): Question => ({
   title: tr(`Revoke the access of ${app.host}?`, `Відкликати доступ ${app.host}?`), yes: tr("Revoke", "Відкликати"),
-  text: tr(`"${app.name}" will not see your Telegram from its next call on. You can connect it again from the app itself.`,
-    `"${app.name}" не бачитиме твого Telegram уже з наступного звернення. Підключити знову можна із самого застосунку.`),
+  text: tr(`"${app.name}" will not see your Telegram from its next call on. You can connect it again from the app itself.\n\nIf it has scheduled messages, they will still be sent: cancel them in the journal of changes.`,
+    `"${app.name}" не бачитиме твого Telegram уже з наступного звернення. Підключити знову можна із самого застосунку.\n\nЯкщо він відклав повідомлення, вони все одно підуть: скасуй їх у журналі змін.`),
 })
 
 export function wokenBy({ all, chats }: AppSubscription) {

@@ -22,8 +22,8 @@ export function OpensNames({ opens: { n, chats } }: { opens: OpensList }) {
       className="max-h-[30dvh] min-w-0 overflow-y-auto rounded-md border text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
       <ul className="divide-y">
         {chats.map((c) => (
-          <li key={`${c.account} ${c.id}`} className="flex items-start gap-2 px-3 py-2">
-            <span className="min-w-0 flex-1 wrap-anywhere">{c.title}{c.account && <span className="text-muted-foreground"> ({c.account})</span>}</span>
+          <li key={`${c.account} ${c.id}`} className="flex flex-wrap items-start gap-x-2 gap-y-1 px-3 py-2">
+            <span className="min-w-0 flex-1 basis-40 wrap-anywhere">{c.title}{c.account && <span className="text-muted-foreground"> ({c.account})</span>}</span>
             {c.by_agent && <Badge variant="secondary" className="bg-warning/14 text-warning"><BotIcon />{tr("by the agent", "через агента")}</Badge>}
           </li>
         ))}

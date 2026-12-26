@@ -7,7 +7,9 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { tr } from "@/lib/lang"
 
 export interface Question {
-  title: string; text: string; yes: string; no?: string
+  title: string; yes: string; no?: string
+  /** paragraphs are apart by an empty line */
+  text: string
   /** nothing is lost by the yes: its button is not red */
   calm?: boolean
   /** something more to be done with it unless the owner takes this mark away; the yes tells whether it is there */
@@ -23,7 +25,7 @@ function Body({ question, onYes }: { question: Question | null; onYes: (tick?: b
     <>
       <AlertDialogHeader>
         <AlertDialogTitle>{question?.title}</AlertDialogTitle>
-        <AlertDialogDescription className="wrap-anywhere">{question?.text}</AlertDialogDescription>
+        <AlertDialogDescription className="wrap-anywhere whitespace-pre-line">{question?.text}</AlertDialogDescription>
       </AlertDialogHeader>
       {question?.more}
       {question?.tick && (

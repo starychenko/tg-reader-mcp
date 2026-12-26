@@ -31,8 +31,8 @@ export function foldersOf({ folders, all }: Sight): FolderPick[] {
 export const wouldLose = (chats: Chat[], what: "direct" | "wakes") => chats.filter((c) => c[what] && !c.chosen && c.by_folder == null).length
 
 const byAgent = (n: number) => !n ? "" : tr(
-  ` Look at the marked ones first (${n}): the agent has put them into a folder, unmuted them or taken them out of the archive, so they may be here because of that.`,
-  ` Спершу глянь на позначені (${n}): агент додав їх у папку, увімкнув у них звук або повернув з архіву, тож вони можуть бути тут через це.`)
+  `\n\nLook at the marked ones first (${n}): the agent has put them into a folder, unmuted them or taken them out of the archive, so they may be here because of that.`,
+  `\n\nСпершу глянь на позначені (${n}): агент додав їх у папку, увімкнув у них звук або повернув з архіву, тож вони можуть бути тут через це.`)
 
 export const folderQuestion = (name: string, { n, by_agent }: OpensList): Question => ({
   title: tr(`Show the folder "${name}" to the agent?`, `Показати агентові папку "${name}"?`), yes: tr("Show", "Показати"), calm: true,
@@ -49,9 +49,10 @@ export const onlyQuestion = ({ n, by_agent, scheduled }: OpensList, direct: numb
     `Агент бачитиме ${n} ${plural(n, "чат", "чати", "чатів")}, що ти вже вибрав раніше, а інші - лише коли покажеш.`)
     : tr("Nothing is chosen yet: the agent will see no chat until you show it one.", "Поки нічого не вибрано: агент не бачитиме жодного чату, доки не покажеш."))
     + byAgent(by_agent)
-    + (direct ? tr(` In ${direct} ${plural(direct, "chat", "chats")} that will be hidden it is allowed to write at once.`, ` Йому дозволено писати одразу в чатах, які сховаються: ${direct}.`) : "")
-    + (wakes ? tr(` ${wakes} ${plural(wakes, "chat", "chats")} that will be hidden may wake apps.`, ` Будити застосунки дозволено чатам, які сховаються: ${wakes}.`) : "")
-    + (direct || wakes ? tr(" That permission will be gone, and does not come back with the chat.", " Цей дозвіл зникне і разом з чатом не повернеться.") : ""),
+    + (direct || wakes ? "\n\n" : "")
+    + (direct ? tr(`In ${direct} ${plural(direct, "chat", "chats")} that will be hidden it is allowed to write at once. `, `Йому дозволено писати одразу в чатах, які сховаються: ${direct}. `) : "")
+    + (wakes ? tr(`${wakes} ${plural(wakes, "chat", "chats")} that will be hidden may wake apps. `, `Будити застосунки дозволено чатам, які сховаються: ${wakes}. `) : "")
+    + (direct || wakes ? tr("That permission will be gone, and does not come back with the chat.", "Цей дозвіл зникне і разом з чатом не повернеться.") : ""),
 }, scheduled, IN_HIDDEN)
 
 /** The step hides chats, and nobody has been asked yet of `n` messages that agents have scheduled there. */

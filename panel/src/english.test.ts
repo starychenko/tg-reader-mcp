@@ -207,7 +207,7 @@ it("asks in whole sentences before an app is connected and before it is revoked"
   expect(ukrainian(html)).toEqual([])
   for (const text of ["Any program on this computer can receive the access.", "read all of them, but not those closed to the agent (3)", "in 1 chat at once, in the rest after you have confirmed it",
     "The access goes to another site: <strong", "none is connected yet"]) expect(html).toContain(text)
-  expect(revokeQuestion(APP)).toMatchObject({ title: "Revoke the access of chat.example?", yes: "Revoke" })
+  expect(revokeQuestion(APP)).toMatchObject({ title: "Revoke the access of chat.example?", yes: "Revoke", text: expect.stringMatching(/from the app itself\.\n\nIf it has scheduled messages, they will still be sent/) as string })
   expect(APP.subscriptions.map(wokenBy)).toEqual([
     'Woken by every chat that you let wake apps, now 2: "Team" (Work), "Team" (Shop)', 'Woken by "Team" (Work), "Team" (Shop)',
     "No chat wakes it now: you allow that in the menu next to a chat", "The chat it has asked about wakes no app any more",
@@ -261,7 +261,7 @@ it("tells of a chat in whole sentences", () => {
 
 it("says in whole sentences what a chat that wakes apps means, and that hiding it takes that back", () => {
   const start = (who: string, often = "") => `"Team": every new message ${who} will by itself start the agent of a connected app that has asked for it. It will read the chat, and what is written there may try to steer it. Each start uses up the limits of that app${often}.`
-  const writes = " Such an app writes nothing to others at once, not even"
+  const writes = "\n\nSuch an app writes nothing to others at once, not even"
   expect(wakeQuestion(CHAT, false)).toMatchObject({ title: "Let this chat wake apps?", yes: "Allow",
     text: `${start("here from anybody but you", ", and if much is written here, there will be many starts")}${writes} where you have allowed it: you confirm each message.` })
   expect(wakeQuestion({ ...CHAT, kind: "user", direct: true }, false).text).toBe(`${start("from this person")}${writes} here, though you have allowed it: you confirm each message.`)

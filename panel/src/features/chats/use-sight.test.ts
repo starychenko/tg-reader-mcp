@@ -93,7 +93,7 @@ it("asks of the scheduled messages in the question of the mode, once for both", 
   opens = { ...SOME, scheduled: 3 }; ahead = 3
   ask.mockResolvedValue(false)
   await now().take({ folder: null, on: true })
-  expect(asked()).toEqual([expect.objectContaining({ title: "Показувати агентові лише вибране?", more: "names: 2", tick: "Скасувати відкладені повідомлення", text: expect.stringMatching(/^Агент бачитиме 2 чати.*не надіслано: 3\./) as string })])
+  expect(asked()).toEqual([expect.objectContaining({ title: "Показувати агентові лише вибране?", more: "names: 2", tick: "Скасувати відкладені повідомлення", text: expect.stringMatching(/^Агент бачитиме 2 чати[^]*\n\n.*не надіслано: 3\./) as string })])
   expect(done()).toEqual(['/api/sight?account=1 {"only":true,"cancel":false}'])
   // nothing else to ask of
   ask.mockClear(); sent = []; opens = { ...NONE, scheduled: 1 }
@@ -125,7 +125,7 @@ it("asks before the mode is turned on when something is chosen in any account, o
   ask.mockResolvedValue(null)
   await now([], accounts("Робочий", "Крамниця")).take({ folder: null, on: true })
   expect(sent).toEqual(["/api/chats?account=2", "/api/sight/opens?account=1", "/api/sight/opens?account=2"])
-  expect(asked()[0]).toMatchObject({ more: "names: 4", text: expect.stringMatching(/позначені \(2\).*не надіслано: 2\./) as string })
+  expect(asked()[0]).toMatchObject({ more: "names: 4", text: expect.stringMatching(/позначені \(2\).*\n\n.*не надіслано: 2\./) as string })
   opens = NONE; others = [chat({ direct: true })]
   await now([chat({ direct: true })], accounts("Робочий", "Крамниця")).take({ folder: null, on: true })
   expect(asked()[1]!.text).toMatch(/сховаються: 2/)

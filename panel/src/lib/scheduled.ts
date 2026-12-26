@@ -13,7 +13,7 @@ export const withAhead = (question: Question, n: number, where = ""): Question =
   // "these" would be far from what it is about, below the names of chats
   tick: question.text ? tr("Cancel the scheduled messages", "Скасувати відкладені повідомлення") : tr("Cancel these messages", "Скасувати ці повідомлення"),
   text: [question.text, tr(`Agents have scheduled messages${where}, not sent yet: ${n}. Unless they are cancelled, Telegram will send them at their time.`,
-    `Агенти відклали повідомлення${where}, ще не надіслано: ${n}. Якщо їх не скасувати, Telegram надішле їх у призначений час.`)].filter(Boolean).join(" "),
+    `Агенти відклали повідомлення${where}, ще не надіслано: ${n}. Якщо їх не скасувати, Telegram надішле їх у призначений час.`)].filter(Boolean).join("\n\n"),
 }
 export const inChat = (title: string) => tr(` in "${title}"`, ` в чат "${title}"`)
 export const IN_HIDDEN = tr(" in the chats that will be hidden", " у чати, які сховаються")

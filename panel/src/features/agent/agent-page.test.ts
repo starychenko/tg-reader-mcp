@@ -9,7 +9,8 @@ vi.mock("@/components/page", () => ({ Page: ({ children }: { children: ReactNode
 vi.mock("@/hooks/use-returns", () => ({ useReturns: () => page.returns }))
 vi.mock("@/hooks/use-settled", () => ({ useSettled: (what: string) => (page.settled[page.at++ % 2] ??= what) === what }))   // of the cards, then of the rows
 vi.mock("@/hooks/use-answer", () => ({ useAnswer: () => ({ data: page.apps && { apps: page.apps }, error: null }) }))
-vi.mock("@/features/apps/apps-section", () => ({ AppsSection: () => null }))
+vi.mock("@/features/apps/apps-section", () => ({ AppsSection: () => "the apps" }))
+vi.mock("@/features/accounts/no-account", () => ({ NoAccount: () => "no account, " }))
 vi.mock("./journal-section", () => ({ JournalSection: ({ still }: { still: boolean }) => { page.rows.push(still); return null } }))
 vi.mock("./use-agent-actions", () => ({ useAgentActions: () => ({ answering: new Set() }) }))
 vi.mock("./use-agent", () => ({ useAgent: () => ({ data: { requests: [{ id: 7, status: "waiting", result: "", at: new Date().toISOString() }], journal: [] }, error: null }) }))
@@ -24,6 +25,10 @@ it("takes no yes right after another window over the page has closed", () => {
   expect(draw()).toBe(false)
   page.returns++
   expect(draw()).toBe(true)
+})
+
+it("shows the connected apps without any account too: they can still read what was saved", () => {
+  expect(renderToStaticMarkup(createElement(AgentPage, { accounts: { current: null, own: false, list: [] } as never, onConnect: () => {} }))).toMatch(/no account, the apps/)
 })
 
 it("takes no press in the journal right after the apps above it have grown or shrunk", () => {
