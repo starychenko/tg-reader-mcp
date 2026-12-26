@@ -5,6 +5,7 @@ for the site of the app (nothing goes outside).
 """
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
@@ -13,7 +14,7 @@ import sys
 import tempfile
 from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 OWNER, PW = os.environ["DATABASE_URL"], "itApp1234567890ab"
@@ -438,9 +439,21 @@ async def trouble(way: Way, pool) -> None:
         assert len(looked) == 2, looked
 
 
+async def locked_out() -> None:
+    """An .env of an older version has no password for the courier: the log names it, and does not blame the database."""
+    said = []
+    for error in (asyncpg.InvalidPasswordError("x"), ConnectionRefusedError()):
+        job = AsyncMock(side_effect=error)
+        with patch.object(courier.log, "warning", lambda text, *a: said.append(text % a)), \
+                patch.object(courier.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError)), contextlib.suppress(asyncio.CancelledError):
+            await courier._again(job, None, 1)
+    assert "COURIER_DB_PASSWORD" in said[0] and "away" not in said[0] and "away" in said[1] and len(said) == 2, said
+
+
 async def main() -> None:
     words()
     await way_out()
+    await locked_out()
     # before there is anything: the courier waits for the collector to make its role, as after `docker compose up`
     with patch.object(courier, "fetch", lambda url: site(url)):
         bringing = asyncio.create_task(courier.run_courier(0.05))

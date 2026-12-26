@@ -238,6 +238,9 @@ async def _again(job, pool, every: float) -> None:
         try:
             if not await job(pool):
                 await asyncio.sleep(every)
+        except asyncpg.InvalidPasswordError:   # also for a moment at the first start: see min_size=0 below
+            log.warning("courier_app cannot log in: is COURIER_DB_PASSWORD set for the collector and the courier?")
+            await asyncio.sleep(max(every, 10))
         except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as e:
             log.warning("the database is away (%s)", type(e).__name__)
             await asyncio.sleep(max(every, 10))
