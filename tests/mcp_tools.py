@@ -977,9 +977,11 @@ async def settings_by_agent(pool) -> None:
     assert "poll_sec: 120 -> 240" in r and "text_retention_days: 365 -> 200" in r and "підтвердж" in r, r
     assert await kept("poll_sec") == 240 and await kept("text_retention_days") is None
     [ask] = await pool.fetch("SELECT id, kind, status, payload FROM requests")
-    assert tuple(ask)[1:3] == ("setting", "waiting") and "Текст повідомлень" in confirm.text(ask) and "365 -> 200" in confirm.text(ask) and f"запит #{ask['id']}" in r, tuple(ask)
+    assert tuple(ask)[1:3] == ("setting", "waiting") and "Текст повідомлень" in confirm.text(ask) and "365 -> 200" in confirm.text(ask) and f"запит r{ask['id']}." in r, tuple(ask)
     assert "Ще не зроблено" in r
-    assert f"запит #{ask['id']}" in await M.changes() and "чекає" in await M.changes()
+    assert f"запит r{ask['id']} " in await M.changes() and "чекає" in await M.changes()
+    # it is not a change of that number: undone would be another thing
+    assert "change_message (delete)" in await failure(M.undo_change(f"r{ask['id']}")) and "немає" in await failure(M.undo_change("#999999"))
     await M.change_settings({"text_retention_days": 200})   # the same once more is the same request
     assert await pool.fetchval("SELECT count(*) FROM requests") == 1
     async with pool.acquire() as con, con.transaction():
@@ -1066,7 +1068,7 @@ async def forgotten(pool) -> None:
     r = await M.delete_saved(FILES)
     [ask] = await pool.fetch("SELECT id, kind, chat_id, payload FROM requests")
     n = await pool.fetchval("SELECT count(*) FROM messages WHERE chat_id = $1", FILES)
-    assert tuple(ask)[1:3] == ("purge", FILES) and "Файли" in confirm.text(ask) and f"повідомлень {n}," in confirm.text(ask) and f"#{ask['id']}" in r, r
+    assert tuple(ask)[1:3] == ("purge", FILES) and "Файли" in confirm.text(ask) and f"повідомлень {n}," in confirm.text(ask) and f"запит r{ask['id']}." in r, r
     assert await pool.fetchval("SELECT count(*) FROM purge_requests") == 0
     async with pool.acquire() as con, con.transaction():
         assert await confirm.decide(con, ask["id"], True, "bot") == "done"
@@ -1216,7 +1218,9 @@ async def writing(pool) -> None:
             await pool.execute("UPDATE requests SET status = $2, result = $3 WHERE id = $1", n, status, result)
             r = await M.stands(pool, n)
             assert r.startswith(words) or words == "виконується" and words in r, r
-            assert result in r and lang.ANSWER_AT not in r and f"#{n}" in r, r
+            assert result in r and lang.ANSWER_AT not in r and f" r{n}" in r and ("change_message з delete" in r) is (status == "done"), r
+        await pool.execute("UPDATE requests SET status = 'done', payload = $2 WHERE id = $1", second, json.dumps({"at": "2027-01-01T10:00:00+00:00"}))
+        assert "change_scheduled з cancel" in await M.stands(pool, second)
         # where he lets agents write at once nobody is asked, but for a deletion
         await pool.execute("DELETE FROM requests")
         await permits.allow(pool, CHAT, "", True)

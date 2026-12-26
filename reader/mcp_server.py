@@ -3206,16 +3206,22 @@ async def answered(pool, request_id: int) -> str:
 
 
 async def stands(pool, request_id: int) -> str:
+    """r9, not #9: that is a change, and undo_change would take back another thing."""
     status, how = await confirm.outcome(pool, request_id)
     if status == "waiting":
-        return tr(f"Not done yet: it needs the owner's confirmation, request #{request_id}. {ANSWER_AT}. How it ended: changes",
-                  f"Ще не зроблено: потрібне підтвердження власника, запит #{request_id}. {ANSWER_AT}. Чим закінчилось: changes")
+        return tr(f"Not done yet: it needs the owner's confirmation, request r{request_id}. {ANSWER_AT}. How it ended: changes",
+                  f"Ще не зроблено: потрібне підтвердження власника, запит r{request_id}. {ANSWER_AT}. Чим закінчилось: changes")
     if status == "approved":
-        return tr(f"The owner has confirmed request #{request_id}, it is being done. How it ended: changes",
-                  f"Власник підтвердив запит #{request_id}, він виконується. Чим закінчилось: changes")
+        return tr(f"The owner has confirmed request r{request_id}, it is being done. How it ended: changes",
+                  f"Власник підтвердив запит r{request_id}, він виконується. Чим закінчилось: changes")
     if status == "done":
-        return tr(f"Done, the owner has confirmed it (request #{request_id}): {how}", f"Зроблено, власник підтвердив (запит #{request_id}): {how}")
-    return tr(f"Not done, request #{request_id}: {how}", f"Не зроблено, запит #{request_id}: {how}")
+        r = await pool.fetchrow("SELECT kind, payload FROM requests WHERE id = $1", request_id)
+        back = ""
+        if r and r["kind"] in ("send", "forward"):
+            tool, by = ("change_scheduled", "cancel") if json.loads(r["payload"]).get("at") else ("change_message", "delete")
+            back = tr(f". To take it back: {tool} with {by}, not undo_change", f". Забрати назад: {tool} з {by}, не undo_change")
+        return tr(f"Done, the owner has confirmed it (request r{request_id}): {how}{back}", f"Зроблено, власник підтвердив (запит r{request_id}): {how}{back}")
+    return tr(f"Not done, request r{request_id}: {how}", f"Не зроблено, запит r{request_id}: {how}")
 
 
 @tool(READ, "user", title=("What agents changed", "Що змінили агенти"),
@@ -3227,7 +3233,7 @@ async def changes(limit: int = 20) -> str:
     asked = await (await user_db()).fetch(
         f"SELECT id, at, kind, payload, status, result, NOT ({confirm.OPEN}) AS late FROM requests WHERE at > now() - interval '7 days' "
         f"AND {REQUESTS_SEEN} ORDER BY id DESC LIMIT 20")
-    out = [mask(tr(f"request #{r['id']}", f"запит #{r['id']}") + f" {local(r['at'])} | {short(one_line(confirm.text(r)), 300)} | "
+    out = [mask(tr(f"request r{r['id']}", f"запит r{r['id']}") + f" {local(r['at'])} | {short(one_line(confirm.text(r)), 300)} | "
                 + one_line(confirm.shown(r["status"], r["late"], r["result"]))) for r in asked]
     rows = await (await user_db()).fetch(
         "SELECT id, at, text, kind, undone_at FROM audit a WHERE made_by = 'agent' AND (kind IS NOT NULL OR chat_id IS NOT NULL AND ref IS NULL AND text LIKE 'Telegram, %') "
@@ -3242,10 +3248,15 @@ async def changes(limit: int = 20) -> str:
 @tool(UNDOES, "user", title=("Undo a change", "Скасувати зміну"),
       uk="""Скасувати одну зміну зі списку changes: повертається те, що було до неї. Додане рішення стає скасованим, а надіслане в
     Telegram повідомлення видаляється для всіх. Лише коли власник попросив про це в розмові.""")
-async def undo_change(change_id: int) -> str:
+async def undo_change(change_id: int | str) -> str:
     """Undo one change of the list that changes gives: what was there before comes back. A decision that was added becomes
     cancelled, a message that was sent in Telegram is deleted for everybody. Only when the owner has asked for it in the conversation."""
-    pool = await user_db()
+    if not (n := re.fullmatch(r"\s*#?(\d{1,18})\s*", str(change_id))):
+        raise ValueError(tr("change_id: the number after # in changes is needed. r... is a request: what the owner has confirmed is taken back with "
+                            "change_message (delete) or change_scheduled (cancel)",
+                            "change_id: потрібен номер після # у changes. r... - це запит: підтверджене власником забирають назад через "
+                            "change_message (delete) або change_scheduled (cancel)"))
+    change_id, pool = int(n[1]), await user_db()
     # a decision tells whose chat it is from, and is itself the user's
     whose = await pool.fetchval("SELECT account_id FROM audit WHERE id = $1 AND kind IS NOT NULL AND kind <> 'decision'", change_id)
     if whose is not None:   # its tables are the account's
