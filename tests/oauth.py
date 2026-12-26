@@ -12,6 +12,7 @@ import os
 import socket
 import sys
 import tempfile
+import time
 from datetime import date
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
@@ -458,6 +459,12 @@ async def trouble(way: Way, pool) -> None:
         with patch.object(oauth, "LOOK", 0):
             await way.call("tga_" + "m" * 43)
         assert len(looked) == 5, looked
+    # what is over does not stay in memory, though nobody comes with it any more
+    now = time.monotonic()
+    oauth._known.update({b"over": now - 1, b"alive": now + 60})
+    new = (await way.refresh((await way.exchange(await way.code())).json()["refresh_token"])).json()["access_token"]
+    assert b"over" not in oauth._known and {b"alive", oauth._hash(new)} <= oauth._known.keys() and max(oauth._known.values()) <= time.monotonic() + 3600, oauth._known
+    del oauth._known[b"alive"]
 
 
 async def locked_out() -> None:

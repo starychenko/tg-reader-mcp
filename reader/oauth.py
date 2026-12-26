@@ -184,16 +184,25 @@ async def issue(con, grant: int) -> dict:
         out[kind] = prefix + secrets.token_urlsafe(32)
         await con.execute("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
                           _hash(out[kind]), grant, kind, lives.total_seconds())   # days would be an hour longer or shorter over a change of the clocks
-    _known.add(_hash(out["access"]))   # the app comes with it at once
+    _keep([_hash(out["access"])])   # the app comes with it at once
     await con.execute("UPDATE core.app_grants SET used_at = now() WHERE id = $1", grant)
     await con.execute("DELETE FROM core.app_tokens WHERE grant_id = $1 AND expires_at <= now()", grant)
     await con.execute("DELETE FROM core.app_grants g WHERE NOT EXISTS (SELECT 1 FROM core.app_tokens WHERE grant_id = g.id AND expires_at > now())")
     return {"access_token": out["access"], "token_type": "Bearer", "expires_in": int(ACCESS.total_seconds()), "refresh_token": out["refresh"]}
 
 
-_known: set[bytes] = set()   # hashes of the access tokens there are, and of some that are over by now
+_known: dict[bytes, float] = {}   # hashes of the access tokens there are, each with the time after which it is surely over
 _looked = float("-inf")
 _one = asyncio.Lock()
+
+
+def _keep(keys: list[bytes]) -> None:
+    """The only place where _known grows, so what is over goes away here. The rest stays, also what the database has not told of: a token
+    given at this very moment is not there yet."""
+    now = time.monotonic()
+    for key in [k for k, over in _known.items() if over <= now]:
+        del _known[key]
+    _known.update(dict.fromkeys(keys, now + ACCESS.total_seconds()))
 
 
 async def _ours(con, key: bytes) -> bool:
@@ -204,8 +213,8 @@ async def _ours(con, key: bytes) -> bool:
         return True
     async with _one:
         if key not in _known and time.monotonic() - _looked >= LOOK:   # those given by the process before this one
-            _known.update(r["hash"] for r in await con.fetch(
-                "SELECT t.hash FROM core.app_tokens t JOIN core.app_grants g ON g.id = t.grant_id WHERE t.kind = 'access' AND t.expires_at > now() AND g.resource = $1", RESOURCE))
+            _keep([r["hash"] for r in await con.fetch(
+                "SELECT t.hash FROM core.app_tokens t JOIN core.app_grants g ON g.id = t.grant_id WHERE t.kind = 'access' AND t.expires_at > now() AND g.resource = $1", RESOURCE)])
             _looked = time.monotonic()   # not if the database is away: then nobody is refused
     return key in _known
 
@@ -218,7 +227,7 @@ async def app_of(con, token: str) -> int | None:
     row = await con.fetchrow("SELECT g.id, g.used_at < now() - interval '5 minutes' AS stale FROM core.app_tokens t JOIN core.app_grants g ON g.id = t.grant_id "
                              "WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND g.resource = $2", key, RESOURCE)
     if row is None:
-        _known.discard(key)
+        _known.pop(key, None)
         return None
     if row["stale"]:
         await con.execute("UPDATE core.app_grants SET used_at = now() WHERE id = $1", row["id"])
