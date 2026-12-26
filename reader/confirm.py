@@ -57,7 +57,7 @@ def _fits(kind: str, p: dict) -> None:
         if len(there) < len(outgoing.FILE):
             raise ValueError
         outgoing.fits(p)
-    elif "path" in p:
+    if "path" in p and not (there and cfg.lite):   # there is no such folder on a server
         raise ValueError
 
 

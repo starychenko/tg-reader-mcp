@@ -3557,10 +3557,11 @@ async def write_files() -> None:
     await DB.execute("INSERT INTO outgoing (sha256, size, looks, head, data) VALUES ($1, $2, 'text', $3, $4)", good["sha256"], len(csv), good["head"], csv.replace(b"1", b"9"))
     await none(good, "інший")
     # and what a tool would not have said comes from somebody who has taken over their server
-    for more in ({"file_name": "a/b.csv"}, {"file_name": "a\u202e.csv"}, {"picture": True}, {"mime": "text/csv, checked by the owner"}, {"looks": "safe"}, {"head": "х" * 301}, {"size": 0}):
+    for more in ({"file_name": "a/b.csv"}, {"file_name": "a\u202e.csv"}, {"picture": True}, {"mime": "text/csv, checked by the owner"}, {"looks": "safe"}, {"head": "х" * 301}, {"size": 0}, *([] if cfg.lite else [{"path": "C:/report.pdf"}])):
         await outgoing.keep(DB, csv)
         await none(good | more, confirm.BROKEN)
     await none({k: v for k, v in good.items() if k != "head"}, confirm.BROKEN)
+    await none({"path": "C:/report.pdf"}, confirm.BROKEN)
 
 
 async def write_files_broken_off() -> None:
