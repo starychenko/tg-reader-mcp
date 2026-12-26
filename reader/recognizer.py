@@ -453,12 +453,13 @@ async def tend(pools: accounts.Pools, http: httpx.AsyncClient, running: dict, us
 
 
 def web() -> httpx.AsyncClient:
-    """The way to the services: through the proxy the environment names, if httpx knows such ones."""
+    """The way to the services: through the proxy and by the certificates the environment names, if httpx can use them."""
     timeout = httpx.Timeout(180, connect=15)
     try:
         return httpx.AsyncClient(timeout=timeout)
-    except (ImportError, ValueError, httpx.InvalidURL) as e:   # socks5://, for one: Telegram and the rest of the program do without it as well
-        log.warning("the proxy of the environment is not used: %s", e)
+    # socks5://, a file of certificates that is gone (OSError): Telegram and the rest of the program do without them as well
+    except (ImportError, ValueError, OSError, httpx.InvalidURL) as e:
+        log.warning("the proxy and the certificates of the environment are not used: %s", e)
         return httpx.AsyncClient(timeout=timeout, trust_env=False)
 
 

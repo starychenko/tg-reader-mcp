@@ -1212,12 +1212,13 @@ async def voice_command() -> None:
 
 
 async def voice_needs_no_more() -> None:
-    """Neither the library for photos, which this edition does not install, nor a proxy that httpx knows."""
+    """Neither the library for photos, which this edition does not install, nor a proxy and certificates that httpx can use."""
     code = "import sys; sys.modules['anthropic'] = None; from reader.lite import home; home.load(); import reader.lite.reading, reader.recognizer as r; print(r.KINDS)"
     done = await asyncio.to_thread(subprocess.run, [sys.executable, "-c", code], cwd=HERE.parent.parent, capture_output=True, text=True)
     assert done.returncode == 0 and "('voice',)" in done.stdout, done.stderr
-    for proxy in ("socks5://127.0.0.1:1", "foo://127.0.0.1:1", "http://[::1"):
-        with patch.dict(os.environ, {"ALL_PROXY": proxy}):
+    for name, value in (("ALL_PROXY", "socks5://127.0.0.1:1"), ("ALL_PROXY", "foo://127.0.0.1:1"), ("ALL_PROXY", "http://[::1"),
+                        ("SSL_CERT_FILE", "/gone.pem"), ("SSL_CERT_FILE", str(HERE))):
+        with patch.dict(os.environ, {name: value}):
             await recognizer.web().aclose()
 
 
