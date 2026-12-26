@@ -18,6 +18,8 @@ OPENING = tr("with the command tg-reader-mcp open in a terminal", "команд�
     tr("in the panel", "в панелі")
 CLOSING = tr("with the command tg-reader-mcp close in a terminal", "командою tg-reader-mcp close у терміналі") if cfg.lite else \
     tr("in the panel", "у панелі")
+CHOOSING = tr("with the command tg-reader-mcp choose in a terminal", "командою tg-reader-mcp choose у терміналі") if cfg.lite else \
+    tr("in the panel", "у панелі")
 ANSWER_AT = tr("The owner answers with the command tg-reader-mcp approve in a terminal", "Власник відповідає командою tg-reader-mcp approve у терміналі") if cfg.lite else \
     tr("The bot has told the owner of it; they answer in the panel, on its page for the agent", "Бот сказав про це власнику; відповідає він в адмінці, на сторінці \"Агент\"")
 ALLOWING = tr("with the commands tg-reader-mcp writes and allow in a terminal", "командами tg-reader-mcp writes і allow у терміналі") if cfg.lite else \

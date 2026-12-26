@@ -188,7 +188,7 @@ async def apply_user_views(con: asyncpg.Connection, user_id: int) -> None:
     # the log keeps what was asked before the mode was on, chats by name too, and does not know which chat it was
     said = {c: f"CASE WHEN NOT EXISTS (SELECT 1 FROM {usr}.chosen_only) THEN {c} END AS {c}" for c in ("args", "head", "tail", "error")}
     views["v_tool_calls"] = "SELECT id, at, tool, {args}, ms, chars, {head}, {tail}, {error} FROM ".format(**said) + f"{usr}.tool_calls"
-    chosen = " UNION ALL ".join(f"SELECT {i} AS acc, id FROM {acc}.chosen_now {on.format(i)}" for i, acc in accs) \
+    chosen = " UNION ALL ".join(f"SELECT acc, id FROM {acc}.chosen_now {on.format(i)}" for i, acc in accs) \
         or "SELECT 0 AS acc, 0::bigint AS id WHERE false"
     await con.execute("DROP VIEW IF EXISTS " + ", ".join(f"{usr}.{v}" for v in (*SHARED_VIEWS, *USER_VIEWS, "chosen_now")))
     # not one of the views of the agent: only visible() reads it. acc, not account_id: that one would hide the caller's own column

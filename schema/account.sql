@@ -240,14 +240,15 @@ DELETE FROM doc_files WHERE error IS NULL AND kind IN ('excel', 'csv') AND jsonb
 DELETE FROM doc_files WHERE error LIKE 'старий Excel (.xls) не читається: Can''t find workbook%'
     OR error LIKE 'не вдалося розібрати (%). Схоже, файл захищений паролем.';
 
--- the chosen chats of now, for schema.visible(). A group and the supergroup it became are one chat
+-- the chosen chats of now, for schema.visible(); acc: this account. A group and the supergroup it became are one chat. CASE: a
+-- condition of a query comes down to every row of state, and most of the values there are no numbers
 CREATE OR REPLACE VIEW chosen_now AS
     WITH own AS (
         SELECT chat_id AS id FROM chosen_chats UNION
         SELECT d.id FROM dialogs d WHERE EXISTS (SELECT 1 FROM unnest(d.folders) AS f JOIN chosen_folders c ON lower(c.name) = lower(f)))
-    SELECT id FROM own UNION
-    SELECT s.value::bigint FROM state s JOIN own ON s.key = 'migrated:' || own.id UNION
-    SELECT substr(s.key, 10)::bigint FROM state s JOIN own ON s.key LIKE 'migrated:%' AND s.value = own.id::text;
+    SELECT substr('{acc}', 5)::int AS acc, id FROM own UNION
+    SELECT substr('{acc}', 5)::int, CASE WHEN s.key LIKE 'migrated:%' THEN s.value::bigint END FROM state s JOIN own ON s.key = 'migrated:' || own.id UNION
+    SELECT substr('{acc}', 5)::int, CASE WHEN s.key LIKE 'migrated:%' THEN substr(s.key, 10)::bigint END FROM state s JOIN own ON s.key LIKE 'migrated:%' AND s.value = own.id::text;
 
 -- the saved chats an agent may read. A chat closed to it is out at once, before the collector hears of it.
 -- An array, not a join: closed_chats is too short to be ever analyzed, and by its guess of the size of it the planner takes
@@ -290,7 +291,7 @@ CREATE VIEW v_directory WITH (security_barrier) AS
         HAVING count(*) = 1) p ON NOT EXISTS (SELECT 1 FROM directory o WHERE o.person_id = p.id);
 CREATE OR REPLACE VIEW v_decisions WITH (security_barrier) AS
     SELECT id, decided_on, topic, text, who, chat_id, msg_id, status, note, created_at FROM decisions
-    WHERE chat_id IS NULL OR {visible:chat_id};
+    WHERE chat_id IS NULL OR {visible:chat_id,account_id};
 CREATE OR REPLACE VIEW v_files WITH (security_barrier) AS
     SELECT f.chat_id, c.title AS chat, f.msg_id, m.date, m.sender_name, f.name, f.kind, f.sheets, f.rows, f.cut,
            f.notes, f.error

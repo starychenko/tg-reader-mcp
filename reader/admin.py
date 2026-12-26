@@ -691,7 +691,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 return web.json_response({"error": "такої домовленості немає, онови сторінку"}, status=404)
             said = {"active": "повернуто", "replaced": "замінено", "cancelled": "скасовано"}.get(new.get("status"), "виправлено")
             await journal.change(con, HERE + f'рішення #{n} "{was["topic"][:60]}": {said}' + (f', {new["text"]}' if "text" in new else ""),
-                                 "decision", n, {**was, **new}, owner=True)
+                                 "decision", n, {**was, **new}, account_id=await con.fetchval("SELECT account_id FROM decisions WHERE id = $1", n),
+                                 owner=True)
         return web.json_response({"ok": True})
 
     async def get_accounts(request: web.Request):
