@@ -414,6 +414,7 @@ async def cmd_voice(args) -> None:
                 # what was said of the last source: the queue will say its own
                 await con.execute("DELETE FROM state WHERE key IN ('hear:until', 'recognizer')")
                 if new["stt_on"]:
+                    await con.execute("DELETE FROM recognition WHERE status = 'error'")   # too long without Premium, for one: tried anew
                     by = settings.STT[model][0] + (tr(f", up to {hours} h a month", f", до {hours} год на місяць") if key else "")
                     await journal.told(con, tr(f"voice messages as text: {by}", f"голосові як текст: {by}"), owner=True)
                 elif c.stt_on:

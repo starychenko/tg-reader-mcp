@@ -1181,8 +1181,13 @@ async def voice_command() -> None:
                 words += answers
                 assert why in await refused("groq") and await now() == untouched, (why, said)
             said.clear()
+            await voices(pool, 1, 2)
+            await pool.execute("INSERT INTO recognition (chat_id, msg_id, status, model, tries) VALUES ($1, 1, 'error', 'telegram/premium', 3), "
+                               "($1, 2, 'done', 'telegram/premium', 1)", TEAM)
             words += ["y", good]
             await voice("groq", 2)
+            # what the last source could not do is for this one to do
+            assert [r["status"] for r in await pool.fetch("SELECT status FROM recognition")] == ["done"]
             assert await now() == (True, "groq", 2, [("groq", good, "gggg", "ok")]) and not words
             asked = next(s for s in said if "will leave this computer for Groq" in s)
             assert "0.11 $ an hour, up to 2 h a month, about 0.22 $" in asked and str(home.DATABASE) in asked, asked
