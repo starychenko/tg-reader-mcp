@@ -1,0 +1,9 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.starychenko/tg-reader-mcp",
+  "title": "Unofficial Telegram MCP",
+  "description": "Unofficial Telegram MCP: search, summaries and tables from your own Telegram for an AI agent",
+  "repository": {"url": "https://github.com/starychenko/tg-reader-mcp", "source": "github"},
+  "version": "1.2.0",
+  "packages": [{"registryType": "pypi", "identifier": "tg-reader-mcp", "version": "1.2.0", "transport": {"type": "stdio"}}]
+}
