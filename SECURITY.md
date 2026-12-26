@@ -17,7 +17,7 @@ Everything that breaks one of these promises:
 - nothing is written to Telegram until the owner turns writing on, and on the level `self` nothing that anybody else could see;
 - no message, forward, edit or reaction reaches other people without the owner's own yes to exactly that, except in the chats the owner has
   chosen for writing at once, whatever the agent asks for and whatever a message or file says; a deletion waits for that yes in every chat,
-  except of what an agent has sent itself in such a chat (`undo_change`);
+  except of what an agent has sent or scheduled itself in such a chat (`undo_change`, `change_scheduled`);
 - an agent cannot raise the level of writing, choose a chat for writing at once, open a closed one or answer a request, by any tool;
 - what the owner reads before their yes is all that will be done;
 - a chat closed to the agent, a chat with login codes or bot tokens, and a deleted message do not reach the agent by any tool;
@@ -43,6 +43,8 @@ These are not vulnerabilities; they are written down so that you can decide for 
 - **In the chats you have chosen for writing at once nobody is asked.** The server cannot know whether you have asked the agent for a message
   there: it sees only the call of the tool. The rule "never on your own initiative" is an instruction to a model, not a wall, and a message
   that deceives the agent can make it write there. What was sent is in the journal and comes to you from the bot; read marks cannot be undone.
+- **A scheduled message is sent by Telegram itself**, whatever has changed here since. When you take writing away, close or hide a chat, you are told
+  how many are still to go, and they are cancelled unless you say to leave them; that needs the collector connected before their time.
 - **An agent repeats what it reads.** The server cannot stop an agent from passing text of an open chat on through its other
   tools. Close the chats that must never leave.
 - **Masking of passwords and tokens in answers** is a guard against accidents. An agent with `sql` can get around it.
