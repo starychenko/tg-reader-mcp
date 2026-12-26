@@ -137,7 +137,7 @@ assert "\n<!-- mcp-name: io.github.starychenko/tg-reader-mcp -->\n" in _readme a
 _there = re.findall(r"\]\(([^)#][^)]*)\)|src=\"([^\"]+)\"", _readme)
 assert len(_there) > 20 and not (_bad := [a or b for a, b in _there if not (a or b).startswith("https://")]), _bad
 for _path in re.findall(r"https://(?:github\.com/starychenko/tg-reader-mcp/blob|raw\.githubusercontent\.com/starychenko/tg-reader-mcp)/main/([^)\"#]+)", _readme):
-    assert (_root / _path).exists() or _path.startswith("docs/") and (_root / "docs/uk" / _path[5:]).exists(), _path   # the English docs come after the others
+    assert (_root / _path).exists(), _path
 
 # every service that runs our code is told the language and the time zone: one that is not would answer in another
 _compose = (_root / "docker-compose.yml").read_text(encoding="utf-8")

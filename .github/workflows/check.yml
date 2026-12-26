@@ -36,6 +36,8 @@ jobs:
         run: PYTHONPATH=. python tests/markup.py
       - name: Texts in both languages
         run: PYTHONPATH=. python tests/texts.py
+      - name: Documents in both languages, and their links
+        run: PYTHONPATH=. python tests/docs.py
       - name: Failures of deploy.sh (a stub docker, no server)
         run: bash tests/deploy_failure.sh
       - name: Database checks
