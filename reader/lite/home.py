@@ -72,17 +72,20 @@ def write(path: Path, text: str) -> None:
     """Whole or not at all, readable by the user alone. Somebody may be reading the old one, and Windows then refuses."""
     tmp = path.with_name(f"{path.name}.{secrets.token_hex(4)}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    for left in range(40, -1, -1):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if not left:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        for left in range(40, -1, -1):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if not left:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def read(path: Path) -> str:

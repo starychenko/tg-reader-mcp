@@ -1364,7 +1364,7 @@ async def clients_changed() -> None:
     # not for us to change
     taken = {"mcpServers": {name: {"type": "http", "url": "https://example.com/mcp"}}}
     for kind, before in (("json", '{\n  // mine\n  "a": 1\n}'), ("json", '{"mcpServers": {}'), ("json", "[]"), ("json", '{"mcpServers": []}'), ("json", '{"a": 1, "a": 2}'),
-                         ("json", '{"a": "\\ud83d"}'), ("json", json.dumps(taken)), ("toml", 'mcp_servers = { x = { command = "y" } }'), ("toml", "a = "),
+                         ("json", '{"a": "\\ud83d"}'), ("json", '{"a": 1e999}'), ("json", json.dumps(taken)), ("toml", 'mcp_servers = { x = { command = "y" } }'), ("toml", "a = "),
                          ("toml", f'[mcp_servers.{name}]\ncommand = "x"\n'), ("toml", old.replace('args = ["y"]', 'args = [\n  "y",\n]'))):
         c = client("left", kind, before)
         try:
@@ -1376,6 +1376,10 @@ async def clients_changed() -> None:
     c = client("left", "json", "")
     c.path.write_bytes("{}".encode("utf-16"))
     assert "UTF-8" in await failure(asyncio.to_thread(clients.put, c, name, server)) and c.path.read_bytes() == "{}".encode("utf-16")
+    c = client("left", "json", "{}")
+    c.path.chmod(0o400)   # by its owner, or by a program that makes the settings: os.replace() would not ask, but for Windows
+    assert "read-only" in await failure(asyncio.to_thread(clients.put, c, name, server)) and c.path.read_text() == "{}" and len(list(c.path.parent.iterdir())) == 1
+    c.path.chmod(0o600)
     # the client writes the file while we do: its change is not lost
     write, c = home.write, client("busy", "json", '{"a": 1}')
 
@@ -1386,14 +1390,27 @@ async def clients_changed() -> None:
     with patch.object(home, "write", meanwhile):
         assert clients.put(c, name, server) and json.loads(c.path.read_bytes()) == {"a": 2, "mcpServers": {name: server}}
 
-    def refused(path, text) -> None:   # and holds it, so nothing can be written
-        if path == c.path:
+    # and holds it, so nothing can be written: it is as it was, and no copy of the keys in it is left
+    before, replace = c.path.read_bytes(), os.replace
+
+    def held(old, new) -> None:
+        if Path(new) == c.path:
             raise PermissionError(13, "held")
-        write(path, text)
-    before = c.path.read_bytes()
-    with patch.object(home, "write", refused):
-        assert "held" in await failure(asyncio.to_thread(clients.put, c, "other", None))
-    assert c.path.read_bytes() == before == clients.backup(c.path).read_bytes() and (os.name == "nt" or clients.backup(c.path).stat().st_mode & 0o777 == 0o600)
+        replace(old, new)
+    with patch.object(home.os, "replace", held), patch.object(home.time, "sleep", lambda _: None):
+        assert "held" in await failure(asyncio.to_thread(clients.put, c, name, None))
+    assert c.path.read_bytes() == before and [p.name for p in c.path.parent.iterdir()] == [c.path.name], list(c.path.parent.iterdir())
+
+    def full(old, new) -> None:   # any other refusal leaves nothing behind as well
+        raise OSError(28, "no space")
+    with patch.object(home.os, "replace", full):
+        assert "no space" in await failure(asyncio.to_thread(clients.put, c, name, None)) and len(list(c.path.parent.iterdir())) == 1
+
+    def spoiled(path, text) -> None:   # by another program at the same moment: now the old one is needed
+        write(path, "{" if path == c.path else text)
+    with patch.object(home, "write", spoiled):
+        assert "another program" in await failure(asyncio.to_thread(clients.put, c, name, None))
+    assert clients.backup(c.path).read_bytes() == before and (os.name == "nt" or clients.backup(c.path).stat().st_mode & 0o777 == 0o600)
     if os.name != "nt":   # a link into a folder of settings that is kept in Git, for one
         c = client("link", "json", '{"a": 1}')
         link = c.path.with_name("link.json")
@@ -1426,6 +1443,9 @@ async def claude_code_changed() -> None:
         c = client("claude", "claude", json.dumps({"mcpServers": {"tg": {"command": "/old/tg-reader-mcp", "env": here | {"MEDIA_MAX_MB": "5"}}}}))
         assert clients.put(c, name, server)
         assert json.loads(c.path.read_text())["mcpServers"] == {"tg": {"type": "stdio", "command": "/new/tg-reader-mcp", "args": ["x"], "env": here | {"MEDIA_MAX_MB": "5"}}}
+        calls.clear()
+        c = client("claude", "claude", '{"last": "cut in the middle of an emoji \\ud83d"}')   # it is not written by us, so that is no trouble
+        assert clients.put(c, name, server) and clients.names(clients.read(c.path), "claude") == [name]
         calls.clear()
         c = client("claude", "claude", json.dumps({"mcpServers": {name: {"command": "another"}}}))
         assert name in await failure(asyncio.to_thread(clients.put, c, name, server)) and not calls

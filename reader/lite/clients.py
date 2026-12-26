@@ -124,8 +124,9 @@ def _once(pairs: list) -> dict:
 def _servers(text: str, kind: str) -> tuple[dict, dict]:
     """All of the settings, and the servers in them."""
     try:
-        data = tomllib.loads(text) if kind == "toml" else json.loads(text.strip() or "{}", object_pairs_hook=_once)
-        json.dumps(data, ensure_ascii=False, default=str).encode()   # half of an emoji cannot be written back
+        data = tomllib.loads(text) if kind == "toml" else json.loads(text.strip() or "{}", object_pairs_hook=_once if kind == "json" else None)
+        if kind == "json":   # half of an emoji cannot be written back, and what is no number is not JSON
+            json.dumps(data, ensure_ascii=False, allow_nan=False).encode()
     except ValueError:
         raise Unfit(tr("there is a comment or a mistake in this file, so it is not changed", "у цьому файлі є коментар або помилка, тож він не змінюється")) from None
     there = data.get(_KEY[kind], {}) if isinstance(data, dict) else None
@@ -242,20 +243,26 @@ def put(client: Client, name: str, server: dict | None) -> bool:
     one is kept beside it, backup(); no longer, for there are keys of other servers in it."""
     if client.kind == "claude":
         return _by_claude(client, name, server)
-    path = client.path.resolve()   # a link stays one
-    while True:
-        text = read(path)
-        if (new := edited(text, client.kind, name, server)) == text:
-            return False
-        if path.exists():
-            home.write(backup(path), text)
-        if read(path) == text:   # the client may have written it meanwhile
-            break
-    home.write(path, new)
-    if read(path) != new:
-        raise OSError(tr("another program has changed the file at the same moment", "у ту саму мить файл змінила інша програма"))
-    backup(path).unlink(missing_ok=True)
-    return True
+    path, made = client.path.resolve(), False   # a link stays one
+    try:
+        while True:
+            text = new = read(path)
+            if (new := edited(text, client.kind, name, server)) == text:
+                return False
+            if path.exists():
+                if not path.stat().st_mode & 0o200:
+                    raise Unfit(tr("this file is read-only, so it is not changed", "цей файл лише для читання, тож він не змінюється"))
+                home.write(backup(path), text)
+                made = True
+            if read(path) == text:   # the client may have written it meanwhile
+                break
+        home.write(path, new)
+        if read(path) != new:
+            raise OSError(tr("another program has changed the file at the same moment", "у ту саму мить файл змінила інша програма"))
+        return True
+    finally:
+        if made and read(path) in (text, new):   # it is as it should be, or as it was
+            backup(path).unlink()
 
 
 def _by_claude(client: Client, name: str, server: dict | None) -> bool:
