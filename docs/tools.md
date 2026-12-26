@@ -399,12 +399,12 @@ it is not sent.
 
 ## What the agent does not see
 
-- **Chats the owner has closed**, in any tool: by id or `@username` the answer is "the owner has closed this chat to the
+- **Chats the owner has [closed](security.md#closed-chats)**, in any tool: by id or `@username` the answer is "the owner has closed this chat to the
   agent", by title "not found". `chat_rules` only says how many chats are closed.
-- **Chats that are not chosen**, when the owner shows [only the chosen ones](security.md): by id, `@username`, link or title, in lists, search,
+- **Chats that are not chosen**, when the owner shows [only the chosen ones](security.md#only-chosen-chats): by id, `@username`, link or title, in lists, search,
   files, decisions and `sql`. Only the owner can change that: in the [panel](panel.md#what-is-in-it) or with the commands `tg-reader-mcp sees` and
   `choose`.
-- **Service chats** with sign-in codes and tokens of bots, ever ([security.md](security.md)).
+- **Service chats** with sign-in codes and tokens of bots, ever ([security.md](security.md#closed-chats)).
 - **Who exactly has reacted**, if Telegram does not say: in channels and big groups there is only the number.
 - **Who exactly has voted** in a poll, a public one too: there is only the number of votes and the owner's choice.
 - **Stickers**: only the label "sticker", without its emoji.

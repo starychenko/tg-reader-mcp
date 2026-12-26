@@ -73,7 +73,7 @@ Before stage 3 (a second user):
 Before stage 4 (keys of other people):
 
 - [ ] Seal the keys of recognition as the Telegram sessions are: now they lie in the database in the open
-      ([security.md](security.md)).
+      ([security.md](security.md#known-limits)).
 
 Can wait:
 
