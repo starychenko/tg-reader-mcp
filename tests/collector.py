@@ -3432,6 +3432,8 @@ async def write_for_oneself() -> None:
     on = await w.act({"action": "unmute", "chat": OLENA})
     assert on["change"] and (await dialog(OLENA)).dialog.notify_settings.mute_until.year == 1970
     assert (await w.act({"action": "unmute", "chat": OLENA}))["change"] is None
+    for hours in (0, -1.0, 8761, float("nan")):   # one that is over would be told to the owner as a quiet chat
+        await refused(w.act({"action": "mute", "chat": OLENA, "hours": hours}), "unmute")
     forever = await w.act({"action": "mute", "chat": OLENA})
     assert (await dialog(OLENA)).dialog.notify_settings.mute_until.year == 2038
     await back(forever)

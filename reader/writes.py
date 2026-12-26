@@ -979,6 +979,9 @@ class Writer:
             if not folder:
                 raise ValueError(tr("folder: its name is needed", "folder: потрібна назва теки"))
             ref["folder"] = folder
+        if action == "mute" and hours is not None and not 0 < float(hours) <= 8760:
+            raise ValueError(tr("hours: more than 0 and up to 8760, a year; without hours it is for good, and unmute brings the sound back",
+                                "hours: більше 0 і до 8760, це рік; без hours - назавжди, а звук повертає unmute"))
         until = FOREVER if not hours else (datetime.now(timezone.utc) + timedelta(hours=float(hours))).replace(microsecond=0)
         to, words = {
             "archive": ({"archived": True}, tr("archived", "в архіві")), "unarchive": ({"archived": False}, tr("out of the archive", "повернуто з архіву")),
