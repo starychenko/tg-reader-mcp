@@ -27,7 +27,8 @@ export function ConfirmDialog({ question, open, onYes, onClose, onCloseAutoFocus
         {children}
         <AlertDialogFooter>
           <AlertDialogCancel>{question?.no ?? tr("Cancel", "Скасувати")}</AlertDialogCancel>
-          <AlertDialogAction variant={question?.calm ? "default" : "destructive"} onClick={onYes}>{question?.yes}</AlertDialogAction>
+          {/* fading out, it still takes presses: a double click is one yes */}
+          <AlertDialogAction variant={question?.calm ? "default" : "destructive"} onClick={() => { if (open) onYes() }}>{question?.yes}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>
