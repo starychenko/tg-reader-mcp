@@ -55,7 +55,7 @@ export const sightOf = (c: Chat, only: boolean): "show" | "hide" | "folder" | nu
 
 /** The agent sees the chat: said only where most of them are hidden. */
 export const seeMark = (c: Chat, only: boolean) => !only || !c.sees ? null
-  : c.by_folder != null ? tr(`the agent sees it through the folder "${c.by_folder}"`, `агент бачить через папку "${c.by_folder}"`) : tr("the agent sees it", "агент бачить")
+  : c.by_folder != null ? tr(`seen through the folder "${c.by_folder}"`, `бачить через папку "${c.by_folder}"`) : tr("the agent sees it", "агент бачить")
 
 export const canAllow = (c: Chat) => !c.closed && !c.gone && !c.own
 

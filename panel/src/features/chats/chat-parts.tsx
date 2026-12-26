@@ -49,7 +49,7 @@ export function ChatNote({ chat, noLogin }: ChatItemProps) {
 
 export function SeeMark({ chat, only }: ChatItemProps) {
   const text = seeMark(chat, only)
-  return text && <Badge variant="secondary" className="max-w-full shrink text-left wrap-anywhere whitespace-normal"><EyeIcon />{text}</Badge>
+  return text && <Badge variant="secondary" className="max-w-full shrink text-left wrap-anywhere whitespace-normal"><EyeIcon className="shrink-0" />{text}</Badge>
 }
 
 export function WriteMark({ chat, noSend }: ChatItemProps) {

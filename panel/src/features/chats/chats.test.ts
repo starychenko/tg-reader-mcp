@@ -54,7 +54,7 @@ it("knows what may be done about the agent seeing a chat", () => {
   expect(all.map((c) => sightOf(c, true))).toEqual(["show", "hide", "folder", "folder", null, null, "hide"])
   expect(all.map((c) => sightOf(c, false))).toEqual(Array(7).fill(null))
   expect([seeMark(chat({}), false), seeMark(chat({ sees: false }), true), seeMark(chat({}), true), seeMark(chat({ by_folder: "Дім" }), true)])
-    .toEqual([null, null, "агент бачить", 'агент бачить через папку "Дім"'])
+    .toEqual([null, null, "агент бачить", 'бачить через папку "Дім"'])
 })
 
 it("sorts, with empty values last both ways", () => {

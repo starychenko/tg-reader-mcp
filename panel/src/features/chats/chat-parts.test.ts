@@ -111,9 +111,9 @@ it("marks in the table and in the narrow list a chat the agent writes to at once
 it("marks in the table and in the narrow list what the agent sees, and through which folder, only while the rest is hidden", () => {
   const drawn = (c: Partial<Chat>, only: boolean) => {
     const items = [{ ...ITEM, chat: chat(c), only }]
-    return [createElement(ChatsTable, { items, ...ALL }), createElement(ChatsList, { items })].map((list) => plain(renderToStaticMarkup(list)).find((s) => s.startsWith("агент бачить")))
+    return [createElement(ChatsTable, { items, ...ALL }), createElement(ChatsList, { items })].map((list) => plain(renderToStaticMarkup(list)).find((s) => /^(агент )?бачить/.test(s)))
   }
   expect([drawn({ chosen: true }, false), drawn({ sees: false }, true)].flat()).toEqual(Array(4).fill(undefined))
   expect(drawn({ chosen: true }, true)).toEqual(Array(2).fill("агент бачить"))
-  expect(drawn({ chosen: true, by_folder: "Робота" }, true)).toEqual(Array(2).fill('агент бачить через папку "Робота"'))
+  expect(drawn({ chosen: true, by_folder: "Робота" }, true)).toEqual(Array(2).fill('бачить через папку "Робота"'))
 })
