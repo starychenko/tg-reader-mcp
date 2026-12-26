@@ -40,13 +40,15 @@ It is off until you choose a level: `self` is only what nobody else sees (notes,
   (`owner_settings`, `direct_chats`).
 - **Confirmation.** Everything that others will see (a message, an edit, a deletion, a reaction, a forward) goes through the table `requests`, except in the
   [chats where the agent writes at once](#chats-where-the-agent-writes-at-once). `mcp_app` can add a request there but cannot change its state: you answer, in
-  the panel or with a button of the bot. A request shows the whole text (up to 3000 characters), the chat, the topic and the message it is about.
+  the panel or with a button of the bot. A request shows the whole text (up to 3000 characters), the chat, the topic and the beginning of the message it is
+  about: 300 characters, 2000 for a forward, and how many more there are.
 - **What is shown is what is done.** `confirm.text` builds the words of a request from the same data that is then carried out, so an `mcp` that was taken over
   cannot show one thing and do another. Before acting, the collector compares the names of the chat, the account and the topic, and the message itself, with
   what you saw. If the chat was renamed or the message changed, the request is not carried out and the agent has to ask again. A request with data missing or of
   the wrong kind is shown as broken and cannot be confirmed.
 - **Chats with the same name.** If there is another chat with the same name (also when only the case or an invisible character differs), or the name is empty,
-  the request adds the kind of chat, the `@username` and the id. Names made up by other people are in quotation marks.
+  the request adds the kind of chat, the `@username` and the id. Names made up by other people are in quotation marks. Letters that only look the same (Latin
+  and Cyrillic ones, for example) are not noticed: if you did not expect the request, look in Telegram who it is.
 - **A button of the bot** counts only if you pressed it (`OWNER_ID`), and only under the very message that asked. A request that does not fit into one message
   of the bot comes without buttons, with a link to the panel.
 - **Pace and time limits.** Up to 30 changes in 10 minutes per account and up to 10 requests at a time. A request is good for 24 hours, and one confirmed more
@@ -150,8 +152,8 @@ Telegram folders you have chosen. The mode is shared by all accounts (`u_<id>.ch
   add it there, or, for a folder without archived or muted chats, take it out of the archive or turn its sound on. When you choose a folder, you see which chats
   that opens, up to 20 names and the total: first those that got there through the agent (by the journal, that is, for the last 90 days);
 - taking a chat or a folder off the chosen works at once, and a change of the folder itself in Telegram within a minute;
-- by hiding a chat you also take back the permissions to write in it at once and to wake apps, and you are told for how many chats. The exception is a chat that
-  has left a chosen folder in Telegram by itself: while it is out, the permissions do not work, and when it comes back, they work again, because only you or
+- by hiding a chat you also take back the permissions to write in it at once and to wake apps. You are told in how many chats the agent could write at once, but
+  not in how many it was only the waking. The exception is a chat that has left a chosen folder in Telegram by itself: while it is out, the permissions do not work, and when it comes back, they work again, because only you or
   Telegram itself can put it back there, not the agent.
 
 This is about what agents see. Saving, recognition, urgent alerts, the digest and the bot work as they did.
@@ -277,8 +279,8 @@ The list of requests allowed to Telegram, the levels of writing, the requests to
   request is not carried out.
 - **Voice messages as text** are off until you agree in a terminal (`tg-reader-mcp voice`). The request `transcribeAudio` passes to Telegram only with a permit
   issued for that very request object, and only for a voice message or a round video of a saved chat that is not closed to the agent. The key of the service
-  lies in `reader.db` in plain text; after `voice off` or a replacement it is wiped both from the file and from the SQLite journal
-  ([recognition.md](recognition.md#the-light-edition)).
+  lies in `reader.db` in plain text; after `voice off` or a replacement it is wiped both from the file and from the SQLite journal, and
+  if other copies of the program are running, once they are closed ([recognition.md](recognition.md#the-light-edition)).
 - **`sql`** works on a separate read-only connection, and an SQLite authorizer holds the list of what is allowed: 30 s, up to 500 rows and 60 columns.
 - **Changes by the agent** are written to `audit` for 90 days, but there is no bot: `tg-reader-mcp status` shows the last 10, and you undo them through the
   agent (`undo_change`).
