@@ -24,7 +24,7 @@
 {"q": "The file in message 77 of Suppliers: rows 100 to 250, columns A and D", "tool": "get_attachment", "args": {"msg_id": 77, "rows": "100\\s*-\\s*250", "columns": "A\\s*,\\s*D"}},
 {"q": "The table in message 77 of chat -100123: add up column D by the city in column B", "tool": "sql", "args": {"query": "(?s)v_doc_rows.*GROUP BY"}},
 {"q": "How many messages a day were there in Team in the last two weeks?", "tool": "sql", "args": {"query": "(?s)v_messages.*GROUP BY"}},
-{"q": "What is the id of my chat with Olena?", "tool": "list_chats", "args": {"query": "Olena"}},
+{"q": "What is the id of my chat with Olena?", "tool": "list_chats", "args": {"query": "Olen|Олен"}},
 {"q": "Which chats and folders are being saved?", "tool": "chat_rules|list_chats", "args": {}},
 {"q": "Start saving the chat Suppliers", "tool": "save_chat", "args": {"chat": "Suppliers"}},
 {"q": "Не зберігай більше чат Родина", "tool": "exclude_chat", "args": {"chat": "Родина"}},
