@@ -1138,13 +1138,13 @@ async def writing(pool) -> None:
                                                           "said": msgs[5][1], "mark": "m5"}, CHAT, "waiting"), payload
         assert text.endswith("Доброго дня\nПоставка завтра") and '"Команда"' in text and "Коли буде поставка?" in text and "Ціни" in text, text
         assert "Ще не зроблено" in r and "підтвердження власника" in r and "Доброго" not in r, r
-        # the marks are shown as they are written, and where words lead stands above them, the address first
+        # the marks are shown as they are written, and where words lead stands above them, the address first, and one that marks break
         await pool.execute("DELETE FROM requests")
-        source = "**Ціни**: [наш \"сайт\"](https://shop.example/a) чи [тут](https://bank.example)"
+        source = "**Ціни**: [наш \"сайт\"](https://shop.example/a) чи [bank.example](https://bank.example), https://bank.example.**shop.example**/a, bank.**example**, https:**//shop.example/a**"
         await M.send_message(CHAT, source, markdown=True)
         await M.change_message(CHAT, 6, "edit", source, markdown=True)
         await M.send_message(CHAT, source)
-        where = "\nПосилань: 2\nhttps://shop.example/a <- \"наш 'сайт'\"\nhttps://bank.example <- \"тут\"\n\n"
+        where = "\nПосилань: 4\nhttps://shop.example/a <- \"наш 'сайт'\"\nhttps://bank.example <- \"bank.example\"\nhttps://bank.example.shop.example/a\nbank.example\n\n"
         (_, sent, first, *_), (_, edited, second, *_), (_, as_is, third, *_) = await requests()
         assert sent == {**named, "text": source, "markdown": True} and as_is == {**named, "text": source} and edited["markdown"] is True, (sent, edited)
         assert first == f'Написати в "Команда" (з форматуванням){where}{source}' and third == f'Написати в "Команда"\n\n{source}', (first, third)
@@ -1246,7 +1246,8 @@ async def scheduled(pool) -> None:
     there = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).replace(second=0, microsecond=0, hour=10, minute=0) + timedelta(days=2)
     given, iso = f"{there:%Y-%m-%d %H:%M}", there.isoformat()
     m = {"chat_id": CHAT, "chat": "Команда", "sender": "Власник", "sender_id": 111, "out": True, "text": "Доброго\nдня", "media": None}
-    asked, queue = [], [{**m, "msg_id": 12, "date": iso, "own": True}, {**m, "msg_id": 5, "date": permits.ONLINE.isoformat(), "text": "моє " + "х" * 1500, "own": False}]
+    asked, queue = [], [{**m, "msg_id": 12, "date": iso, "own": True}, {**m, "msg_id": 5, "date": permits.ONLINE.isoformat(), "text": "моє " + "х" * 4000, "own": False, "repeats": True,
+                                                                        "links": "\n".join(f"https://shop.example/{i}" for i in range(5))}]
 
     async def telegram(path, payload, binary=False):
         asked.append((path, payload))
@@ -1279,7 +1280,8 @@ async def scheduled(pool) -> None:
         assert "РРРР-ММ-ДД" in await failure(M.send_message(CHAT, "Доброго дня", at="завтра")) and not asked
         # his own is shown too, and none of the numbers is one of a message
         r = await M.scheduled_messages(CHAT)
-        assert f"\n[s12] {M.local(iso)} | Я: Доброго ⏎ дня\n" in r and "\n[s5] коли адресат буде в мережі | Я: моє ххх" in r and "get_message" not in r and "2038" not in r, r
+        assert f"\n[s12] {M.local(iso)} | Я: Доброго ⏎ дня\n" in r and "\n[s5] коли адресат буде в мережі, повторюється | Я: [посилання: " in r and "2038" not in r, r
+        assert "get_message" not in r and "/4] моє х" in r and r.endswith("х" * 4000), "that tool does not know these numbers: all is here"
         assert asked == [("/scheduled", {"chat": CHAT})]
         for n in (12, "12", "s", "s12; s5", "-100/12"):
             assert "s12" in await failure(M.change_scheduled(CHAT, n, "cancel")), n
@@ -1348,6 +1350,9 @@ async def files_sent(pool) -> None:
         await M.send_message(CHAT, file=M.File(name="звіт.xlsx", base64=base64.b64encode(pdf).decode()))
         payload, text = await request()
         assert (payload["text"], payload["head"]) == ("", "") and text == 'Написати в "Команда"\nФайл: "звіт.xlsx", 1 КБ, application/octet-stream\nУвага, за вмістом це PDF', text
+        for name, brand in (("a.heic", b"heic"), ("a.mp4", b"isom")):   # a photo of a phone and a video begin alike
+            await M.send_message(CHAT, file=M.File(name=name, base64=base64.b64encode(bytes(4) + b"ftyp" + brand + bytes(9)).decode()))
+            assert "Увага" not in (await request())[1], name
         assert "Зображення: " not in text and "JPEG або PNG" in await failure(M.send_message(CHAT, file=M.File(name="a.pdf", base64=base64.b64encode(pdf).decode(), picture=True)))
         for file, why in (({"name": "a.txt"}, "немає" if cfg.lite else "одним способом"), ({"name": "a.txt", "text": "a", "base64": "YQ=="}, "одним способом"), ({"name": "a.txt", "base64": "Y"}, "base64"),
                           ({"name": "../a.txt", "text": "a"}, "назва"), ({"name": "..", "text": "a"}, "назва"), ({"name": "а" * 101, "text": "a"}, "назва"), ({"name": "\u200b", "text": "a"}, "назва"),
@@ -1400,6 +1405,22 @@ async def uploaded(pool) -> None:
             assert status == 413 and "10 МБ" in r["error"], (status, r)
             with patch.object(outgoing, "ROWS", 1):
                 assert (await send(b"one more"))[0] == 409
+            # two at a time: the memory is not for as many as somebody sends. A slow one does not keep its place for ever
+            begun, go = [], asyncio.Event()
+
+            async def slow(n: int):
+                begun.append(n)
+                yield b"file "
+                await go.wait()
+                yield str(n).encode()
+            many = [asyncio.create_task(send(slow(n))) for n in range(4)]
+            await asyncio.sleep(0.5)
+            assert len(begun) == 2, begun
+            go.set()
+            assert [status for status, _ in await asyncio.gather(*many)] == [200] * 4 and len(begun) == 4
+            go.clear()
+            with patch.object(M, "UPLOAD_SEC", 0.1):
+                assert [status for status, _ in await asyncio.gather(*(send(slow(n)) for n in range(3)))] == [408] * 3
             await permits.set_level(pool, "self")
             status, r = await send(b"one more")
             assert status == 403 and "вимкнено" in r["error"] and not await pool.fetchval("SELECT count(*) FROM outgoing WHERE size = 8"), (status, r)

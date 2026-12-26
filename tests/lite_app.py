@@ -17,7 +17,7 @@ import tomllib
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 HERE = Path(__file__).resolve()
 sys.path[:0] = [str(HERE.parent), str(HERE.parent.parent)]
@@ -517,7 +517,7 @@ async def for_later() -> None:
         await permits.set_level(pool, "send")
         p.owner += [{"action": "accept", "content": {"allow": True}}] * 2
         r = await p.tool("send_message", chat=str(TEAM), text="the price is 5", at=day)
-        assert ": done" in r and "(Etc/UTC)" in p.asked[0]["message"] and "the price is 5" not in await p.tool("read_live", chat=str(TEAM)), (r, p.asked)
+        assert "done: scheduled [s5]" in r and "(Etc/UTC)" in p.asked[0]["message"] and "the price is 5" not in await p.tool("read_live", chat=str(TEAM)), (r, p.asked)
         r = await p.tool("scheduled_messages", chat=str(TEAM))
         assert r.startswith('"Команда": scheduled\n[s5] ') and r.endswith("| Me: the price is 5"), r
         # he has confirmed it, so he is asked of a change too, whatever he allows there since
@@ -575,6 +575,36 @@ async def files_from_the_folder() -> None:
         assert "price.csv" in (r := await p.tool("read_live", chat=str(TEAM))) and "the prices" in r, r
         assert "declined" in await p.tool("send_message", chat=str(TEAM), file={"name": "note.txt", "text": "made by the agent"}) and "From: " not in p.asked[1]["message"]
         assert not await pool.fetchval("SELECT count(*) FROM outgoing") and "made by the agent" not in await p.tool("read_live", chat=str(TEAM))
+    # he looks at the file where it lies: when he says yes it is the one that goes, or none is there
+    csv, title = box / "price.csv", await pool.fetchval("SELECT title FROM dialogs WHERE id = $1", TEAM)
+    was = csv.read_bytes()
+    innocent = box / "innocent.csv"
+    innocent.write_bytes(b"name;price\n")
+    changed = ("failed", confirm.CHANGED)
+    for now, want in ((b"name;price\nA;2\n", changed), (was, ("approved", "")), (None, ("approved", "")), (csv.mkdir, changed),
+                      *((lambda to=to: csv.symlink_to(to), changed) for to in (innocent, box / "none") if links)):
+        csv.write_bytes(was)
+        data, path = home.outgoing(csv.name, outgoing.MOST)
+        async with pool.acquire() as con, con.transaction():
+            n = await confirm.ask(con, "send", {"chat_id": TEAM, "title": title, "account": "", "text": str(now), **outgoing.about(csv.name, await outgoing.keep(con, data), False), "path": path},
+                                  account_id=1, chat_id=TEAM)
+            csv.unlink()
+            now() if callable(now) else csv.write_bytes(now) if now else None
+            await confirm.decide(con, n, True, "terminal")
+        assert tuple(await pool.fetchrow("SELECT status, result FROM requests WHERE id = $1", n)) == want, now
+        csv.rmdir() if csv.is_dir() else csv.unlink(missing_ok=True)
+    # a link that takes the place of a file after the look at it
+    if links:
+        def swapped(path, *mode):
+            path.unlink()
+            path.symlink_to(secret)
+            return open(path, *mode)
+        csv.write_bytes(was)
+        with patch.object(home, "open", swapped, create=True):
+            try:
+                raise AssertionError(home.outgoing(csv.name, outgoing.MOST))
+            except ValueError as e:
+                assert "no such file" in str(e), e
     await pool.close()
 
 
@@ -784,9 +814,13 @@ async def left_to_be_sent() -> None:
     async def but_one() -> None:
         await pool.execute("DELETE FROM chosen_folders")
     changed = lambda: pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'")   # noqa: E731
+    ways = ((3, ("writes", "off"), None), (3, ("writes", "self"), None), (2, ("close", "Family"), None), (2, ("allow", "Family", "--no"), None),
+            (2, ("choose", "Family", "--no"), only), (1, ("choose", "--folder", "Team", "--no"), only), (1, ("sees", "chosen"), but_one))
+    # a new command has to be put here: among the ways above, if it takes something from agents
+    commands = next(a.choices for a in cli.parser()._actions if a.dest == "cmd")
+    assert set(commands) - {"login", "connect", "folders", "open", "approve", "voice", "status", "serve"} == {args[0] for _, args, _ in ways} | {"setup"}, list(commands)
     with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), patch.object(login, "typed", typed):
-        for n, args, made in ((3, ("writes", "off"), None), (3, ("writes", "self"), None), (2, ("close", "Family"), None), (2, ("allow", "Family", "--no"), None),
-                              (2, ("choose", "Family", "--no"), only), (1, ("choose", "--folder", "Team", "--no"), only), (1, ("sees", "chosen"), but_one)):
+        for n, args, made in ways:
             typed_only = args[1] == "self"   # it is agreed to first, and nobody else gives this command
             for word, person in (("n", True), ("", True), (None, False))[:2 if typed_only else 3]:
                 await before()
@@ -804,15 +838,15 @@ async def left_to_be_sent() -> None:
                 assert left == ([] if word == "n" else [(True, "approved", "terminal")] * n), (args, word, left)
                 assert any(f"cancelled: {n}." in s and "tg-reader-mcp serve" in s for s in said) == (word != "n"), (args, said)
                 assert sum("write at once any more: 1." in s for s in said) == (args[1:] == ("Family", "--no") and args[0] == "choose"), (args, word, said)
-        # what is hidden by the answer to the question of setup is asked of too
+        # setup: what is hidden by the answer to its question is asked of too
         await before()
         await pool.execute("DELETE FROM chosen_chats")
         await pool.execute("DELETE FROM chosen_folders")
         await pool.execute("INSERT INTO state (key, value) VALUES ('folders', '[\"Home\", \"Team\"]')")
         words += ["2", "y", ""]
         said.clear()
-        with patch.object(login, "person", lambda: True):
-            await cli._first_sight(pool)
+        with patch.object(login, "person", lambda: True), patch.object(cli, "_me", AsyncMock(return_value="Somebody")), patch.object(cli, "_connect", AsyncMock()):
+            await run("setup")
         assert not words and [s for s in said if "still to be sent" in s][0].endswith(": 2.") and any("write at once any more: 1." in s for s in said), said
         assert await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo' AND status = 'approved'") == 2 and await pool.fetchval("SELECT count(*) FROM chosen_only") == 1
         # nothing is hidden by these, so there is nothing to ask of; and what was not allowed there is not taken away

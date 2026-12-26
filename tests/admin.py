@@ -973,6 +973,23 @@ async def left_to_be_sent(c, pool) -> None:
         assert all(json.loads(x["payload"])["scheduled"] is True and (x["status"], x["decided_by"]) == ("approved", "panel") for x in asked)
         await post(path, back)
         await pool.execute("DELETE FROM requests")
+    # an undone opening closes the chat
+    for cancel, asked in ((False, 0), (True, 3)):
+        assert (await post(f"/api/chats/{both}/close", {"closed": True, "cancel": False})).status_code == (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
+        path, before = f"/api/journal/{await pool.fetchval('SELECT max(id) FROM audit')}/undo", await state()
+        assert (await post(path, {"cancel": "так"})).status_code == 400
+        r = await post(path, {"sure": True})
+        assert (r.status_code, r.json()["scheduled"]) == (409, 3) and await state() == before, r.text
+        r = await post(path, {"cancel": cancel})
+        assert r.json() == {"ok": True} and await state() != before and await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == asked, r.text
+        assert (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
+    await pool.execute("DELETE FROM requests")
+    # a new way in has to be put here: into the checks above, if it takes something from agents
+    ways = {r.resource.canonical for r in admin.build_app(set(), ORIGIN).router.routes() if r.method not in ("GET", "HEAD")}
+    assert ways - {"/api/chats/{id}", "/api/chats/{id}/purge", "/api/people", "/api/groups", "/api/groups/{id}", "/api/groups/{id}/{step}", "/api/requests/{id}", "/api/decisions/{id}",
+                   "/api/settings", "/api/keys", "/api/accounts/{id}", "/api/connect/{step}", "/api/apps/ask", "/api/apps/answer",
+                   "/api/apps/{id}/revoke"} == \
+        {"/api/writes", "/api/chats/{id}/direct", "/api/chats/{id}/close", "/api/chats/{id}/chosen", "/api/sight", "/api/sight/folder", "/api/journal/{id}/undo"}, ways
     # nothing there: nothing to ask of. And his click in the journal is the same cancellation
     assert (await post(f"/api/chats/{home}/close", {"closed": True})).status_code == 200 == (await post(f"/api/chats/{home}/close", {"closed": False})).status_code
     n = entries[1, both, 5]

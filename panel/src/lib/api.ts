@@ -297,7 +297,7 @@ export const api = {
   chats: (account: string) => request<ChatList>("/api/chats", undefined, account),
   saveChat: (account: string, chat: Chat, save: boolean) =>
     request(`/api/chats/${chat.id}`, { save, regular: chat.hint === "add" }, account),
-  /** this and the three below are called through changeSight() alone (features/chats/change-sight.ts). `cancel`, here and in the two others
+  /** this and the three below are called through changeSight() alone (features/chats/change-sight.ts). `cancel`, here and in the others
    *  that have it: what to do with messages scheduled there, see stillAhead() */
   closeChat: (account: string, chat: Chat, closed: boolean, cancel?: boolean) => request<SightChanged>(`/api/chats/${chat.id}/close`, { closed, cancel }, account),
   showChat: (account: string, chat: Chat, on: boolean) => request<SightChanged>(`/api/chats/${chat.id}/chosen`, { on }, account),
@@ -322,7 +322,8 @@ export const api = {
   /** the address of the file of a request that waits; the browser downloads it itself */
   fileOf: (r: AgentRequest) => `/api/requests/${r.id}/file`,
   /** without `sure` the server refuses what would delete stored data (409); pending: the collector does it in Telegram within seconds */
-  undoChange: (account: string, id: number, sure: boolean) => request<{ pending?: boolean }>(`/api/journal/${id}/undo`, sure ? { sure } : {}, account),
+  undoChange: (account: string, id: number, sure: boolean, cancel?: boolean) =>
+    request<{ pending?: boolean }>(`/api/journal/${id}/undo`, { ...(sure && { sure }), cancel }, account),
   apps: () => request<Apps>("/api/apps"),
   /** `query` is what the app has sent the browser with, as it is */
   askApp: (query: string) => request<AppQuestion>("/api/apps/ask", { query }),

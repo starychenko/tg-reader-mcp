@@ -4,8 +4,10 @@ them by their hash, so the owner agrees to these very bytes and to no others. Wh
 agent gives, and is looked at twice: when they come, for the owner to read, and before they go, for what he has read to be true."""
 import asyncio
 import hashlib
+import os
 import re
 from mimetypes import MimeTypes
+from pathlib import Path
 
 from . import docs, permits
 from .lang import tr
@@ -28,6 +30,7 @@ SAID = {ext: looks for looks, exts in {
     "zip": "zip docx docm xlsx xlsm pptx pptm odt ods odp epub", "pdf": "pdf", "jpeg": "jpg jpeg", "png": "png", "gif": "gif", "webp": "webp", "ogg": "ogg oga opus",
     "mp3": "mp3", "mp4": "mp4 m4a m4v mov", "text": "txt csv tsv md json xml html htm log sql yaml yml"}.items() for ext in exts.split()}
 PICTURES = ("jpeg", "png")
+STILL = (b"heic", b"heix", b"mif1", b"msf1", b"avif")   # photos in the wrapping of a video: of an unknown type, as their names are
 CONTROL = re.compile("[\x00-\x08\x0e-\x1a\x1c-\x1f]")   # not in a text. Without \x1b: logs are coloured with it
 TYPES = MimeTypes()   # the table of Python alone: that of the system is another one on every computer
 one = asyncio.Lock()  # what is held is counted by one call at a time
@@ -51,7 +54,7 @@ def look(data: bytes) -> dict:
     looks = next((looks for start, looks in STARTS if data.startswith(start)), "")
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         looks = "webp"
-    elif data[4:8] == b"ftyp":
+    elif data[4:8] == b"ftyp" and data[8:12] not in STILL:
         looks = "mp4"
     elif len(data) > 1 and data[0] == 0xff and data[1] in (0xfb, 0xfa, 0xf3, 0xf2, 0xe3, 0xe2):   # without a tag in front
         looks = "mp3"
@@ -124,6 +127,17 @@ def whole(data: bytes | None, p: dict) -> bytes:
     if data is None or hashlib.sha256(data).hexdigest() != p["sha256"] or {"size": len(data), **look(data)} != {k: p[k] for k in ("size", "looks", "head")}:
         raise ValueError(tr("the file is not here any more, or it is another one: ask once more", "файлу тут уже немає або він інший: попроси ще раз"))
     return data
+
+
+def replaced(p: dict) -> bool:
+    """In the light edition the owner looks at the file where it lies: whether anything else lies there by now, a link to another file or
+    one that cannot be read too. Taken away it misleads nobody."""
+    from .lite import home
+    try:
+        data, path = home.outgoing(Path(p["path"]).name, MOST)
+    except ValueError:
+        return os.path.lexists(p["path"])
+    return path != p["path"] or hashlib.sha256(data).hexdigest() != p["sha256"]
 
 
 async def take(con, p: dict) -> bytes:

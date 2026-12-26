@@ -3,7 +3,7 @@ import { BotIcon, HistoryIcon, LoaderIcon, UserIcon } from "lucide-react"
 import { useEffect, useState } from "react"
 import { flushSync } from "react-dom"
 import { BusyButton } from "@/components/busy-button"
-import { ConfirmDialog } from "@/components/confirm-dialog"
+import { ConfirmDialog, type Question } from "@/components/confirm-dialog"
 import { LongText } from "@/components/long-text"
 import { Nothing } from "@/components/nothing"
 import { Badge } from "@/components/ui/badge"
@@ -15,6 +15,7 @@ import { count, moment } from "@/lib/format"
 import { keepFocus } from "@/lib/keep-focus"
 import { tr } from "@/lib/lang"
 import { useReturnFocus } from "@/lib/return-focus"
+import { aheadQuestion } from "@/lib/scheduled"
 import { cn } from "@/lib/utils"
 import { AccountBadge, Heading } from "./agent-parts"
 import { changesIn, countChanges, JOURNAL_VIEWS, type JournalView } from "./journal"
@@ -25,16 +26,15 @@ const FIRST = 50
 /** How many the server sends at most. */
 const MOST = 200
 
-const LEAVE = tr("Leave as is", "Лишити як є")
-export const undoQuestion = ({ text, deletes }: UndoQuestion) => deletes
+const LEAVE = tr("Leave as is", "Лишити як є"), SURE = tr("Undo this change?", "Скасувати цю зміну?"), UNDO = tr("Undo the change", "Скасувати зміну")
+export const undoQuestion = ({ text, deletes, scheduled }: UndoQuestion): Question => scheduled ? aheadQuestion(SURE, UNDO, scheduled) : deletes
   ? {
     title: tr("Delete a part of what is saved?", "Видалити частину збереженого?"),
     text: tr(`If you undo this change, ${text}. It will be gone for good.`, `Якщо скасувати цю зміну, ${text}. Це назавжди.`),
     yes: tr("Undo the change and delete", "Скасувати зміну і видалити"), no: LEAVE,
   }
   : {
-    title: tr("Undo this change?", "Скасувати цю зміну?"),
-    text: tr(`After that: ${text}.`, `Після цього: ${text}.`), yes: tr("Undo the change", "Скасувати зміну"), no: LEAVE,
+    title: SURE, text: tr(`After that: ${text}.`, `Після цього: ${text}.`), yes: UNDO, no: LEAVE,
   }
 
 const rowOf = (id: number) => document.getElementById(`change-${id}`)
@@ -94,8 +94,8 @@ export function JournalSection({ journal, requests, actions, still }: { journal:
   useEffect(() => () => setAsking((now) => now && { ...now, open: false }), [])   // the page is hidden, not gone: Back answers no
 
   const found = changesIn(journal, view), next = found[limit], named = found.some((j) => j.account)
-  const undo = async (entry: JournalEntry, sure = false) => {
-    const about = await actions.undo(entry, sure)
+  const undo = async (entry: JournalEntry, sure = false, cancel?: boolean) => {
+    const about = await actions.undo(entry, sure, cancel)
     if (about) { focus.remember(); setAsking({ entry, about, open: true }) } else keepFocus(() => rowOf(entry.id))   // the button is gone
   }
   const more = () => {
@@ -128,8 +128,8 @@ export function JournalSection({ journal, requests, actions, still }: { journal:
           {tr(`These are the last ${count(MOST)} changes, older ones are not shown here.`, `Це останні ${count(MOST)} змін, давніші сюди не потрапляють.`)}
         </p>}
       </div>
-      <ConfirmDialog open={!!asking?.open} onClose={() => setAsking((now) => now && { ...now, open: false })} onYes={() => void undo(asking!.entry, true)}
-        onCloseAutoFocus={focus.onCloseAutoFocus}
+      <ConfirmDialog open={!!asking?.open} onClose={() => setAsking((now) => now && { ...now, open: false })} onCloseAutoFocus={focus.onCloseAutoFocus}
+        onYes={(tick) => void undo(asking!.entry, true, asking!.about.scheduled ? tick : undefined)}
         question={asking && undoQuestion(asking.about)} />
     </section>
   )

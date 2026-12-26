@@ -32,7 +32,7 @@ from telethon.tl.types import (
 )
 
 from . import ahead, confirm, content, journal, markup, outgoing, permits
-from .collect import CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
+from .collect import AGENT_WAITS, CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
 from .lang import tr
 from .scope import NOT_CHOSEN, OWNER_CLOSED
 
@@ -240,9 +240,8 @@ def _wording(text: str, entities) -> str:
 
 def _waiting(m) -> dict:
     """A scheduled message as a state."""
-    return {"said": _wording(m.message or "", m.entities), "at": m.date.isoformat(), "raw": {
-        "text": m.message or "", "entities": [_kept(e) for e in m.entities or ()], "page": isinstance(m.media, MessageMediaWebPage),
-        "above": bool(m.invert_media), "repeat": m.schedule_repeat_period}}
+    return {"said": _wording(m.message or "", m.entities), "at": m.date.isoformat(), "file": media_id(m), "repeat": m.schedule_repeat_period, "raw": {
+        "text": m.message or "", "entities": [_kept(e) for e in m.entities or ()], "page": isinstance(m.media, MessageMediaWebPage), "above": bool(m.invert_media)}}
 
 
 def _anew(p: dict, now: dict) -> dict:
@@ -397,20 +396,27 @@ class Writer:
         """The bytes, before the message that names them. Nobody sees a part of a file: it is no change to be counted, and one that fails
         has done nothing. Asked before every part: what the owner forbids meanwhile goes no further."""
         data, number = await outgoing.take(self.pool, p), int.from_bytes(os.urandom(8), "big", signed=True)
-        parts = range(0, len(data), PART)
+        parts, patience = range(0, len(data), PART), AGENT_WAITS
         for i, start in enumerate(parts):
-            for left in range(TRIES - 1, -1, -1):
+            left = TRIES
+            while True:
                 await self._allowed("send")
                 try:
                     await self._let(upload.SaveFilePartRequest(number, i, data[start:start + PART]), "send")
                     break
                 except LOST:
                     raise
+                except FLOOD as e:   # without Premium Telegram asks for it in the middle of any file
+                    patience -= e.seconds
+                    if patience < 0:
+                        raise
+                    await asyncio.sleep(e.seconds)
                 except BROKEN as e:
                     log.warning("a part of a file: %r", e)
+                    left -= 1
                     if not left:
                         raise Over from e
-                await asyncio.sleep(BREATH)
+                    await asyncio.sleep(BREATH)
         return InputFile(number, len(parts), f"picture.{p['looks']}" if p["picture"] else p["file_name"], hashlib.md5(data, usedforsecurity=False).hexdigest())
 
     async def _saying(self, p: dict, peer, text: str, found: list, **more) -> tuple:
@@ -669,7 +675,7 @@ class Writer:
         raw, at = to["raw"], permits.still(to["at"])
         entities = [e for kept in raw["entities"] if (e := _thing(kept))]
         await self.write(messages.EditMessageRequest(peer, ref["msg"], no_webpage=None if raw["page"] else True, invert_media=raw["above"] or None, message=raw["text"],
-                                                     entities=await self._sent_so(entities), schedule_date=at, schedule_repeat_period=raw["repeat"]), "send")
+                                                     entities=await self._sent_so(entities), schedule_date=at, schedule_repeat_period=to["repeat"]), "send")
 
     async def _is_reaction(self, ref: dict, peer) -> dict:
         r = (await self._message(peer, ref["msg"])).reactions
@@ -732,7 +738,7 @@ class Writer:
     async def record(self, ref: dict, was, became, text: str, owner: bool = False, about: int | None = None) -> int:
         """about: the chat it tells of, when that is not where the thing is."""
         if ref["what"] == "scheduled" and became:   # its words are kept only where they are needed to be put back
-            became = {k: became[k] for k in ("said", "at")}
+            became = {k: v for k, v in became.items() if k != "raw"}
         return await journal.write(self.pool, f"Telegram, {await self.title(ref['chat'])}: {text}", "telegram", json.dumps(ref, ensure_ascii=False, sort_keys=True),
                                    was, became, account_id=self.account_id, chat_id=about or ref["chat"], owner=owner, by_collector=True)
 
@@ -812,7 +818,7 @@ class Writer:
             await self._message(peer, to)
         request, same, what = await self._saying(b, peer, text, found, reply_to=_reply(topic, to))
         done = await self._new(peer, request, request.random_id, chat, same, what, said=text, needed="send", quote=_quoted(text, found, b))
-        return self._sent(done, chat)
+        return self._sent(done, chat, "at" in b)
 
     async def _pass(self, b: dict) -> dict:
         """A message of any open chat: to Saved Messages, where nobody sees it, or on to a chat where agents write at once."""
@@ -833,11 +839,15 @@ class Writer:
                                tr(f"a message from {title}", f"повідомлення з {title}"), said=m.message, about=source)
 
     @staticmethod
-    def _sent(done: dict, chat: int) -> dict:
-        if done.get("scheduled"):
-            return {**done, "text": tr(f"scheduled, {done['text']} [s{done['scheduled']}]", f"відкладено, {done['text']} [s{done['scheduled']}]")}
-        where = f" [{chat}/{done['msg_id']}]" if done["msg_id"] else ""
-        return {**done, "text": tr(f"sent, {done['text']}{where}", f"надіслано, {done['text']}{where}")}
+    def _went(done: dict, chat: int, timed: bool) -> tuple[str, str]:
+        """In one word, and its number, if Telegram has said it: what waits for its time is never called sent."""
+        if done["msg_id"] or not timed:
+            return tr("sent", "надіслано"), f" [{chat}/{done['msg_id']}]" if done["msg_id"] else ""
+        return tr("scheduled", "відкладено"), f" [s{done['scheduled']}]" if done.get("scheduled") else ""
+
+    def _sent(self, done: dict, chat: int, timed: bool = False) -> dict:
+        how, number = self._went(done, chat, timed)
+        return {**done, "text": f"{how}, {done['text']}{number}"}
 
     async def _mend(self, b: dict) -> dict:
         """The owner's own message gets another text, or any message his reaction."""
@@ -885,6 +895,18 @@ class Writer:
         """Of its scheduling, if an agent did that: 0 otherwise."""
         return await self.pool.fetchval(f"SELECT max(id) FROM audit WHERE account_id = $1 AND {ahead.ENTRY} AND ref = $2 AND was = 'null'",
                                         self.account_id, json.dumps(ref, sort_keys=True)) or 0
+
+    async def _still_that(self, change_id: int, ref: dict, now: dict) -> None:
+        """What the owner cancels he may have changed himself since, its words or its time. Both, or a time that has passed: that is
+        another message, which has got the number of one that is sent."""
+        left = json.loads(await self.pool.fetchval(f"SELECT became FROM audit WHERE account_id = $1 AND {ahead.ENTRY} AND ref = $2 ORDER BY id DESC LIMIT 1",
+                                                   self.account_id, json.dumps(ref, sort_keys=True)))
+        if _same(now, left):
+            return
+        if datetime.fromisoformat(left["at"]) <= datetime.now(timezone.utc):
+            raise ValueError(f"#{change_id}: {GONE}")
+        if now["at"] != left["at"] and (now["said"], now["file"]) != (left["said"], left.get("file")):
+            raise ValueError(journal.changed_since(change_id))
 
     async def _new(self, peer, request, random_id: int, chat: int, same, text: str, *, said: str, needed: str = "self", owner: bool = False,
                    since: datetime | None = None, about: int | None = None, quote: str = "") -> dict:
@@ -1020,7 +1042,8 @@ class Writer:
         # and not "so already": it may have been sent, and its number given to another one
         if ref["what"] == "scheduled" and (now is None or change_id < await self._entry(ref)):
             raise ValueError(f"#{change_id}: {GONE}")
-        if ref["what"] == "scheduled" and was is None and owner:   # he takes it back whatever it says by now
+        if ref["what"] == "scheduled" and was is None and owner:
+            await self._still_that(change_id, ref, now)
             became = now
         if ref["what"] == "message" and now and (owner or "said" not in became):   # the owner knows what he has written in it since
             now, became = {"id": now["id"]}, {"id": became["id"]}
@@ -1094,7 +1117,8 @@ class Writer:
             request = messages.ForwardMessagesRequest(source, [m.id], peer, random_id=[random_id])
             said_there, same, words = m.message, _copy_of(m), tr(f"a forwarded message, {note}", f"переслане повідомлення, {note}")
         done = await self._new(peer, request, random_id, chat, same, words, said=said_there, needed="send", owner=True, since=r["at"])
-        return f"[s{done['scheduled']}]" if done.get("scheduled") else f"[{chat}/{done['msg_id']}]" if done["msg_id"] else ""
+        how, number = self._went(done, chat, "at" in p)
+        return how + number if "at" in p else number.strip()   # "done" alone an agent would take for "sent"
 
     async def _change(self, kind: str, p: dict, peer, ref: dict, note: str) -> str:
         """A program that was stopped in the middle may have done it: what is so already is not done again."""
@@ -1146,12 +1170,12 @@ class Writer:
     async def answer(self) -> bool:
         """What the owner has confirmed since the last look. False: something of it waits until Telegram can do it."""
         done = True
-        for r in await self.pool.fetch(
-                "SELECT id, at, kind, payload, tried_at, decided_at < now() - make_interval(mins => $3) AS late FROM requests "
-                "WHERE account_id = $1 AND status = 'approved' AND kind = ANY($2::text[]) ORDER BY id", self.account_id, list(CONFIRMED), LATE_MIN):
+        for r in await self.pool.fetch(   # what cancels goes first: a message may be sent while another one fails again and again
+                f"SELECT id, at, kind, payload, tried_at, decided_at < now() - make_interval(mins => $3) AND NOT {confirm.PATIENT} AS late FROM requests "
+                f"WHERE account_id = $1 AND status = 'approved' AND kind = ANY($2::text[]) ORDER BY {confirm.PATIENT} DESC, id", self.account_id, list(CONFIRMED), LATE_MIN):
             status, result = "done", ""
             try:
-                if r["late"] and confirm.PATIENT not in r["payload"]:
+                if r["late"]:
                     raise PermissionError(confirm.UNSURE if r["tried_at"] else tr("confirmed too long ago, so it was not done: ask again", "підтверджено надто давно, тому не виконано: попроси ще раз"))
                 result = await self.perform(r)
             except LOST:
