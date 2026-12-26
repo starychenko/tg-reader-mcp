@@ -126,8 +126,8 @@ panel ([panel.md](panel.md)). The list is in `u_<id>.closed_chats`, holds for al
 
 - `mcp` refuses if such a chat is named by its id or `@username`, and by its title it is simply not found; the views for `sql`, the search, files,
   `waiting_for_me`, decisions and lists do not contain it;
-- the collector checks the list by itself before each request to Telegram and after the answer: even if `mcp` is taken over, a closed chat cannot be read. If
-  the list cannot be read, there is no answer;
+- the collector checks the list by itself before each request to Telegram and after the answer: even if `mcp` is taken over, a closed chat cannot be read
+  live. What was saved of it earlier is still within reach of such an `mcp` ([known limits](#known-limits)). If the list cannot be read, there is no answer;
 - the agent can close a chat (`close_chat`) but not open one: the role `mcp_app` has no right to remove a row. It knows how many chats are closed but not which;
 - a supergroup and the plain group it grew out of are closed and opened together, and when a group turns into one, the closing passes to the new id at once.
 
@@ -144,7 +144,8 @@ Telegram folders you have chosen. The mode is shared by all accounts (`u_<id>.ch
   `sql`, and not live; in the log of calls (`v_tool_calls`) it sees neither the words nor the answers. The same goes for a new chat, a chat that has left a
   chosen folder, and a public channel that is not among the chosen. There is no `search_telegram` in this mode;
 - closed beats chosen, and service chats are never seen. If nothing is chosen, agents see no chat at all; a new account starts like that too;
-- it is checked twice, as closed chats are: by the database for `mcp` and the views, and by the collector before a request to Telegram and after the answer;
+- it is checked twice, as closed chats are: by `mcp` in its own queries and by the views for `sql`, and by the collector before a request to Telegram and after
+  the answer;
 - only you change it: there is no tool and no request for it, and `mcp_app` can only read these tables. Nor can the agent bring a chat under a chosen folder:
   add it there, or, for a folder without archived or muted chats, take it out of the archive or turn its sound on. When you choose a folder, you see which chats
   that opens, up to 20 names and the total: first those that got there through the agent (by the journal, that is, for the last 90 days);
@@ -330,8 +331,16 @@ The list of requests allowed to Telegram, the levels of writing, the requests to
 
 **Server**
 
-- **An `mcp` that was taken over** can read all that an agent can, and make a request with any text: you decide when you read it. It has no way out to the
-  internet, but if at least one app is connected, it can carry data out in pieces, written into an address that `courier` will go to.
+- **An `mcp` that was taken over** reads more than an agent does: everything saved in the database, also from closed and hidden chats and messages hidden as
+  deleted, and all the files in `media/`. The rules about chats are in its queries, and the role `mcp_app` can read the tables themselves. So use "Delete what
+  is saved" for a chat that must not be there at all. Live it gets only what agents see. It can write at once in the chats chosen for that, and make a request
+  with any text: you decide when you read it. It has no way out to the internet, but if at least one app is connected, it can carry data out in pieces, written
+  into an address that `courier` will go to.
+- **A `gateway` that was taken over**, or any other container in the network of the proxy, can open the panel as you if it knows an address from `ADMIN_EMAILS`:
+  the panel believes the header `Remote-Email`. In the panel it can answer requests, open chats and raise the level of writing.
+- **An old Docker** can let a service that has no way out look up names of sites on the internet, and data can be carried out in such names. This happens when
+  the server has a DNS resolver of its own on a loopback address (`systemd-resolved`, for example). It is
+  [fixed](https://github.com/moby/moby/security/advisories/GHSA-mq39-4gv4-mvpx) in 23.0.11, 25.0.5 and 26.0.0; `docker version` shows which one you have.
 - **A `collector` that was taken over** has the session and can do anything.
 - **The panel and `gateway` have a way out to the internet** if the network of the proxy (`EDGE_NETWORK`) is an ordinary one, as in
   [Installation](operations.md#installation). The panel does not see messages of the archive, but it does see the names of chats, the directory, decisions,
