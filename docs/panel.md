@@ -38,7 +38,7 @@ wants to send only by the number of the request and only while that is waiting.
   - Before a folder is chosen or "Only chosen" is turned on, the panel says how many chats the agent will see and names up to 20 of them. Chats that the agent itself has put into the folder,
     taken out of the archive or unmuted come first, with a mark, and all of them, however many there are.
   - Before all the chats are shown again, the panel asks once more and says how many there are. What you have chosen is kept.
-  - Saving, alerts and the digest do not depend on this. See [security.md](security.md) for more.
+  - Saving, alerts and the digest do not depend on this. See [security.md](security.md#only-chosen-chats) for more.
 - **Delete what is saved** is for a chat that is turned off or closed, and asks for confirmation. The collector deletes the messages and the files (a request in
   `purge_requests`) within a few minutes, also when the sign-in to Telegram is lost. Requests and entries of the journal about this chat go with them. In the daily backups of the database the text stays until those are too old to be kept.
 - **Allow writing at once** is in the menu next to a chat and asks for confirmation: when you ask the agent to write there, it does so without a separate question. All such chats are on the tab "Writes

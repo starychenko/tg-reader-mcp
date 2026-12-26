@@ -125,7 +125,7 @@ sequenceDiagram
 | `backup` | one dump for all |
 | `digest`, `status`, `login` | only account 1 |
 
-The name of an account (`core.account_titles`) is the owner's own from the panel, else the name in Telegram, else "account <id>"; equal ones
+The name of an account (`core.account_titles`) is the owner's own from the panel, else the name in Telegram, else `account <id>`; equal ones
 get the number in brackets.
 
 ## How the agent changes things
@@ -163,10 +163,10 @@ flowchart LR
 ## How data gets into the archive
 
 1. **Which chats.** Chats of the Telegram folders in `READ_FOLDERS` (or from the panel), plus those added by hand (`save_chat`, the switch in the
-   panel), minus those excluded and those [closed to the agent](security.md). Service chats (`SERVICE_CHATS`: sign-in codes, bot
+   panel), minus those excluded and those [closed to the agent](security.md#closed-chats). Service chats (`SERVICE_CHATS`: sign-in codes, bot
    tokens) are always closed. When a basic group becomes a supergroup, it gets a new id: the owner's own rule is carried over
    to the new chat once, as is the permission to [wake apps](security.md#a-new-message-wakes-an-app), and a closing holds for both; `audit` has an entry about it.
-   [Only chosen](security.md) is about what agents see and has no effect on what is saved. Both rules are put together for SQL by `schema.visible()` and for the collector by
+   [Only chosen](security.md#only-chosen-chats) is about what agents see and has no effect on what is saved. Both rules are put together for SQL by `schema.visible()` and for the collector by
    `reader/sight.py`. When a folder is changed in Telegram, the collector does not wait for the end of its pause and reads the list of chats again at once.
    Turning chats off and "Delete what is saved" work even while Telegram does not give the list of chats or the sign-in is lost; to
    turn on a new chat, Telegram is needed.
