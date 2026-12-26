@@ -33,7 +33,7 @@ from telethon import errors, utils  # noqa: E402
 T, TEAM, OLENA, ME, SAFE, GROUP, Telegram = C.T, C.TEAM, C.OLENA, C.ME, C.OTHER, C.GROUP, telegram()
 
 import httpx  # noqa: E402
-from reader import confirm, journal, mcp_server as M, permits, scope  # noqa: E402
+from reader import confirm, journal, mcp_server as M, outgoing, permits, scope  # noqa: E402
 from reader.config import cfg  # noqa: E402
 from reader.lite import cli, login, owner, reading, store  # noqa: E402
 
@@ -258,6 +258,7 @@ async def over_http() -> None:
         # a page in a browser that has made its own name point to 127.0.0.1
         assert (await post(f"Bearer {token}", Host=f"evil.example:{port}")).status_code in (403, 421)
         assert (await post(f"Bearer {token}", Origin="https://evil.example")).status_code == 403
+        assert (await http.post(url + "/upload", content=b"x", headers={"Authorization": f"Bearer {token}"})).status_code == 404, "there is a folder for that"
         assert token not in p.said(), "the token is in the log"
         # a second one on the same port ends and says why, the first one works on
         q = start("serve", "--port", str(port))
@@ -497,6 +498,41 @@ async def owners_yes() -> None:
         change = int(re.search(r"#(\d+)", r)[1])
         assert "Undone" in await p.tool("undo_change", change_id=change) and "right away" not in (r := await p.tool("read_live", chat=str(TEAM)))
         assert "tg-reader-mcp" not in r and "messages.SendMessage" not in p.said()
+    await pool.close()
+
+
+async def files_from_the_folder() -> None:
+    """A file goes from the folder for that and from nowhere else; the owner reads the whole path of it, and the agent a short one."""
+    pool = await fresh()
+    await permits.set_level(pool, "send")
+    box, secret = home.OUTBOX, home.HOME / "secret.txt"
+    secret.write_text("the session")
+    (box / "price.csv").write_text("name;price\nA;1\n", encoding="utf-8", newline="\n")
+    (box / "folder").mkdir()
+    (box / "big.bin").write_bytes(b"x" * (outgoing.MOST + 1))
+    (box / ".hidden").write_text("x")
+    links = []
+    with contextlib.suppress(OSError):   # Windows lets not everybody make one
+        (box / "link.txt").symlink_to(secret)
+        (box / "way").symlink_to(home.HOME)
+        links = ["link.txt", "way/secret.txt"]
+    async with programs() as start:
+        p = start()
+        await p.hello(elicitation={})
+        await p.until("plan number 5", "read_saved", chat=str(TEAM))
+        for name in ("../secret.txt", "..\\secret.txt", str(secret), "folder", "folder/x", ".hidden", "..", "none.txt", "C:price.csv", *links):
+            r = await p.tool("send_message", chat=str(TEAM), file={"name": name})
+            assert r.startswith("ERROR") and "the session" not in r, (name, r)
+        assert home.shown(box) in await p.tool("send_message", chat=str(TEAM), file={"name": "none.txt"})
+        assert "10 MB" in await p.tool("send_message", chat=str(TEAM), file={"name": "big.bin"})
+        assert "ERROR" in await p.tool("send_message", chat=str(TEAM), file={"name": "price.csv", "upload": "0" * 64}) and not p.asked
+        p.owner += [{"action": "accept", "content": {"allow": True}}, {"action": "decline"}]
+        r = await p.tool("send_message", chat=str(TEAM), text="the **prices**", markdown=True, file={"name": "price.csv"})
+        said = p.asked[0]["message"]
+        assert ": done" in r and f"From: {box / 'price.csv'}\n" in said and 'File: "price.csv", 15 bytes, text/csv' in said and 'It begins: "name;price A;1"' in said, (r, said)
+        assert "price.csv" in (r := await p.tool("read_live", chat=str(TEAM))) and "the prices" in r, r
+        assert "declined" in await p.tool("send_message", chat=str(TEAM), file={"name": "note.txt", "text": "made by the agent"}) and "From: " not in p.asked[1]["message"]
+        assert not await pool.fetchval("SELECT count(*) FROM outgoing") and "made by the agent" not in await p.tool("read_live", chat=str(TEAM))
     await pool.close()
 
 
@@ -1410,6 +1446,7 @@ async def files_of_the_program() -> None:
         (home.HOME / "reader.db-wal").write_text("")
         home.SETTINGS.chmod(0o644)
         home.MEDIA.chmod(0o755)
+        home.OUTBOX.chmod(0o755)
         home.make()
         (home.HOME / "new").write_text("")
         assert not {p.name: oct(p.stat().st_mode) for p in home.HOME.iterdir() if p.stat().st_mode & 0o077}
@@ -1447,7 +1484,7 @@ async def files_of_the_program() -> None:
 
 
 CHECKS = [one_owner, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
-          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, what_agents_see, only_the_chosen, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
+          closed_to_the_agent, commands, owners_yes, files_from_the_folder, owners_yes_by_the_new_protocol, answers_in_a_terminal, what_agents_see, only_the_chosen, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
           begun_anew, of_another_version, missed_while_closed]
 
 
