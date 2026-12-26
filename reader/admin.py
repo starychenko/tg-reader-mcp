@@ -222,7 +222,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             res = web.json_response({"error": tr("no access", "немає доступу")}, status=403)
         elif request.method not in ("GET", "HEAD") and (
                 request.content_type != "application/json" or request.headers.get("Origin", "").lower() != origin):
-            res = web.json_response({"error": tr("the request did not come from a page of the panel", "запит прийшов не зі сторінки адмінки")}, status=403)
+            res = web.json_response({"error": tr("the request did not come from a page of the panel", "запит прийшов не зі сторінки панелі")}, status=403)
         else:
             try:
                 if request.path.startswith("/api/") and not request.path.startswith(("/api/accounts", "/api/apps", "/api/connect/")):

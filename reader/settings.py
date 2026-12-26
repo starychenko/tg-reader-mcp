@@ -120,7 +120,7 @@ GROUPS: list[tuple[str, str, list[Setting]]] = [
     ("work", tr("Work of the collector", "Робота збирача"), [
         Setting("poll_sec", tr("Check the chats every", "Перевіряти чати кожні"), "int", "", 60, 900, tr("s", "с")),
         Setting("regular_days", tr("Regular contact from", "Регулярне спілкування від"), "int",
-                tr("By this rule the panel suggests which private chats to save.", "За цим правилом адмінка підказує, які особисті чати зберігати."),
+                tr("By this rule the panel suggests which private chats to save.", "За цим правилом панель підказує, які особисті чати зберігати."),
                 2, 30, tr("days a month", "днів на місяць")),
         Setting("stale_min", tr("Warn if the collector is silent for", "Попередити, якщо збирач мовчить"), "int", "", 5, 240, tr("min", "хв")),
     ]),

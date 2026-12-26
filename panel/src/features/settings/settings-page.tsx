@@ -112,7 +112,7 @@ export function SettingsPage({ accounts, onConnect }: { accounts: AccountsState;
                 <>
                   {scopeNote(true, list, own) && <p>{scopeNote(true, list, own)}</p>}
                   <p>{tr("A key is kept on the server, and the panel never shows it again, only its last 4 characters.",
-                    "Ключ зберігається на сервері, і адмінка більше його не показує, лише останні 4 символи.")}</p>
+                    "Ключ зберігається на сервері, і панель більше його не показує, лише останні 4 символи.")}</p>
                 </>
               }>
                 {settings.keys.map((k) => (

@@ -132,8 +132,8 @@ chat - id, @username або назва (чи її частина). Повідо�
 Домовленості: find_decisions, remember_decision (з chat і msg_id джерела), update_decision (замінено, скасовано).""")
 
 # what the panel writes about a rule the owner has set there, for the agent
-NOTES = {PANEL_NOTE: tr("from the panel", "з адмінки"),
-         f"{REGULAR_NOTE}, {PANEL_NOTE}": tr("regular contact, from the panel", "регулярне спілкування, з адмінки")}
+NOTES = {PANEL_NOTE: tr("from the panel", "з панелі"),
+         f"{REGULAR_NOTE}, {PANEL_NOTE}": tr("regular contact, from the panel", "регулярне спілкування, з панелі")}
 
 sql_pools: dict[int, asyncpg.Pool] = {}   # by user
 pool_lock = asyncio.Lock()

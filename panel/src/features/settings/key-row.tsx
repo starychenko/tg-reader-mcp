@@ -67,7 +67,8 @@ export function KeyRow({ serviceKey: k, unsaved, onTyped, onSave, onDelete }: {
       </div>
       {k.hint != null && <Button type="button" variant="ghost" size="sm" className="-mr-2 self-start text-destructive hover:text-destructive @3xl:mr-0 @3xl:self-center" onClick={onDelete}
         aria-label={tr(`Delete the key: ${k.title}`, `Видалити ключ: ${k.title}`)}>{tr("Delete", "Видалити")}</Button>}
-      <div className="min-w-0 space-y-2 col-span-2 @3xl:col-span-1 @3xl:col-start-3">
+      {/* as wide as the input with its button: a long error wraps and does not push them aside */}
+      <div className="min-w-0 space-y-2 col-span-2 @3xl:col-span-1 @3xl:col-start-3 @3xl:w-min">
         <div className="flex items-center gap-2">
           <Input ref={input} id={id} type="password" onChange={(e) => onTyped(!!e.target.value.trim())} autoComplete="one-time-code" spellCheck={false} data-1p-ignore="" data-lpignore="true"
             placeholder={k.hint == null ? tr("Paste the key", "Встав ключ") : tr("New key", "Новий ключ")}
