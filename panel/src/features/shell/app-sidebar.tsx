@@ -7,6 +7,7 @@ import {
   SidebarRail, useSidebar,
 } from "@/components/ui/sidebar"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { tr } from "@/lib/lang"
 import { AccountSwitcher } from "./account-switcher"
 import type { ShellProps } from "./app-shell"
 import { CollectorState } from "./collector-state"
@@ -46,7 +47,7 @@ const Author = () => (
 
 export function AppSidebar({ page, accounts, status, saving, waiting, onConnect }: ShellProps) {
   const { setOpenMobile } = useSidebar()
-  const none = accounts.list?.length === 0   // then no state is asked for, and the line would say "Завантаження..." for ever
+  const none = accounts.list?.length === 0   // then no state is asked for, and the line would say "Loading..." for ever
   const go = (e: MouseEvent, to: Page) => {
     const elsewhere = e.ctrlKey || e.metaKey || e.shiftKey || e.altKey   // another tab or window: this page stays
     if (!elsewhere && pages().asks(to)) e.preventDefault()
@@ -60,7 +61,7 @@ export function AppSidebar({ page, accounts, status, saving, waiting, onConnect 
       <SidebarContent>
         <SidebarGroup>
           <SidebarGroupContent>
-            <nav aria-label="Розділи">
+            <nav aria-label={tr("Pages", "Розділи")}>
               <SidebarMenu>
                 {PAGES.map((to) => {
                   const Icon = ICON[to], calls = to === "agent" && waiting > 0

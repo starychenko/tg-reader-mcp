@@ -5,11 +5,12 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import type { AccountsState } from "@/features/accounts/use-accounts"
 import { healthOf, type Tone } from "@/features/status/health"
 import type { StatusQuery } from "@/features/status/use-status"
+import { tr } from "@/lib/lang"
 
 /** Without an account the state is not asked for: what did not come then is the list. */
 export function describeCollector(status: StatusQuery, accounts: AccountsState): { tone: Tone; text: string } {
-  if (status.error || (accounts.current == null && accounts.error)) return { tone: "bad", text: "Не вдалося отримати дані" }
-  return status.data ? healthOf(status.data, accounts.several) : { tone: "wait", text: "Завантаження..." }
+  if (status.error || (accounts.current == null && accounts.error)) return { tone: "bad", text: tr("Could not load the data", "Не вдалося отримати дані") }
+  return status.data ? healthOf(status.data, accounts.several) : { tone: "wait", text: tr("Loading...", "Завантаження...") }
 }
 
 /** The dot and the words at the foot of the sidebar; only the dot, with a tooltip, when it is narrow. */

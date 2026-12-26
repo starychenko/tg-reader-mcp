@@ -11,6 +11,7 @@ import type { AccountsState } from "@/features/accounts/use-accounts"
 import { useSettled } from "@/hooks/use-settled"
 import type { AgentRequest } from "@/lib/api"
 import { keepFocus } from "@/lib/keep-focus"
+import { tr } from "@/lib/lang"
 import { Heading } from "./agent-parts"
 import { AnsweredList } from "./answered-list"
 import { JournalSection } from "./journal-section"
@@ -47,23 +48,34 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
     setAsking(false)
   }
   const busy = account == null ? accounts.fetching : asking
-  const notice = failure && <LoadError title="Не вдалося отримати дані" text={failure.message} onRetry={() => void retry()} busy={busy} />
+  const notice = failure && (
+    <LoadError title={tr("Could not load the data", "Не вдалося отримати дані")} text={failure.message} onRetry={() => void retry()} busy={busy} />
+  )
 
   return (
-    <Page title="Агент" about="Що агент просить дозволити і що вже змінено." action={<RefreshButton onClick={() => void retry()} busy={busy} />}>
+    <Page title={tr("Agent", "Агент")}
+      about={tr("What the agent asks you to allow and what has been changed.", "Що агент просить дозволити і що вже змінено.")}
+      action={<RefreshButton onClick={() => void retry()} busy={busy} />}>
       {accounts.list && !accounts.own ? <NoAccount list={accounts.list} onConnect={onConnect} />
         : !data ? notice ?? <div aria-busy className="grid gap-3"><Skeleton className="h-6 w-36" /><Skeleton className="h-40 rounded-xl" /><Skeleton className="mt-3 h-6 w-36" />{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-11 rounded-lg" />)}</div> : (
           <div className="flex flex-col gap-8">
             <section aria-labelledby="agent-requests" className="flex flex-col gap-3">
-              <Heading id="agent-requests">Запити агента{open > 0 && <Count n={open} active />}</Heading>
+              <Heading id="agent-requests">{tr("Requests from the agent", "Запити агента")}{open > 0 && <Count n={open} active />}</Heading>
               {cards.length > 0 ? (
                 <>
-                  <p className="text-sm text-muted-foreground">Без твого підтвердження нічого не станеться. Запит чекає добу, потім агент має попросити знову.</p>
+                  <p className="text-sm text-muted-foreground">
+                    {tr("Nothing happens until you confirm it. A request waits for a day, then the agent has to ask again.",
+                      "Без твого підтвердження нічого не станеться. Запит чекає добу, потім агент має попросити знову.")}
+                  </p>
                   <ul className="grid gap-3">
                     {cards.map((r) => <RequestCard key={r.id} request={r} busy={cardsStill || actions.answering.has(r.id)} onAnswer={(yes) => void answer(r, yes)} />)}
                   </ul>
                 </>
-              ) : <p className="flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm text-muted-foreground"><CircleCheckIcon aria-hidden className="size-4 shrink-0" />Зараз агент нічого не просить.</p>}
+              ) : (
+                <p className="flex items-center gap-2.5 rounded-lg border px-4 py-3 text-sm text-muted-foreground">
+                  <CircleCheckIcon aria-hidden className="size-4 shrink-0" />{tr("The agent is not asking for anything now.", "Зараз агент нічого не просить.")}
+                </p>
+              )}
               {notice /* under the cards: above them it would push the buttons away from the pointer */}
             </section>
             <AnsweredList requests={answered} />

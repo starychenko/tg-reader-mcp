@@ -4,6 +4,7 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { leaveFlash, openAccount, takeFlash } from "@/lib/account-url"
 import { api, type Account } from "@/lib/api"
+import { tr } from "@/lib/lang"
 import { useReturnFocus } from "@/lib/return-focus"
 import { connectedText } from "./done"
 import { SignIn } from "./sign-in"
@@ -13,7 +14,10 @@ export interface SignInWindow { signIn: SignIn; key: number; onCloseAutoFocus: (
 /** The window is gone, the sign-in may still succeed: its account is looked at a few times. Only a few, because it may be refused
     too, and not the lists: those wait for a hand in their rows (use-refresh.ts). */
 export function closedWhileSaving(client: QueryClient, of: Account | null) {
-  toast.info(of ? "Вхід ще приймається, стан акаунта оновиться за хвилину" : "Якщо вхід уже завершився, акаунт зʼявиться у списку за хвилину")
+  toast.info(of
+    ? tr("The sign-in is still being completed, the state of the account will update within a minute", "Вхід ще приймається, стан акаунта оновиться за хвилину")
+    : tr("If the sign-in has gone through, the account will appear in the list within a minute",
+      "Якщо вхід уже завершився, акаунт зʼявиться у списку за хвилину"))
   for (const seconds of [3, 8, 15, 30]) setTimeout(() => {
     for (const key of ["accounts", "status"]) void client.invalidateQueries({ queryKey: [key] })
   }, seconds * 1000)

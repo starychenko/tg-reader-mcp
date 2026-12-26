@@ -5,6 +5,7 @@ import { LongText } from "@/components/long-text"
 import { Button } from "@/components/ui/button"
 import type { AgentRequest } from "@/lib/api"
 import { count } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { AccountBadge, Heading, StateBadge } from "./agent-parts"
 import { kindOf, whenOf } from "./requests"
 
@@ -21,7 +22,7 @@ export function AnsweredList({ requests }: { requests: AgentRequest[] }) {
   }
   return (
     <section aria-labelledby="agent-answered" className="flex flex-col gap-3">
-      <Heading id="agent-answered">Відповіді на запити</Heading>
+      <Heading id="agent-answered">{tr("Answered requests", "Відповіді на запити")}</Heading>
       <ul className="divide-y rounded-lg border">
         {requests.slice(0, all ? undefined : FIRST).map((r) => (
           <li key={r.id} id={rowId(r)} tabIndex={-1} className="grid gap-1.5 px-4 py-3 outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
@@ -36,7 +37,9 @@ export function AnsweredList({ requests }: { requests: AgentRequest[] }) {
           </li>
         ))}
       </ul>
-      {!all && requests.length > FIRST && <Button variant="outline" className="mx-auto" onClick={more}>Показати ще ({count(requests.length - FIRST)})</Button>}
+      {!all && requests.length > FIRST && (
+        <Button variant="outline" className="mx-auto" onClick={more}>{tr("Show more", "Показати ще")} ({count(requests.length - FIRST)})</Button>
+      )}
     </section>
   )
 }

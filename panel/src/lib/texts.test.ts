@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import ts from "typescript"
 import { expect, it } from "vitest"
-import { LEFT } from "./left"
 
 // What the owner reads is there in both languages, as in reader/lang.py: tr(<English>, <Ukrainian>). Both have the same values in them.
 // A text in English alone is seen only between tags; in a string it looks like any other: toast("Saved").
@@ -74,7 +73,7 @@ const SRC = path.resolve(import.meta.dirname, "..")
 
 it("has every text of the panel in both languages", () => {
   const files = readdirSync(SRC, { recursive: true, encoding: "utf8" }).map((f) => f.replaceAll("\\", "/"))
-    .filter((f) => /\.tsx?$/.test(f) && !f.endsWith(".test.ts") && !LEFT.has(/^features\/([^/]+)/.exec(f)?.[1] ?? ""))
+    .filter((f) => /\.tsx?$/.test(f) && !f.endsWith(".test.ts"))
   expect(files).toEqual(expect.arrayContaining(["app.tsx", "components/ui/sidebar.tsx", "lib/api.ts"]))
   expect(files.flatMap((f) => wrong(readFileSync(path.join(SRC, f), "utf8"), f))).toEqual([])
 })

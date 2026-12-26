@@ -4,10 +4,13 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
+import { tr } from "@/lib/lang"
 import { useTheme, type Theme } from "@/lib/theme"
 
+const THEME = tr("Theme", "Тема")
 const THEMES: Record<Theme, { name: string; icon: LucideIcon }> = {
-  auto: { name: "Авто", icon: MonitorIcon }, light: { name: "Світла", icon: SunIcon }, dark: { name: "Темна", icon: MoonIcon },
+  auto: { name: tr("Auto", "Авто"), icon: MonitorIcon }, light: { name: tr("Light", "Світла"), icon: SunIcon },
+  dark: { name: tr("Dark", "Темна"), icon: MoonIcon },
 }
 
 export function ThemeMenu() {
@@ -18,8 +21,8 @@ export function ThemeMenu() {
     <SidebarMenuItem>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <SidebarMenuButton aria-label={`Тема: ${name}`} className="h-9 touch:h-11">
-            <Icon /><span>Тема</span><span className="ml-auto text-muted-foreground">{name}</span>
+          <SidebarMenuButton aria-label={`${THEME}: ${name}`} className="h-9 touch:h-11">
+            <Icon /><span>{THEME}</span><span className="ml-auto text-muted-foreground">{name}</span>
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent side={isMobile ? "top" : "right"} align="end" className="min-w-40">

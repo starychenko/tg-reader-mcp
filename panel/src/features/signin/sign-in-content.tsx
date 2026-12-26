@@ -6,13 +6,15 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Spinner } from "@/components/ui/spinner"
+import { tr } from "@/lib/lang"
 import { Done } from "./done"
 import type { SignIn, Step } from "./sign-in"
 import { CodeStep, IntroStep, PasswordStep, PhoneStep, QrStep, SavingStep } from "./steps"
 import { Progress } from "./progress"
 
+const SHOW_QR = tr("Show QR code", "Показати QR-код"), SIGN_IN = tr("Sign in", "Увійти")
 const GO: Partial<Record<Step, string>> = {
-  intro: "Показати QR-код", phone: "Надіслати код", code: "Увійти", password: "Увійти", failed: "Спробувати ще раз",
+  intro: SHOW_QR, phone: tr("Send code", "Надіслати код"), code: SIGN_IN, password: SIGN_IN, failed: tr("Try again", "Спробувати ще раз"),
 }
 
 export function SignInContent({ signIn, onClose, onCloseAutoFocus }: { signIn: SignIn; onClose: () => void; onCloseAutoFocus: (e: Event) => void }) {
@@ -47,7 +49,7 @@ export function SignInContent({ signIn, onClose, onCloseAutoFocus }: { signIn: S
       <form ref={form} onSubmit={submit} noValidate className="grid min-w-0">
         <DialogHeader className="gap-4 border-b p-5 pb-4 text-left sm:p-6 sm:pb-4">
           <DialogTitle ref={title} tabIndex={-1} className="pr-8 leading-snug wrap-anywhere outline-none">
-            {signIn.of ? `Увійти знову: ${signIn.of.title}` : "Підключити акаунт"}
+            {signIn.of ? tr(`Sign in again: ${signIn.of.title}`, `Увійти знову: ${signIn.of.title}`) : tr("Connect an account", "Підключити акаунт")}
           </DialogTitle>
           <Progress step={step} />
         </DialogHeader>
@@ -66,12 +68,12 @@ export function SignInContent({ signIn, onClose, onCloseAutoFocus }: { signIn: S
         <DialogFooter className="px-5 pb-5 sm:px-6 sm:pb-6">
           {now.canChoose && (
             <Button type="button" variant="ghost" className="sm:mr-auto sm:-ml-2 sm:px-2" disabled={sending} onClick={() => signIn.choose(step === "qr")}>
-              {step === "qr" ? "Увійти за номером" : "Показати QR-код"}
+              {step === "qr" ? tr("Sign in by phone number", "Увійти за номером") : SHOW_QR}
             </Button>
           )}
           {step === "done" ? <DoneButton signIn={signIn} onClose={onClose} />
-            : <Button type="button" variant="outline" onClick={onClose}>{step === "saving" ? "Закрити" : "Скасувати"}</Button>}
-          {GO[step] && <Button type="submit" disabled={sending}>{sending && <Spinner />}{sending ? "Зачекай..." : GO[step]}</Button>}
+            : <Button type="button" variant="outline" onClick={onClose}>{step === "saving" ? tr("Close", "Закрити") : tr("Cancel", "Скасувати")}</Button>}
+          {GO[step] && <Button type="submit" disabled={sending}>{sending && <Spinner />}{sending ? tr("Wait...", "Зачекай...") : GO[step]}</Button>}
         </DialogFooter>
       </form>
     </DialogContent>
@@ -80,7 +82,7 @@ export function SignInContent({ signIn, onClose, onCloseAutoFocus }: { signIn: S
 
 function DoneButton({ signIn, onClose }: { signIn: SignIn; onClose: () => void }) {
   const kind = signIn.get().outcome?.kind
-  if (kind === "fresh") return <Button type="button" onClick={() => signIn.openNew()}>Відкрити чати</Button>
-  if (kind === "unread") return <Button type="button" onClick={() => location.reload()}>Оновити сторінку</Button>
-  return <Button type="button" onClick={onClose}>Готово</Button>
+  if (kind === "fresh") return <Button type="button" onClick={() => signIn.openNew()}>{tr("Open the chats", "Відкрити чати")}</Button>
+  if (kind === "unread") return <Button type="button" onClick={() => location.reload()}>{tr("Reload the page", "Оновити сторінку")}</Button>
+  return <Button type="button" onClick={onClose}>{tr("Done", "Готово")}</Button>
 }

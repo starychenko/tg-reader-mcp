@@ -2,6 +2,7 @@
 import { BusyButton } from "@/components/busy-button"
 import type { AgentRequest } from "@/lib/api"
 import { moment } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { AccountBadge, StateBadge } from "./agent-parts"
 import { isOpen, kindOf } from "./requests"
 
@@ -27,8 +28,10 @@ export function RequestCard({ request: r, busy, onAnswer }: {
       <div className="flex min-h-15 items-center gap-3 border-t px-4 py-2.5 @xl:px-5">
         {isOpen(r) && (
           <>
-            <BusyButton variant="outline" className="@max-lg:flex-1" busy={busy} onClick={() => onAnswer(false)} aria-label={`Відхилити запит #${r.id}`}>Відхилити</BusyButton>
-            <BusyButton variant={deletes ? "destructive" : "default"} className="@max-lg:flex-1" busy={busy} onClick={() => onAnswer(true)} aria-label={`Підтвердити запит #${r.id}`}>Підтвердити</BusyButton>
+            <BusyButton variant="outline" className="@max-lg:flex-1" busy={busy} onClick={() => onAnswer(false)}
+              aria-label={tr(`Decline the request #${r.id}`, `Відхилити запит #${r.id}`)}>{tr("Decline", "Відхилити")}</BusyButton>
+            <BusyButton variant={deletes ? "destructive" : "default"} className="@max-lg:flex-1" busy={busy} onClick={() => onAnswer(true)}
+              aria-label={tr(`Confirm the request #${r.id}`, `Підтвердити запит #${r.id}`)}>{tr("Confirm", "Підтвердити")}</BusyButton>
           </>
         )}
         <div role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">
