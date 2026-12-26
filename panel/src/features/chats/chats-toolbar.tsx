@@ -21,6 +21,8 @@ interface Props {
   wide: boolean
   /** the agent sees only the chats the owner has shown to it */
   only: boolean
+  /** see ChatList */
+  wakeOn: boolean
   onView: (view: ViewId) => void
   onQuery: (query: string) => void
   onClear: () => void
@@ -47,11 +49,11 @@ function SortMenu({ sort, onSort }: Pick<Props, "sort" | "onSort">) {
   )
 }
 
-export function ChatsToolbar({ view, counts, query, search, sort, wide, only, onView, onQuery, onClear, onSort }: Props) {
+export function ChatsToolbar({ view, counts, query, search, sort, wide, only, wakeOn, onView, onQuery, onClear, onSort }: Props) {
   const find = tr("Search by name", "Пошук за назвою")
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <ViewSwitch label={tr("Which chats to show", "Які чати показати")} panel="chats-view" views={viewsOf(only)} counts={counts} value={view} onChange={onView} />
+      <ViewSwitch label={tr("Which chats to show", "Які чати показати")} panel="chats-view" views={viewsOf(only, wakeOn)} counts={counts} value={view} onChange={onView} />
       {!wide && <div className="@xl:order-last"><SortMenu sort={sort} onSort={onSort} /></div>}
       <SearchInput ref={search} value={query} onChange={onQuery} onClear={onClear} placeholder={find} label={find} />
     </div>

@@ -13,8 +13,9 @@ import { NoAccount } from "./features/accounts/no-account"
 import { Question } from "./features/apps/connect-page"
 import { revokeQuestion, wokenBy } from "./features/apps/apps-section"
 import { undoQuestion } from "./features/agent/journal-section"
-import { factsOf, originOf, purgeText, takeQuestion, writeQuestion } from "./features/chats/describe"
+import { factsOf, originOf, purgeText, takeQuestion, wakeQuestion, writeQuestion } from "./features/chats/describe"
 import { useChatActions, type ChatActions } from "./features/chats/use-chat-actions"
+import { onlyQuestion } from "./features/chats/sight"
 import { sortChats } from "./features/chats/views"
 import { deleteQuestion, mergeQuestion } from "./features/people/groups"
 import { leaveQuestion, usageLines } from "./features/settings/draft"
@@ -51,10 +52,10 @@ const STATUS: Status = {
 }
 const CHAT: Chat = {
   id: "0", kind: "group", title: "Team", username: null, work: true, in_folder: true, saved: true, closed: false, pending: false, done: true, purging: false, gone: false,
-  note: null, n: 1200, files: 5e6, since: ago(9000), last: ago(1), days: 12, capped: false, hint: null, direct: false, own: false, sees: true, chosen: false, by_folder: null,
+  note: null, n: 1200, files: 5e6, since: ago(9000), last: ago(1), days: 12, capped: false, hint: null, direct: false, wakes: false, own: false, sees: true, chosen: false, by_folder: null,
 }
 const CHATS = ([
-  {}, { kind: "user", in_folder: false, direct: true }, { kind: "bot", hint: "drop", capped: true }, { pending: true }, { done: false, n: 0, since: null, last: null, days: null },
+  {}, { kind: "user", in_folder: false, direct: true, wakes: true }, { kind: "bot", hint: "drop", capped: true }, { pending: true }, { done: false, n: 0, since: null, last: null, days: null },
   { kind: "channel", gone: true }, { kind: "supergroup", purging: true, sees: false }, { chosen: true }, { by_folder: "Work" },
 ] satisfies Partial<Chat>[]).map((c, i): Chat => ({ ...CHAT, id: String(i + 1), title: `Chat ${i + 1}`, ...c }))
 const SIGHT: Sight = { only: true, folders: [{ name: "Work", found: true, n: 1200 }, { name: "Old", found: false, n: 0 }], all: ["Work", "Home"] }
@@ -106,7 +107,7 @@ const SETTINGS: Settings = {
 /** The answer each page shows: with something in it, and with nothing. */
 const ANSWERS: Record<Page, unknown[]> = {
   chats: [
-    { chats: CHATS, sight: SIGHT }, { chats: CHATS, sight: { ...SIGHT, only: false } }, { chats: [{ ...CHAT, sees: false }], sight: { ...SIGHT, folders: [] } },
+    { chats: CHATS, sight: SIGHT }, { chats: CHATS, sight: { ...SIGHT, only: false }, wake_on: true }, { chats: [{ ...CHAT, sees: false }], sight: { ...SIGHT, folders: [] } },
     { chats: [], sight: { only: false, folders: [], all: [] } }, { chats: [], sight: { only: true, folders: [], all: [] } },
   ],
   people: [{ people: PEOPLE, groups: [{ id: 1, name: "Stock", count: 1 }] }, { people: [], groups: [] }],
@@ -258,6 +259,17 @@ it("tells of a chat in whole sentences", () => {
   expect(writeQuestion(chat, true).text).toMatch(/^"Chat 1": when you ask, .* at once\. For now this changes nothing: messages are turned off, you can allow them on the Settings page\.$/)
 })
 
+it("says in whole sentences what a chat that wakes apps means, and that hiding it takes that back", () => {
+  const start = (who: string, often = "") => `"Team": every new message ${who} will by itself start the agent of a connected app that has asked for it. It will read the chat, and what is written there may try to steer it. Each start uses up the limits of that app${often}.`
+  const writes = " Such an app writes nothing to others at once, not even"
+  expect(wakeQuestion(CHAT, false)).toMatchObject({ title: "Let this chat wake apps?", yes: "Allow",
+    text: `${start("here from anybody but you", ", and if much is written here, there will be many starts")}${writes} where you have allowed it: you confirm each message.` })
+  expect(wakeQuestion({ ...CHAT, kind: "user", direct: true }, false).text).toBe(`${start("from this person")}${writes} here, though you have allowed it: you confirm each message.`)
+  expect(wakeQuestion({ ...CHAT, username: "team" }, true).text).toBe(start("here from anybody but you", ". The group is public: anybody can write here, and there may be many starts"))
+  expect(onlyQuestion({ n: 0, by_agent: 0, scheduled: 0, chats: [] }, 1, 2).text).toMatch(
+    /In 1 chat that will be hidden it is allowed to write at once\. 2 chats that will be hidden may wake apps\. That permission will be gone, and does not come back with the chat\.$/)
+})
+
 it("asks what to do with scheduled messages before it takes something from the agent", () => {
   const then = " Unless they are cancelled, Telegram will send them at their time."
   expect((["close", "take", "hide"] as const).map((what) => takeQuestion(what, [CHAT], 3))).toMatchObject([
@@ -285,7 +297,7 @@ it("tells how the collector is", () => {
 
 it("tells what is done with the chats, with their number in the right form", async () => {
   const done = vi.spyOn(toast, "success")
-  vi.stubGlobal("fetch", async () => Response.json({ ok: true }))
+  vi.stubGlobal("fetch", async () => Response.json({ ok: true, direct_off: 2, wake_off: 1 }))
   const actionsOf = (noLogin: boolean) => {
     let actions: ChatActions | undefined
     const Probe = () => { actions = useChatActions("1", noLogin); return null }
@@ -298,10 +310,15 @@ it("tells what is done with the chats, with their number in the right form", asy
   await actionsOf(true).saveMany(off, true)
   await actionsOf(false).save(off[0]!)
   await actionsOf(false).save(CHAT)
+  await actionsOf(false).show({ ...CHAT, chosen: true }, vi.fn())
+  for (const wakes of [false, true]) await actionsOf(false).wake({ ...CHAT, wakes })
   expect(done.mock.calls.map(([text]) => text)).toEqual([
     "Turning on 1 chat. Closed chats skipped: 1", "Turning off 2 chats", "2 chats will be saved once you sign in",
     '"Team": turning on, the history will load by itself',
     '"Team": new messages are no longer saved. What is already saved stays, you can delete it in the menu next to the chat',
+    '"Team": the agent no longer sees it, but it is still being saved. Permission to write at once taken back in 2 chats. Permission to wake apps taken back in 1 chat. '
+      + "It does not come back by itself, you have to give it anew",
+    '"Team": a new message here now wakes the apps that have asked for it. You can see which on the Agent page', '"Team": messages here wake no app any more',
   ])
 })
 

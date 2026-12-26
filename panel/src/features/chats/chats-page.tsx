@@ -26,12 +26,12 @@ import { ChatsEmpty } from "./chats-empty"
 import { ChatsList } from "./chats-list"
 import { ChatsTable } from "./chats-table"
 import { ChatsToolbar } from "./chats-toolbar"
-import { purgeQuestion, writeQuestion } from "./describe"
+import { purgeQuestion, wakeQuestion, writeQuestion } from "./describe"
 import { PageAlerts } from "./page-alerts"
 import { SightCard } from "./sight-card"
 import type { ChatActions } from "./use-chat-actions"
 import { useChats } from "./use-chats"
-import { chatsOf, countViews, viewOf, type Sort, type ViewId } from "./views"
+import { chatsOf, countViews, viewOf, viewsOf, type Sort, type ViewId } from "./views"
 
 const FIRST = 100, MORE = 200
 
@@ -40,9 +40,9 @@ interface Props { accounts: AccountsState; status: StatusQuery; actions: ChatAct
 export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   const client = useQueryClient()
   const { data, error, isFetching } = useChats(accounts.current)
-  const { chats, sight } = data ?? {}, only = sight?.only === true
+  const { chats, sight } = data ?? {}, only = sight?.only === true, wakeOn = data?.wake_on === true
   const [chosenView, setView] = useState<ViewId>("saved")
-  const view = chosenView === "sees" && !only ? "saved" : chosenView   // that one is there only while some chats are hidden
+  const view = viewsOf(only, wakeOn).some((v) => v.id === chosenView) ? chosenView : "saved"   // it may be there no more
   const [query, setQuery] = useState("")
   const [sort, setSort] = useState<Sort>({ key: "last", down: true })
   const [limit, setLimit] = useState(FIRST)
@@ -86,6 +86,11 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
     await actions.allow(chat, noSend, askAt(row))
     keepFocus(() => pickBox(row))
   }
+  const wake = async (chat: Chat, row: number) => {
+    if (!chat.wakes && await askAt(row)(wakeQuestion(chat, noSend)) === null) return
+    await actions.wake(chat)
+    keepFocus(() => pickBox(row))
+  }
   const purge = async (chat: Chat, row: number) => {
     if (await askAt(row)(purgeQuestion(chat)) === null) return
     await actions.purge(chat)
@@ -97,9 +102,9 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   }
 
   const items = shown.map((chat, row): ChatItemProps => ({
-    chat, picked: picked.has(chat.id), target: actions.busy.get(chat.id), noLogin, noSend, only,
+    chat, picked: picked.has(chat.id), target: actions.busy.get(chat.id), noLogin, noSend, only, wakeOn,
     onPick: (on) => pick([chat.id], on), onSave: () => void save(chat, row), onShow: () => void show(chat, row), onClose: () => void close(chat, row),
-    onWrite: () => void allow(chat, row), onPurge: () => void purge(chat, row),
+    onWrite: () => void allow(chat, row), onWake: () => void wake(chat, row), onPurge: () => void purge(chat, row),
   }))
 
   const failure = error ?? status.error ?? (accounts.current == null ? accounts.error : null)
@@ -119,7 +124,7 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
           <div ref={box} className="flex flex-col gap-3">
             {(chats || !failure) && (
               <>
-                <ChatsToolbar {...{ view, counts, query, search, sort, wide, only }} onView={changeView} onQuery={changeQuery} onClear={clearQuery} onSort={setSort} />
+                <ChatsToolbar {...{ view, counts, query, search, sort, wide, only, wakeOn }} onView={changeView} onQuery={changeQuery} onClear={clearQuery} onSort={setSort} />
                 <p className="text-sm text-muted-foreground">{viewOf(view).about({ regularDays: status.data?.regular_days || 8, noSend, only })}</p>
               </>
             )}

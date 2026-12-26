@@ -37,14 +37,15 @@ afterEach(() => { vi.unstubAllGlobals() })
 const chat = (id: string, last: string) => ({ id, title: id, saved: true, kind: "group", last }) as Chat
 const ALL: Sight = { only: false, folders: [], all: [] }
 function draw(chats: Chat[], status = {} as StatusQuery, save = vi.fn(async () => {}),
-  close: ChatActions["close"] = vi.fn(async () => {}), allow: ChatActions["allow"] = vi.fn(async () => {}), sight = ALL, show = vi.fn(async () => {})) {
+  close: ChatActions["close"] = vi.fn(async () => {}), allow: ChatActions["allow"] = vi.fn(async () => {}), sight = ALL, show = vi.fn(async () => {}),
+  wake = vi.fn(async () => {}), wake_on = true) {
   Object.assign(seen, { state: [], at: 0 })
   const client = new QueryClient()
-  client.setQueryData(["chats", "1"], { chats, sight })
+  client.setQueryData(["chats", "1"], { chats, sight, wake_on })
   again = () => {
     seen.at = 0
     return renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(ChatsPage, {
-      accounts: { current: "1" } as AccountsState, status, actions: { busy: new Map(), save, close, allow, show } as unknown as ChatActions, onSignIn: vi.fn(),
+      accounts: { current: "1" } as AccountsState, status, actions: { busy: new Map(), save, close, allow, show, wake } as unknown as ChatActions, onSignIn: vi.fn(),
     })))
   }
   seen.html = again()
@@ -110,6 +111,35 @@ it("asks before the agent may write at once, takes that back without a question,
   expect(allow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }), false, expect.any(Function))
   seen.items[0]!.onWrite(); again(); seen.asked.onYes()
   await vi.waitFor(() => expect(allow).toHaveBeenCalledTimes(2))
+})
+
+it("asks before a chat may wake apps, takes that back without a question, and leaves the keyboard in the list", async () => {
+  const wake = vi.fn(async () => {}), body = { closest: () => null }
+  draw([chat("a", "2026-12-03"), { ...chat("b", "2026-12-02"), wakes: true }], undefined, undefined, undefined, undefined, undefined, undefined, wake)
+  vi.stubGlobal("document", { body, activeElement: body })
+  vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f() })
+  seen.focused.length = 0
+  seen.items[0]!.onWake(); again()
+  expect([wake.mock.calls, seen.asked.open, seen.asked.question?.title]).toEqual([[], true, "Дозволити цьому чату будити застосунки?"])
+  seen.asked.onClose()
+  await vi.waitFor(() => { again(); expect(seen.asked.open).toBe(false) })
+  expect(wake).not.toHaveBeenCalled()
+  seen.items[1]!.onWake()
+  await vi.waitFor(() => expect(seen.focused).toEqual(["[role=checkbox] of row 1"]))
+  expect(wake).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }))
+  seen.items[0]!.onWake(); again(); seen.asked.onYes()
+  await vi.waitFor(() => expect(wake).toHaveBeenCalledTimes(2))
+})
+
+it("has nothing about waking apps where none can be connected, and leaves a view that is there no more", () => {
+  const all = [chat("a", "2026-12-03"), { ...chat("b", "2026-12-02"), wakes: true }]
+  const drawn = (on: boolean) => {
+    draw(all, undefined, undefined, undefined, undefined, undefined, undefined, undefined, on)
+    seen.state[seen.state.indexOf("saved")] = "wakes"   // the view that was chosen
+    const html = again()
+    return [seen.items.map((i) => `${i.chat.id} ${i.wakeOn}`), html.includes("Будять застосунки")]
+  }
+  expect([drawn(true), drawn(false)]).toEqual([[["b true"], true], [["a false", "b false"], false]])
 })
 
 it("puts the question of an action into its window, and goes on in the list after the answer", async () => {

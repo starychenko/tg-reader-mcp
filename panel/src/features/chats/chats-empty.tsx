@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
-import { CheckCheckIcon, EyeIcon, InboxIcon, LoaderIcon, LockOpenIcon, PenLineIcon, SearchXIcon } from "lucide-react"
+import { AlarmClockIcon, CheckCheckIcon, EyeIcon, InboxIcon, LoaderIcon, LockOpenIcon, PenLineIcon, SearchXIcon } from "lucide-react"
 import { Nothing } from "@/components/nothing"
 import { Button } from "@/components/ui/button"
 import { tr } from "@/lib/lang"
@@ -51,6 +51,12 @@ export function ChatsEmpty({ none, some, noLogin, noSend, only, view, query, onV
         'Щоб агент писав у чат без окремого підтвердження, вибери в меню біля нього "Дозволити писати одразу".')
         + (only ? tr(" The agent has to see the chat.", " Агент має бачити цей чат.") : "")
         + (noSend ? tr(' Also allow messages on the Settings page.', ' І ввімкни повідомлення на сторінці "Налаштування".') : "")} />
+  )
+  if (view === "wakes") return (
+    <Nothing icon={AlarmClockIcon} title={tr("No such chats yet", "Таких чатів ще немає")}
+      text={tr('To let a new message wake a connected app, choose "Allow waking apps" in the menu next to a saved chat.',
+        'Щоб нове повідомлення будило підключений застосунок, вибери в меню біля збереженого чату "Дозволити будити застосунки".')
+        + (only ? tr(" The agent has to see the chat.", " Агент має бачити цей чат.") : "")} />
   )
   if (view === "saved") return (
     <Nothing icon={InboxIcon} title={tr("No chats are saved yet", "Поки жоден чат не зберігається")}

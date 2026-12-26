@@ -12,14 +12,14 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.f
 
 const chat = (id: string, saved: boolean, hint: Chat["hint"] = null) => (
   { id, title: `Чат ${id}`, saved, closed: false, gone: false, hint, sees: true, chosen: false, by_folder: null }) as Chat
-let sent: [url: string, body: unknown][], refuse: string[], off: number
+let sent: [url: string, body: unknown][], refuse: string[], off: number, woke: number
 const ask = vi.fn<Ask>()   // nobody is asked where it has no answer
 
 beforeEach(() => {
-  sent = []; refuse = []; off = 0
+  sent = []; refuse = []; off = 0; woke = 0
   vi.stubGlobal("fetch", async (url: string, { body }: RequestInit) => {
     sent.push([url, JSON.parse(String(body))])
-    return refuse.some((id) => url.includes(`/${id}`) || String(body).includes(`"${id}"`)) ? Response.json({ error: "чату вже немає" }, { status: 409 }) : Response.json({ ok: true, direct_off: off })
+    return refuse.some((id) => url.includes(`/${id}`) || String(body).includes(`"${id}"`)) ? Response.json({ error: "чату вже немає" }, { status: 409 }) : Response.json({ ok: true, direct_off: off, wake_off: woke })
   })
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.resetAllMocks() })
@@ -117,6 +117,42 @@ it("tells how many chats have lost the permission to write at once, and that it 
   vi.mocked(toast.success).mockClear(); off = 0
   await actions.show(shown, ask); await actions.close(shown, true, ask); await actions.close({ ...shown, closed: true, sees: false }, true, ask)
   expect(vi.mocked(toast.success).mock.calls.filter(([text]) => LOST.test(String(text)))).toEqual([])
+})
+
+it("tells how many chats may wake apps no more, whatever took that from them, once for both permissions", async () => {
+  const actions = actionsOf("1"), shown = { ...chat("7", true), chosen: true, wakes: true, n: 5 }, awake = [shown, { ...shown, id: "8" }, { ...shown, id: "9", wakes: false }]
+  const NEVER = ". Дозвіл сам не повернеться, його треба дати ще раз", lost = (n: number) => `. Дозвіл будити застосунки знято, чатів: ${n}`
+  const said = () => vi.mocked(toast.success).mock.calls.splice(0).map(([text, o]) => [String(text), Number(o?.duration ?? 0)] as const)
+  woke = 1
+  await actions.show(shown, ask); await actions.close({ ...shown, n: 0 }, true, ask)
+  expect(said()).toEqual([[`"Чат 7": агент його більше не бачить, але чат і далі зберігається${lost(1)}${NEVER}`, 15_000], [`"Чат 7": закрито, агент його більше не бачить${lost(1)}${NEVER}`, 15_000]])
+  off = 3; woke = 2
+  await actions.showMany(awake, false, ask)
+  expect(said()).toEqual([[`Сховано від агента чатів: 3. Дозвіл писати одразу знято, чатів: 3${lost(2)}${NEVER}`, 15_000]])
+  // a chat saved no more wakes nobody: the panel knows that itself
+  await actions.save(shown); await actions.save({ ...shown, wakes: false })
+  expect(said()).toEqual([
+    [`"Чат 7": нове більше не зберігається${lost(1)}${NEVER}. Уже збережене лишається, видалити можна в меню біля чату`, 15_000],
+    ['"Чат 7": нове більше не зберігається. Уже збережене лишається, видалити можна в меню біля чату', 8_000],
+  ])
+  await actions.saveMany(awake, false); await actions.saveMany(awake.slice(2), false)
+  expect(said()).toEqual([[`Вимикаю чатів: 3${lost(2)}${NEVER}`, 15_000], ["Вимикаю чатів: 1", 0]])
+  refuse = ["8"]
+  await actions.saveMany(awake, false)
+  expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe(`Змінено 2 з 3: чату вже немає${lost(1)}${NEVER}`)
+})
+
+it("lets a chat wake apps and takes that back, and tells what the server says when it cannot be", async () => {
+  const { wake } = actionsOf("2"), reload = vi.spyOn(QueryClient.prototype, "invalidateQueries")
+  await wake(chat("7", true)); await wake({ ...chat("8", true), wakes: true })
+  expect(sent).toEqual([["7", true], ["8", false]].map(([id, on]) => [`/api/chats/${String(id)}/wake?account=2`, { on }]))
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    '"Чат 7": нове повідомлення тут тепер будить застосунки, які про це попросили. Які саме, видно на сторінці "Агент"', '"Чат 8": повідомлення звідси більше не будять застосунків',
+  ])
+  refuse = ["9"]
+  await wake(chat("9", true))   // hidden or closed meanwhile: the list is asked for anew all the same
+  expect([vi.mocked(toast.error).mock.calls[0]?.[0], reload.mock.calls.length]).toEqual(["Не вийшло: чату вже немає", 3])
+  reload.mockRestore()
 })
 
 it("shows and hides the picked chats together, passes over those it cannot change and says why", async () => {

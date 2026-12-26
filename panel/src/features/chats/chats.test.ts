@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { expect, it } from "vitest"
 import type { Chat } from "@/lib/api"
-import { canAllow, canPurge, canSwitch, factsOf, noteOf, originOf, purgeText, seeMark, sightOf, writeMark, writeQuestion } from "./describe"
+import { canAllow, canPurge, canSwitch, factsOf, noteOf, originOf, purgeText, seeMark, sightOf, wakeQuestion, writeMark, writeQuestion } from "./describe"
 import { chatsOf, chosenSort, countViews, matches, nextSort, sortChats, viewOf, viewsOf } from "./views"
 
 const chat = (c: Partial<Chat>): Chat => ({
   id: "1", kind: "user", title: "А", username: null, work: false, in_folder: false, saved: false, closed: false, pending: false, done: null, purging: false, gone: false,
-  note: null, n: 0, files: 0, since: null, last: null, days: null, capped: false, hint: null, direct: false, own: false, sees: true, chosen: false, by_folder: null, ...c,
+  note: null, n: 0, files: 0, since: null, last: null, days: null, capped: false, hint: null, direct: false, wakes: false, own: false, sees: true, chosen: false, by_folder: null, ...c,
 })
 const plain = (s: string) => s.replace(/\s/g, " ")
 
@@ -18,8 +18,8 @@ it("finds by a part of the title or by the username", () => {
 
 it("puts chats into views and counts what is found", () => {
   const all = [chat({ saved: true, work: true, title: "склад" }), chat({ hint: "add" }), chat({ kind: "bot", direct: true }), chat({ direct: true, gone: true, saved: true, title: "був" })]
-  expect(countViews(all, "")).toEqual({ saved: 2, sees: 4, work: 1, personal: 2, off: 2, closed: 0, direct: 1, hint: 1 })
-  expect(countViews(all, "склад")).toEqual({ saved: 1, sees: 1, work: 1, personal: 0, off: 0, closed: 0, direct: 0, hint: 0 })
+  expect(countViews(all, "")).toEqual({ saved: 2, sees: 4, work: 1, personal: 2, off: 2, closed: 0, direct: 1, wakes: 0, hint: 1 })
+  expect(countViews(all, "склад")).toEqual({ saved: 1, sees: 1, work: 1, personal: 0, off: 0, closed: 0, direct: 0, wakes: 0, hint: 0 })
   expect(chatsOf(all, "off", "", { key: "last", down: true })).toHaveLength(2)
 })
 
@@ -39,7 +39,7 @@ it("describes a closed chat: neither its folder nor its rule counts, what is sto
 })
 
 it("has a view of what the agent sees, and says that it does not see everything, only while it sees only what is chosen", () => {
-  expect([false, true].map((only) => viewsOf(only).map((v) => v.id))).toEqual([
+  expect([false, true].map((only) => viewsOf(only, false).map((v) => v.id))).toEqual([
     ["saved", "work", "personal", "off", "closed", "direct", "hint"], ["saved", "sees", "work", "personal", "off", "closed", "direct", "hint"],
   ])
   const all = [chat({ id: "a" }), chat({ id: "b", sees: false }), chat({ id: "c", closed: true, sees: false })]
@@ -47,6 +47,13 @@ it("has a view of what the agent sees, and says that it does not see everything,
   const about = (id: "saved" | "off", only: boolean) => viewOf(id).about({ regularDays: 8, noSend: false, only })
   expect([about("saved", false), about("off", false)]).toEqual(["Усе, що зараз у базі. Агент шукає саме в цих чатах.", "Ці чати агент бачить лише через онлайн-пошук."])
   for (const id of ["saved", "off"] as const) expect(about(id, true)).toMatch(/лише.*які бачить, на них є позначка/)
+})
+
+it("has a view of the chats that wake apps, with their number, only while apps can be connected", () => {
+  const ids = (wakeOn: boolean) => viewsOf(false, wakeOn).map((v) => v.id)
+  expect([ids(false).includes("wakes"), ids(true)]).toEqual([false, ["saved", "work", "personal", "off", "closed", "direct", "wakes", "hint"]])
+  const all = [chat({ id: "a", saved: true, wakes: true }), chat({ id: "b", saved: true, wakes: true, gone: true }), chat({ id: "c", saved: true })]
+  expect([countViews(all, "").wakes, chatsOf(all, "wakes", "", { key: "last", down: true }).map((c) => c.id)]).toEqual([1, ["a"]])
 })
 
 it("knows what may be done about the agent seeing a chat", () => {
@@ -109,6 +116,17 @@ it("says before the yes that messages will not be confirmed one by one and a del
   const texts = [false, true].map((noSend) => writeQuestion(chat({ title: "Склад" }), noSend).text)
   expect(texts.every((text) => /^"Склад": .*коли попросиш.*без.*підтвердження.*Видалення.*крім того, що агент сам/.test(text))).toBe(true)
   expect(texts.map((text) => text.includes("Поки що це нічого не змінить"))).toEqual([false, true])
+})
+
+it("says before a chat may wake apps who starts the agent there, and nothing that is not true of this chat", () => {
+  const ask = (c: Partial<Chat>, noSend = false) => wakeQuestion(chat({ title: "Склад", ...c }), noSend).text
+  const texts = [ask({}), ask({ kind: "bot" }), ask({ kind: "group" }), ask({ kind: "supergroup", username: "sklad" }), ask({ kind: "channel", username: "news" })]
+  for (const text of texts) expect(text).toMatch(/^"Склад": кожне нове повідомлення .* запускатиме агента .*прочитає чат, .*спробувати ним керувати.*витрачає ліміти.*одразу не пише, навіть туди, де ти це дозволив/)
+  expect(texts.map((text) => /повідомлення (цієї людини|цього бота|тут від будь-кого, крім тебе,) саме/.exec(text)?.[1])).toEqual(["цієї людини", "цього бота", ...Array(3).fill("тут від будь-кого, крім тебе,")])
+  expect(texts.map((text) => [text.includes("запусків буде багато"), text.includes("Група відкрита")])).toEqual([[false, false], [false, false], [true, false], [false, true], [true, false]])
+  expect(ask({ username: "ivan" })).not.toContain("відкрита")   // of a person it is a name, not a door
+  expect(ask({ direct: true })).toContain("навіть сюди, хоч ти це й дозволив: кожне")
+  expect(ask({ direct: true }, true)).toMatch(/витрачає ліміти застосунку\.$/)   // there it writes nothing, at once or not
 })
 
 it("promises nothing that takes a login before there is one", () => {

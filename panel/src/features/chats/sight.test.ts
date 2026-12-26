@@ -41,16 +41,19 @@ it("asks before a folder is shown: how many chats, that later ones follow, and h
 
 it("asks before only what is chosen is shown: what that is now, and where the agent loses the permission to write at once", () => {
   const quiet = { ...opens(24), scheduled: 0 }
-  expect(onlyQuestion({ ...quiet, by_agent: 1 }, 0).text).toMatch(/^Агент бачитиме 24 чати, .*позначені \(1\)/)
-  expect(onlyQuestion(quiet, 0).text).not.toMatch(/позначені|дозвіл|відклали/)
-  expect(onlyQuestion(quiet, 0)).not.toHaveProperty("tick")
-  expect(onlyQuestion({ n: 0, by_agent: 0, scheduled: 0, chats: [] }, 2).text).toMatch(/не бачитиме жодного чату.*сховаються: 2\. .*не повернеться/)
-  const chats = [{ direct: true }, { direct: true, chosen: true }, { direct: true, by_folder: "Дім" }, { direct: false }]
-  expect(wouldLose(chats.map((c) => ({ chosen: false, by_folder: null, ...c }) as Chat))).toBe(1)
+  expect(onlyQuestion({ ...quiet, by_agent: 1 }, 0, 0).text).toMatch(/^Агент бачитиме 24 чати, .*позначені \(1\)/)
+  expect(onlyQuestion(quiet, 0, 0).text).not.toMatch(/позначені|дозвіл|дозволено|відклали/)
+  expect(onlyQuestion(quiet, 0, 0)).not.toHaveProperty("tick")
+  expect(onlyQuestion({ n: 0, by_agent: 0, scheduled: 0, chats: [] }, 2, 0).text).toMatch(/не бачитиме жодного чату.*сховаються: 2\. .*не повернеться/)
+  expect(onlyQuestion(quiet, 2, 1).text).toMatch(/писати одразу в чатах, які сховаються: 2\. Будити застосунки дозволено чатам, які сховаються: 1\. Цей дозвіл зникне і разом з чатом не повернеться\.$/)
+  expect(onlyQuestion(quiet, 0, 1).text).not.toContain("писати одразу")
+  const chats = [{ direct: true }, { direct: true, chosen: true }, { direct: true, by_folder: "Дім" }, { wakes: true }, { wakes: true }, { wakes: true, chosen: true }]
+    .map((c: Partial<Chat>) => ({ chosen: false, by_folder: null, ...c }) as Chat)
+  expect([wouldLose(chats, "direct"), wouldLose(chats, "wakes")]).toEqual([1, 2])
 })
 
 it("asks in the same window what to do with the messages scheduled in what will be hidden", () => {
-  const both = onlyQuestion({ ...opens(3, "a"), scheduled: 5 }, 1), alone = hideQuestion({ folder: null, on: true }, 5)
+  const both = onlyQuestion({ ...opens(3, "a"), scheduled: 5 }, 1, 0), alone = hideQuestion({ folder: null, on: true }, 5)
   expect(both.text).toMatch(/^Агент бачитиме 3 чати, .*позначені \(1\).*сховаються: 1\. .*не повернеться\. Агенти відклали повідомлення у чати, які сховаються, ще не надіслано: 5\. /)
   expect(alone.text).toMatch(/^Агенти відклали повідомлення у чати, які сховаються, ще не надіслано: 5\. /)
   expect([both, alone].map(({ title, yes, no }) => [title, yes, no])).toEqual(Array(2).fill(["Показувати агентові лише вибране?", "Лише вибране", "Лишити як є"]))
