@@ -736,6 +736,7 @@ async def what_agents_see() -> None:
                     words.append(word)
                     assert "Nothing is changed" in await refused(call) and not await seen(), word
             assert "is closed" in await refused(choose("Safe")) and "no such chat" in await refused(choose("Nobody"))
+            assert "do not see" in await refused(cli.cmd_allow(SimpleNamespace(chat="Family", no=False))) and not await pool.fetchval("SELECT count(*) FROM direct_chats")
             assert "Home, Team" in await refused(choose("--folder", "Nowhere"))
             words.append("y")
             r = await told(choose("family"))

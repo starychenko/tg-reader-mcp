@@ -269,7 +269,7 @@ async def cmd_writes(args) -> None:
 
 
 async def cmd_allow(args) -> None:
-    from .. import journal, permits
+    from .. import journal, permits, sight
     from ..lang import tr
     from .login import Stop
 
@@ -295,6 +295,8 @@ async def cmd_allow(args) -> None:
         chat_id = await pool.fetchval(f"SELECT id FROM dialogs WHERE id IN ({', '.join(str(int(i)) for i in ids)}) ORDER BY id LIMIT 1") or ids[0]
         if await pool.fetchval("SELECT 1 FROM closed_chats WHERE chat_id = $1", chat_id):
             raise Stop(tr(f'"{shown}" is closed to the agent.', f'"{shown}" закрито для агента.'))
+        if not (await sight.now(pool)).sees(chat_id):
+            raise Stop(tr(f'Agents do not see "{shown}": {home.NAME} choose shows it to them.', f'Агенти не бачать "{shown}": показати його їм - {home.NAME} choose.'))
         await _agreed(tr(f'When you ask an agent, it will send, edit and forward messages and react in "{shown}" in your name at once, without another question. Deletions you still confirm, but for what the agent itself has written there at once.',
                          f'Коли ти попросиш, агент одразу, без окремого питання, надсилатиме, правитиме й пересилатиме повідомлення та ставитиме реакції у "{shown}" від твого імені. Видалення й далі підтверджуєш ти, крім того, що агент сам там написав одразу.'))
         async with pool.acquire() as con, con.transaction():
