@@ -422,6 +422,7 @@ async def taken_back(app: App, pool) -> None:
     n = 2000
     for off, on in ((lambda: app.set(f"chats/{IVAN}/wake", on=False), lambda: app.set(f"chats/{IVAN}/wake", on=True)),
                     (lambda: app.set(f"chats/{IVAN}/close", closed=True), lambda: app.set(f"chats/{IVAN}/close", closed=False)),
+                    (lambda: app.set(f"chats/{IVAN}", save=False), lambda: app.set(f"chats/{IVAN}", save=True)),
                     (lambda: hide(), lambda: app.set("sight", only=False)),
                     (lambda: pool.execute("UPDATE messages SET deleted = true WHERE msg_id = $1", n), None)):
         n += 1
@@ -435,7 +436,7 @@ async def taken_back(app: App, pool) -> None:
         SITE.forget()
         if on:
             await on()
-            # closed and hidden he has to say it again: a chat never begins to wake anybody by itself
+            # closed, not saved or hidden he has to say it again: a chat never begins to wake anybody by itself
             assert (n == 2001) == bool(await pool.fetchval("SELECT count(*) FROM acc_1.wake_chats WHERE chat_id = $1", IVAN)), n
             assert (await app.set(f"chats/{IVAN}/wake", on=True)).status_code == 200
             await rounds()

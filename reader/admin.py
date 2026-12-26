@@ -368,6 +368,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         async with pool.acquire() as con, con.transaction():
             if save:
                 await con.execute("DELETE FROM purge_requests WHERE chat_id = $1", chat_id)
+            else:   # an agent may save it again, and only the owner lets a chat wake an app
+                await con.execute("DELETE FROM wake_chats WHERE chat_id = $1", chat_id)
             await journal.change(con, HERE + request["account"] + of_chat(d["title"], chat_id)
                                  + (tr("save", "зберігати") if save else tr("do not save", "не зберігати")),
                                  "rule", chat_id, mode and {"mode": mode, "note": note}, account_id=request["id"], chat_id=chat_id, owner=True)
