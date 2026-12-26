@@ -72,7 +72,7 @@ Everything is in `~/.tg-reader` (on Windows `%USERPROFILE%\.tg-reader`): `settin
 and the files. In `settings.env` you can change `AGENT_LANG` (`en` or `uk`), `TZ_NAME`, `BACKFILL_DAYS` (90), `TEXT_RETENTION_DAYS`
 (365), `RETENTION_DAYS` of files (90), `MEDIA_MAX_GB` (2) and `MEDIA_MAX_MB` (20); restart the AI client after that.
 For a second account set `TG_READER_HOME` to another folder and run `login` with it: the printed settings carry the folder and a
-name of their own.
+name of their own. A file the agent is to send goes into `~/.tg-reader/outbox`: put it there and name it.
 
 Before an update or a removal close the AI clients and `serve`, on any system: a new version changes the database, and Windows
 does not replace a program that is running at all.
@@ -151,7 +151,7 @@ These 7 appear once you allow [writing](#writing-in-telegram):
 | `save_draft` | `self` | A draft in a chat: you look at it and send it yourself |
 | `organize_chat` | `self` | Put a chat in a folder or in the archive, turn its sound off |
 | `forward_message` | `self`, to others `send` | Forward to yourself or, with `send`, to a chat |
-| `send_message` | `send` | Send or answer |
+| `send_message` | `send` | Send or answer, with formatting and a file if need be |
 | `change_message` | `send` | Edit or delete your own message, react to any |
 | `mark_read` | `send` | Mark a chat as read, only where the agent writes at once |
 
@@ -210,7 +210,7 @@ Messages are written by other people, so any of them may try to give orders to y
 comes of it. In both editions:
 
 - **What is not allowed does not pass.** Every request to Telegram is checked in `reader/collect.py`, at the lowest place where
-  Telethon sends them. Reading ones are in the list `ALLOWED`. One of the 13 writing ones passes only by a permit made for that very
+  Telethon sends them. Reading ones are in the list `ALLOWED`. One of the 15 writing ones passes only by a permit made for that very
   request, after the level and your answer, or your list of chats where it writes at once, have been read from the database again. A test walks through all the requests
   Telethon knows and makes sure that no other passes.
 - **Chats closed to the agent.** You can close any chat, in the panel or with `tg-reader-mcp close`: the agent then finds it neither in the archive nor
