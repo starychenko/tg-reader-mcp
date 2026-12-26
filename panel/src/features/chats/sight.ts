@@ -21,7 +21,7 @@ export const together = (parts: { account: string; opens: Opens }[]): OpensList 
 export function foldersOf({ folders, all }: Sight): FolderPick[] {
   const chosen = new Map(folders.map((f) => [f.name.toLowerCase(), f]))
   return [
-    ...all.map((name) => ({ name, picked: chosen.has(name.toLowerCase()), gone: false, n: chosen.get(name.toLowerCase())?.n })),
+    ...[...new Set(all)].map((name) => ({ name, picked: chosen.has(name.toLowerCase()), gone: false, n: chosen.get(name.toLowerCase())?.n })),
     ...folders.filter((f) => !f.found).map((f) => ({ name: f.name, picked: true, gone: all.length > 0 })),
   ]
 }

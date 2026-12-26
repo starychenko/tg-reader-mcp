@@ -22,6 +22,8 @@ it("lists the folders of Telegram and those chosen that are gone from it", () =>
   expect(foldersOf({ only: true, folders, all: ["Робота", "Дім"] })).toEqual([
     { name: "Робота", picked: true, gone: false, n: 4 }, { name: "Дім", picked: false, gone: false, n: undefined }, { name: "Стара", picked: true, gone: true },
   ])
+  // Telegram lets two folders have one name: chosen by it, they are one here
+  expect(foldersOf({ only: true, folders: [], all: ["Дім", "Дім"] })).toHaveLength(1)
   // the folders are not read yet: nothing is known to be gone
   expect(foldersOf({ only: true, folders: [{ name: "Робота", found: false, n: 0 }], all: [] })).toEqual([{ name: "Робота", picked: true, gone: false }])
 })
