@@ -517,7 +517,7 @@ async def for_later() -> None:
         await permits.set_level(pool, "send")
         p.owner += [{"action": "accept", "content": {"allow": True}}] * 2
         r = await p.tool("send_message", chat=str(TEAM), text="the price is 5", at=day)
-        assert "done: scheduled [s5]" in r and "(Etc/UTC)" in p.asked[0]["message"] and "the price is 5" not in await p.tool("read_live", chat=str(TEAM)), (r, p.asked)
+        assert "done: scheduled [s5]" in r and f"({cfg.tz})" in p.asked[0]["message"] and "the price is 5" not in await p.tool("read_live", chat=str(TEAM)), (r, p.asked)
         r = await p.tool("scheduled_messages", chat=str(TEAM))
         assert r.startswith('"Команда": scheduled\n[s5] ') and r.endswith("| Me: the price is 5"), r
         # he has confirmed it, so he is asked of a change too, whatever he allows there since
@@ -526,7 +526,7 @@ async def for_later() -> None:
         r = await p.tool("send_message", chat=str(TEAM), text="and the second", at=day)
         assert "[s6]" in r and "undo_change" in r and "ERROR" in await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="6", action="cancel"), r
         r = await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="s6", action="edit", at=day.replace("12:00", "13:00"))
-        assert "13:00 (Etc/UTC)" in r and len(p.asked) == 2, r
+        assert f"13:00 ({cfg.tz})" in r and len(p.asked) == 2, r
         r = await p.tool("scheduled_messages", chat=str(TEAM))
         assert re.search(r"12:00 .*the price is 6\n.*13:00 .*and the second$", r), r
         third = await p.tool("send_message", chat=str(TEAM), text="and the third", at=day)
