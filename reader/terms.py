@@ -32,20 +32,21 @@ _START, _END = f"(?<!{_WORD_CHAR})", f"(?!{_WORD_CHAR})"
 _GAP = re.compile(r"(?:(?<![сц]в)(?<=[бпвмф])|(?<=\bз)|(?<=\B[аеєиіїоуюя][рнз])|(?<=\b(?:ар|ін|юр))|(?<=[аеі]д))(?=[яюєї])")
 _WHOLE = {"лего", "лєго"}                 # never declined, and what is left of it would find "легко"
 
-# English. What its endings do not give: the first word of a line and its other forms. Without left, saw, fell, felt, lay and rose:
-# they are common words of their own
+# English. What its endings do not give: the first word of a line and its other forms. Without left, saw, fell, felt, lay, rose, led
+# (LED) and sat (Sat): more often they are words of their own
 _FORMS = {form: line.split() for line in (
     "beat beaten|become became|begin began begun|blow blew blown|break broke broken|bring brought|build built|burn burnt|buy bought|"
     "catch caught|choose chose chosen|come came|deal dealt|die died dying|draw drew drawn|drink drank drunk|drive drove driven|eat eaten|"
     "feed fed|fight fought|find found|fly flew flown|forget forgot forgotten|freeze froze frozen|get got gotten|give gave given|"
-    "grow grew grown|hang hung|hear heard|hide hid hidden|hold held|keep kept|know knew known|lead led|learn learnt|lend lent|"
+    "grow grew grown|hang hung|hear heard|hide hid hidden|hold held|keep kept|know knew known|learn learnt|lend lent|"
     "lose lost|make made|mean meant|meet met|pay paid|ride rode ridden|run ran|sell sold|send sent|shake shook shaken|shoot shot|"
-    "sing sang sung|sit sat|sleep slept|speak spoke spoken|spend spent|stand stood|steal stole stolen|stick stuck|strike struck|"
+    "sing sang sung|sleep slept|speak spoke spoken|spend spent|stand stood|steal stole stolen|stick stuck|strike struck|"
     "swim swam|take took taken|teach taught|tear tore torn|tell told|think thought|throw threw thrown|tie tied tying|"
     "understand understood|use used using|wake woke woken|wear wore worn|win won|write wrote written|"
     "child children|foot feet|knife knives|man men|mouse mice|person people|shelf shelves|tooth teeth|wife wives|woman women"
 ).split("|") for form in line.split()}
-_KEPT = {"news", "goods", "customs", "evening", "outing"}     # not of new, good, custom, even, out
+# not of new, good, custom, even, out, Wed, her, ear, Canva, Mar; the last ones would find every "can" and "will"
+_KEPT = {"news", "goods", "customs", "evening", "outing", "wedding", "herring", "earring", "canvas", "mars", "cans", "canned", "canning", "willing"}
 # a word like this doubles its last letter (plan, planned); what is left of "pricing" looks the same, so there price has lost its e
 _SHORT = re.compile("[^aeiou]*[aeiouy][^aeiouwxy]")
 
@@ -58,8 +59,8 @@ def _bases(word: str) -> list[str]:
         return [m[1] + "y", m[1] + "ie"]
     if (m := re.fullmatch("(.{3,})(?:ed|ing)", word)) and re.search("[aeiouy]", m[1]):
         x = m[1]
-        if x[-1] == x[-2] and x[-1] not in "aeiou":       # shipped is of ship, cancelled of cancel, but called of call
-            return [x] if x[-1] in "lsz" and _SHORT.fullmatch(x[:-1]) else [x, x[:-1]]
+        if x[-1] == x[-2] and x[-1] not in "aeiou":       # shipped is of ship, cancelled of cancel, but called of call, added of add
+            return [x] if len(x) == 3 or x[-1] in "lsz" and _SHORT.fullmatch(x[:-1]) else [x, x[:-1]]
         return [x + "e"] if _SHORT.fullmatch(x) or re.search("u$|[^e]e$", x) else [x]
     if m := re.fullmatch("(.{2,}[^su])s", word):
         return [m[1]]
@@ -70,6 +71,8 @@ def _forms(base: str) -> str:
     x, last = base[:-1], base[-1]
     if re.search("[^aeiou]y$", base):
         return x + "(?:y(?:ings?)?|ies|ied)"
+    if re.fullmatch(".ee", base):                         # bee, fee, see: not being, feed, seed
+        return base + "s?"
     if last == "e":                                       # boxe of "boxes" is box too
         return x + "(?:es?|ed|e?ings?)" + "?" * bool(re.search("..(?:[xo]|[cs]h)$|...[sz]$", x))
     if _SHORT.fullmatch(base):
@@ -99,7 +102,7 @@ def _stem(word: str) -> str:
     """A regex for the other forms of a word too: "подарунки" also finds "подарунок", "наявність" - "в наявності"."""
     if m := re.fullmatch(r"([а-яіїєґё'ʼ’-]+-)([а-яіїєґё'ʼ’]{4,})", word):
         return _spell(m[1]) + _stem(m[2])     # only the last part has other forms: екшн-камера / екшн-камери
-    if re.fullmatch("[a-z]{3,}", word):
+    if re.fullmatch("[a-z]{3,30}", word):  # a longer one is no word, and its forms would keep the database busy for minutes
         return _english(word)
     if not re.fullmatch(r"[а-яіїєґё'ʼ’]+", word):
         return _spell(word)               # codes, numbers, @names, links: exact
