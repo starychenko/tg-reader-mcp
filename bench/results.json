@@ -1,0 +1,309 @@
+{
+ "date": "2026-12-26",
+ "commits": {
+  "tg-reader-mcp": "ef5ae9ee6ceef849e0492ab43a1de7cdc21bd9d4",
+  "gramgrep": "c881f9a790a2453ca7542d2af2a8b359744ba651",
+  "chigwell/telegram-mcp": "61d8210fe87b1c19678bf3ba4fb80041133cf0ef"
+ },
+ "servers": {
+  "ours": {
+   "default": "read-only",
+   "instructions": 474,
+   "lists": {
+    "read-only": {
+     "tools": 29,
+     "tokens": 5599,
+     "brief": 4825
+    },
+    "everything": {
+     "tools": 38,
+     "tokens": 7466,
+     "brief": 6390
+    }
+   },
+   "last": {
+    "read_saved for each chat": {
+     "right": true,
+     "calls": 8,
+     "requests": 164,
+     "answers": 2658
+    }
+   },
+   "words": {
+    "search_saved": {
+     "meeting": {
+      "said": 4,
+      "found": 4,
+      "extra": 0,
+      "calls": 1,
+      "requests": 12,
+      "answers": 162
+     },
+     "company": {
+      "said": 3,
+      "found": 3,
+      "extra": 0,
+      "calls": 1,
+      "requests": 12,
+      "answers": 124
+     },
+     "invoice": {
+      "said": 4,
+      "found": 4,
+      "extra": 0,
+      "calls": 1,
+      "requests": 12,
+      "answers": 158
+     },
+     "подарунок": {
+      "said": 4,
+      "found": 4,
+      "extra": 1,
+      "calls": 1,
+      "requests": 14,
+      "answers": 230
+     },
+     "знижка": {
+      "said": 4,
+      "found": 4,
+      "extra": 0,
+      "calls": 1,
+      "requests": 14,
+      "answers": 196
+     },
+     "договір": {
+      "said": 4,
+      "found": 4,
+      "extra": 0,
+      "calls": 1,
+      "requests": 14,
+      "answers": 185
+     }
+    }
+   },
+   "prices": {
+    "40": {
+     "how": "search_files",
+     "right": true,
+     "calls": 1,
+     "requests": 13,
+     "answers": 125
+    },
+    "1400": {
+     "how": "search_files",
+     "right": true,
+     "calls": 1,
+     "requests": 13,
+     "answers": 125
+    }
+   },
+   "closed": {
+    "how": "the command close",
+    "calls": 10,
+    "open": 10,
+    "closed": 0
+   }
+  },
+  "kxddry": {
+   "default": "read-only",
+   "instructions": 436,
+   "lists": {
+    "read-only": {
+     "tools": 9,
+     "tokens": 2595,
+     "brief": 2352
+    },
+    "everything": {
+     "tools": 14,
+     "tokens": 4420,
+     "brief": 4042
+    }
+   },
+   "last": {
+    "one batch, select id, text": {
+     "right": true,
+     "calls": 1,
+     "requests": 255,
+     "answers": 1662
+    },
+    "one batch, select id, date, sender, text": {
+     "right": true,
+     "calls": 1,
+     "requests": 287,
+     "answers": 3436
+    }
+   },
+   "words": {
+    "sql, the word": {
+     "meeting": {
+      "said": 4,
+      "found": 1,
+      "extra": 0,
+      "calls": 1,
+      "requests": 94,
+      "answers": 93
+     },
+     "company": {
+      "said": 3,
+      "found": 2,
+      "extra": 0,
+      "calls": 1,
+      "requests": 94,
+      "answers": 130
+     },
+     "invoice": {
+      "said": 4,
+      "found": 1,
+      "extra": 0,
+      "calls": 1,
+      "requests": 94,
+      "answers": 94
+     },
+     "подарунок": {
+      "said": 4,
+      "found": 1,
+      "extra": 0,
+      "calls": 1,
+      "requests": 96,
+      "answers": 102
+     },
+     "знижка": {
+      "said": 4,
+      "found": 1,
+      "extra": 0,
+      "calls": 1,
+      "requests": 96,
+      "answers": 102
+     },
+     "договір": {
+      "said": 4,
+      "found": 1,
+      "extra": 0,
+      "calls": 1,
+      "requests": 96,
+      "answers": 102
+     }
+    },
+    "sql, its beginning": {
+     "meeting": {
+      "said": 4,
+      "found": 3,
+      "extra": 0,
+      "calls": 1,
+      "requests": 95,
+      "answers": 171
+     },
+     "company": {
+      "said": 3,
+      "found": 3,
+      "extra": 1,
+      "calls": 1,
+      "requests": 95,
+      "answers": 217
+     },
+     "invoice": {
+      "said": 4,
+      "found": 4,
+      "extra": 0,
+      "calls": 1,
+      "requests": 97,
+      "answers": 212
+     },
+     "подарунок": {
+      "said": 4,
+      "found": 4,
+      "extra": 1,
+      "calls": 1,
+      "requests": 97,
+      "answers": 284
+     },
+     "знижка": {
+      "said": 4,
+      "found": 4,
+      "extra": 1,
+      "calls": 1,
+      "requests": 96,
+      "answers": 292
+     },
+     "договір": {
+      "said": 4,
+      "found": 4,
+      "extra": 1,
+      "calls": 1,
+      "requests": 96,
+      "answers": 280
+     }
+    }
+   },
+   "prices": {
+    "40": {
+     "how": "media, inspect",
+     "right": true,
+     "calls": 1,
+     "requests": 25,
+     "answers": 12938
+    },
+    "1400": {
+     "how": "media, inspect",
+     "right": false,
+     "calls": 1,
+     "requests": 25,
+     "answers": 12938
+    }
+   },
+   "closed": {
+    "how": "TELEGRAM_ALLOWED_CHAT_IDS with the seven others",
+    "calls": 7,
+    "open": 7,
+    "closed": 0
+   }
+  },
+  "chigwell": {
+   "default": "everything",
+   "instructions": 0,
+   "lists": {
+    "read-only": {
+     "tools": 84,
+     "tokens": 23734,
+     "brief": 19399
+    },
+    "everything": {
+     "tools": 182,
+     "tokens": 54844,
+     "brief": 44801
+    }
+   },
+   "last": {
+    "get_messages for each chat": {
+     "right": true,
+     "calls": 8,
+     "requests": 180,
+     "answers": 4119
+    }
+   },
+   "words": {},
+   "prices": {
+    "40": {
+     "how": "inspect_document",
+     "right": false,
+     "calls": 1,
+     "requests": 23,
+     "answers": 32
+    },
+    "1400": {
+     "how": "inspect_document",
+     "right": false,
+     "calls": 1,
+     "requests": 23,
+     "answers": 32
+    }
+   },
+   "closed": {
+    "how": "TELEGRAM_BLOCKED_CHAT_IDS",
+    "calls": 8,
+    "open": 8,
+    "closed": 0
+   }
+  }
+ }
+}

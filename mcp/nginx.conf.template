@@ -1,5 +1,24 @@
-# Gateway: the only way in from the internet (Traefik -> here). Only /mcp, and only with the bearer key; nothing else of
-# the MCP server is exposed. Which methods /mcp takes is up to the MCP server.
+# Gateway: the only way in from the internet (Traefik -> here). /mcp and /upload with the bearer key; with MCP_ORIGIN /mcp also with
+# the token of a connected app, and the few addresses an app needs to get one (reader/oauth.py). Nothing else of the MCP server is
+# exposed. Which methods each takes is up to the MCP server.
+map "${MCP_ORIGIN}" $oauth { "" ""; default 1; }
+# only the look of it: whether the token lives, the MCP server knows
+map $http_authorization $app_token { default ""; "~^Bearer tga_[A-Za-z0-9_-]{43}$" $oauth; }
+# where a client learns how to connect
+map "$oauth:$status" $challenge {
+    default "";
+    ":401" "Bearer";
+    "1:401" 'Bearer resource_metadata="${MCP_ORIGIN}/.well-known/oauth-protected-resource/mcp"';
+}
+# the addresses open to everybody, each with a limit of its own: a flood of one does not stop the others. One count for all who come:
+# behind the proxy every address is the proxy's. An empty key is not counted
+map $uri $reads { default ""; "~^/\.well-known/" all; }
+map $uri $tokens { default ""; /oauth/token all; }
+map $uri $revokes { default ""; /oauth/revoke all; }
+limit_req_zone $reads zone=reads:1m rate=5r/s;
+limit_req_zone $tokens zone=tokens:1m rate=5r/s;
+limit_req_zone $revokes zone=revokes:1m rate=5r/s;
+
 server {
     listen 8080;
     server_tokens off;
@@ -9,7 +28,11 @@ server {
     set $mcp_upstream mcp;
 
     location = /mcp {
-        if ($http_authorization != "Bearer ${MCP_TOKEN}") { return 401; }
+        set $key $app_token;
+        if ($http_authorization = "Bearer ${MCP_TOKEN}") { set $key owner; }   # not in the map: it would not tell a letter from a capital one
+        if ($key = "") { return 401; }
+        proxy_hide_header WWW-Authenticate;
+        add_header WWW-Authenticate $challenge always;
         proxy_pass http://$mcp_upstream:8080/mcp;
         proxy_read_timeout 300s;
         proxy_http_version 1.1;
@@ -17,6 +40,27 @@ server {
         proxy_set_header Origin "";
         proxy_set_header Connection "";
         proxy_buffering off;
+    }
+    # a file for send_message, reader/outgoing.py: straight on, for nothing of it to stay here. Not for a connected app
+    location = /upload {
+        if ($http_authorization != "Bearer ${MCP_TOKEN}") { return 401; }
+        client_max_body_size 10m;
+        proxy_pass http://$mcp_upstream:8080/upload;
+        proxy_http_version 1.1;
+        proxy_set_header Host mcp;
+        proxy_set_header Connection "";
+        proxy_request_buffering off;
+    }
+    # \z and not $, which lets a path with a line feed after it through: the limits above would not count that one
+    location ~ ^/(\.well-known/oauth-(protected-resource(/mcp)?|authorization-server)|oauth/(token|revoke))\z {
+        if ($oauth = "") { return 404; }
+        limit_req zone=reads burst=20 nodelay;
+        limit_req zone=tokens burst=20 nodelay;
+        limit_req zone=revokes burst=20 nodelay;
+        limit_req_status 429;
+        client_max_body_size 8k;
+        proxy_pass http://$mcp_upstream:8080;
+        proxy_set_header Host mcp;
     }
     location = /healthz { return 200 "ok\n"; }
     location / { return 404; }

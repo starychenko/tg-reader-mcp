@@ -93,7 +93,7 @@ def run(args: list[str], data: bytes | None = None, timeout: float = 120, cap: i
         raise ChildError(tr("the parsing gave too much, the file is skipped", "розбір дав завеликий результат, файл пропущено"))
     if p.returncode != 0 or not buf:
         raise ChildError(tr("the parsing crashed (it seems there was not enough memory)",
-                            "розбір упав (схоже, не вистачило памяті)"))
+                            "розбір упав (схоже, не вистачило памʼяті)"))
     try:
         out = json.loads(buf)
         buf.clear()

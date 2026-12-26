@@ -13,7 +13,7 @@ def link(chat_id: int, msg_id: int, topic_id: int | None = None) -> str:
     return f"https://t.me/c/{s[4:]}/{topic_id}/{msg_id}" if topic_id else f"https://t.me/c/{s[4:]}/{msg_id}"
 
 
-async def _accounts(con, which: str = "") -> list[str]:
+async def accounts(con, which: str = "") -> list[str]:
     """Where the tables of the accounts of this connection's user are, each as "acc_1.". One turned off has no collector."""
     if cfg.lite:
         return [""]
@@ -24,7 +24,7 @@ async def _accounts(con, which: str = "") -> list[str]:
 async def ids(con, chat_id: int) -> list[int]:
     """A supergroup and the group it grew from are one chat under two ids, with one title."""
     out = {chat_id}
-    for acc in await _accounts(con):
+    for acc in await accounts(con):
         for r in await con.fetch(f"SELECT key, value FROM {acc}v_admin_state WHERE key LIKE 'migrated:%'"):
             pair = {int(r["key"].removeprefix("migrated:")), int(r["value"])}
             out |= pair if pair & out else set()
@@ -32,7 +32,7 @@ async def ids(con, chat_id: int) -> list[int]:
 
 
 async def _refresh(con) -> None:
-    for acc in await _accounts(con):
+    for acc in await accounts(con):
         await con.execute(f"SELECT {acc}request_rules_refresh()")
 
 
@@ -48,7 +48,7 @@ async def close(con, chat_ids: list[int], title: str = "") -> bool:
 
 async def may_reopen(con, chat_ids: list[int]) -> None:
     """ValueError: not now."""
-    for acc in await _accounts(con, "AND enabled"):   # saved again by its rule, it would not be deleted, and nobody would say so
+    for acc in await accounts(con, "AND enabled"):   # saved again by its rule, it would not be deleted, and nobody would say so
         if await con.fetchval(f"SELECT EXISTS (SELECT 1 FROM {acc}purge_requests JOIN {acc}messages USING (chat_id) "
                               "WHERE chat_id = ANY($1::bigint[]))", chat_ids):
             raise ValueError(tr("what is stored of it is still being deleted, open the chat in a few minutes",
@@ -56,12 +56,13 @@ async def may_reopen(con, chat_ids: list[int]) -> None:
 
 
 async def reopen(con, chat_ids: list[int]) -> bool:
-    """Only at the owner's own word. To write there at once is asked anew: he opens it to be read. ValueError: not now."""
+    """Only at the owner's own word. To write there at once and to be woken by it is asked anew: he opens it to be read. ValueError: not now."""
     await may_reopen(con, chat_ids)
     old = await con.fetch("DELETE FROM closed_chats WHERE chat_id = ANY($1::bigint[]) RETURNING chat_id", chat_ids)
     if old:
-        for acc in await _accounts(con):
-            await con.execute(f"DELETE FROM {acc}direct_chats WHERE chat_id = ANY($1::bigint[])", chat_ids)
+        for acc in await accounts(con):
+            for table in ("direct_chats",) if cfg.lite else ("direct_chats", "wake_chats"):
+                await con.execute(f"DELETE FROM {acc}{table} WHERE chat_id = ANY($1::bigint[])", chat_ids)
         await _refresh(con)
     return bool(old)
 

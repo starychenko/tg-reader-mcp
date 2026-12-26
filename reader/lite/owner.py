@@ -21,6 +21,7 @@ from .store import VERSION
 
 WAIT = 15.0     # for the next owner, when the last one has just ended
 OTHER = 5.0     # for one of another version: it may be gone, and only its file is left
+SETTLED = 10.0  # for all the copies of the last version to see that the database is of a newer one, and to end: run.behind()
 
 
 def take(path: Path) -> int | None:
@@ -73,6 +74,25 @@ def address() -> dict | None:
         return None
 
 
+async def older(pool) -> dict | None:
+    """Waits until no copy of an older version has the database: it does not know of what is new in this one. What is returned has not
+    ended: it holds the connection to Telegram. An empty one has not said who it is: it is starting, or is not signed in."""
+    began = time.monotonic()
+    while True:
+        new = await pool.fetchval("SELECT 1 FROM state WHERE key = 'upgraded' AND updated_at > now() - make_interval(secs => $1)", SETTLED)
+        at = address()
+        if at and at.get("db") == VERSION:
+            at = None
+        elif (lock := take(home.LOCK)) is not None:
+            os.close(lock)   # nobody is connected, or it was killed, and only its file is left
+            at = None
+        else:
+            at = at or {}
+        if at is None and not new or time.monotonic() - began > WAIT:
+            return at
+        await asyncio.sleep(0.3)
+
+
 async def ask(path: str, payload: dict, headers: dict[str, str]) -> httpx.Response:
     began = time.monotonic()
     while True:
@@ -80,8 +100,8 @@ async def ask(path: str, payload: dict, headers: dict[str, str]) -> httpx.Respon
         if at and at.get("db") != VERSION:   # it may not know what is asked for, and answers in another way
             if time.monotonic() - began > OTHER:
                 raise ValueError(tr("another copy of this program, of another version, holds the connection to Telegram: close all AI clients and "
-                                    "tg-reader-mcp serve, then open them again. The saved archive is available",
-                                    "зʼєднання з Telegram тримає інша копія цієї програми, іншої версії: закрий усі AI-клієнти і tg-reader-mcp serve, "
+                                    f"{home.RUN} serve, then open them again. The saved archive is available",
+                                    f"зʼєднання з Telegram тримає інша копія цієї програми, іншої версії: закрий усі AI-клієнти і {home.RUN} serve, "
                                     "потім відкрий знову. Збережене доступне"))
         elif at:
             try:

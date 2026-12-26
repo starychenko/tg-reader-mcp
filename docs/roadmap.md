@@ -1,88 +1,102 @@
-# План розвитку
+# Roadmap
 
-Два незалежні напрями: [що вміє агент](#що-вміє-агент) і [кілька користувачів та акаунтів](#кілька-користувачів-і-акаунтів). Номери
-етапів у кожному свої.
+[Українською](uk/roadmap.md)
 
-## Що вміє агент
+There are two independent directions: [what the agent can do](#what-the-agent-can-do) and
+[several users and accounts](#several-users-and-accounts). Each has its own numbering of stages. "Done" means written and tested with stand-ins for
+Telegram and the other services; what has not been tried on the real ones is listed under the tables.
 
-| # | Етап | Що отримує власник | Стан |
+## What the agent can do
+
+| # | Stage | What the owner gets | State |
 |---|---|---|---|
-| 1 | Бачить усе | Повне повідомлення (посилання під словами, цитати, реакції, опитування), `read_unread`, теми форумів онлайн, групи людей замість відділу; легкий варіант | виконано 2026-12-25 |
-| 2 | Адмінка і агент нарівні | Агент бачить стан, налаштування, витрати на розпізнавання й підказки; безпечне змінює сам, небезпечне - з підтвердженням власника. У панелі - домовленості й журнал "що змінив агент" зі скасуванням | виконано 2026-12-25 |
-| 3 | Перші записи в Telegram | Чернетки й нотатки собі; папки, архів, вимкнути звук. Нічого не йде іншим людям | виконано 2026-12-25 |
-| 4 | Відправка | Повідомлення й відповіді, кожне з підтвердженням власника; редагувати й видаляти своє, реакції, "прочитано", переслати | виконано 2026-12-25 |
-| 5 | Відправка одразу | У чатах, які вибрав власник, агент пише без окремого підтвердження, коли його попросили; всюди інде, як і раніше, з підтвердженням | виконано 2026-12-26 |
-| 6 | Пошук по всьому Telegram | Знайти публічний канал, групу, бота чи допис і одразу бачити, чи він живий: підписники, останній допис, позначки Telegram | виконано 2026-12-26 |
+| 1 | Sees everything | A message in full (links under words, quotes, reactions, polls), `read_unread`, forum topics live, groups of people instead of a department; the light edition | done 2026-12-25 |
+| 2 | Parity between the panel and the agent | The agent sees the state, the settings and what recognition costs. It changes what is safe itself, and the rest once the owner has confirmed it. The panel has the decisions and a journal of the agent's changes, with a way to undo them | done 2026-12-25 |
+| 3 | First writing in Telegram | Drafts and notes to oneself; folders, the archive, muting. Nothing goes to other people | done 2026-12-25 |
+| 4 | Sending | Messages and replies, each confirmed by the owner; editing and deleting one's own, reactions, marking as read, forwarding | done 2026-12-25 |
+| 5 | Sending at once | In chats the owner has chosen the agent writes without a separate confirmation when asked to; everywhere else it still needs one | done 2026-12-26 |
+| 6 | Search over all of Telegram | Finding a public channel, group, bot or post and seeing at once whether it is alive: subscribers, the last post, Telegram's labels | done 2026-12-26 |
+| 7 | Only chosen chats | The owner can show agents only chosen folders and chats; agents neither read the rest nor see it in lists | done 2026-12-26 |
+| 8 | Formatting, files, scheduled messages | Bold, code, a quote, links under words; a file in a message; sending later, and seeing, changing or cancelling what is scheduled | done 2026-12-26 |
+| 9 | Voice messages in the light edition | Voice messages and round videos become text: by Telegram itself or by a service with the owner's key | done 2026-12-26 |
+| 10 | Two languages | The tools, the panel, the bot, the digest and the documents in English or Ukrainian; the search knows the forms of English words | done 2026-12-26 |
+| 11 | ChatGPT and Claude | Connecting [by OAuth](operations.md#connect-chatgpt-or-claude-by-oauth), each app can be disconnected separately; [a new message wakes the app](operations.md#a-new-message-wakes-an-app) in chats the owner has chosen | done 2026-12-26 |
 
-За попитом, поза етапами: OAuth та адреса для claude.ai і ChatGPT, нове повідомлення будить агента, голосові в легкому варіанті.
+What will not be done: mass mailing, admin rights, blocking people, profile changes, payments, stories, deleting history.
 
-Не робитиметься: масові розсилки, права адміністратора, блокування людей, зміни профілю, платежі, сторіз, видалення історії.
+Writing in Telegram is off until the owner chooses a level ([tools.md](tools.md#writing-in-telegram)); how it is protected is in
+[security.md](security.md#how-it-is-protected).
 
-Запис у Telegram вимкнений, доки власник не вибере рівень ([tools.md](tools.md#запис-у-telegram)); як це захищено -
-[security.md](security.md#як-захищено).
+Some things can be done only in the panel, because the agent must not be able to do them: connecting or renaming an account, the recognition keys,
+opening a closed chat, choosing what the agent sees, the level of writing, the chats where it may write at once, the chats that wake an app,
+connecting an app or revoking it, answers to requests.
 
-Лишилось лише в панелі, бо агент не має цього вміти: підключити чи перейменувати акаунт, ключі розпізнавання, відкрити закритий чат, рівень
-запису, чати, де можна писати одразу, відповіді на запити.
+Not checked:
 
-Не перевірено:
+- [x] The level "For me" on the real Telegram, in Saved Messages (2026-12-25): a note, forwarding to oneself, a draft, the sound, undoing each.
+- [ ] On the real Telegram: folders and the archive; the level "Messages too": sending, editing, deleting, a reaction, marking as read.
+- [ ] On the real Telegram: formatting; a file and an image, the biggest ones of 10 MB too; scheduling, changing the time and the text, cancelling.
+- [ ] Only chosen chats with the folders of a real account: a chat added to a folder or taken out of it in Telegram.
+- [ ] The bot's buttons (`BOT_BUTTONS`), with a separate bot.
+- [ ] Connecting the real ChatGPT and Claude by OAuth, including the refresh of the keys after an hour and signing in through the panel's proxy.
+- [ ] Events for the real ChatGPT: whether it sees them, whether it confirms the address, whether it wakes up.
+- [ ] `tg-reader-mcp setup` on a clean Windows and on a Mac; whether the real Claude Code, Claude Desktop, Cursor and Codex see the server afterwards.
+- [ ] Confirming in the window of a real AI client (light edition): checked only at the level of the MCP protocol.
+- [ ] Voice messages in the light edition on the real Telegram, with Premium and without it, and with a real key of one of the services.
 
-- [x] Рівень "Для мене" на справжньому Telegram, у Збереженому (2026-12-25): нотатка, пересилання собі, чернетка, звук, скасування кожного.
-- [ ] На справжньому Telegram: папки й архів; рівень "Ще й повідомлення" - відправка, правка, видалення, реакція, "прочитано".
-- [ ] Кнопки бота (`BOT_BUTTONS`) з окремим ботом.
-- [ ] Підтвердження у вікні справжнього AI-клієнта (легкий варіант): перевірено лише за протоколом MCP.
+## Several users and accounts
 
-## Кілька користувачів і акаунтів
+The aim is for several people to use one server without seeing anything of each other's. Every stage ends with a working system.
 
-Мета - щоб одним сервером могли користуватись кілька людей, і ніхто не бачив чужого. Кожен етап закінчується робочою системою.
+### Stages
 
-### Етапи
-
-| # | Етап | Що отримує власник | Стан |
+| # | Stage | What the owner gets | State |
 |---|---|---|---|
-| 1 | Основа без зміни поведінки | Нічого видимого: дані розкладені по користувачу й акаунту, сесія зашифрована, збирач готовий до кількох акаунтів | виконано 2026-12-19 |
-| 2 | Кілька акаунтів власника | Другий акаунт поруч з основним, вхід через QR або номер у панелі, агент читає обидва | виконано 2026-12-24 |
-| 3 | Ізоляція користувачів | Межу між людьми тримає Postgres, у кожного свій токен MCP | не почато |
-| 4 | Портал | Вхід через Telegram, запрошення і заявки зі схваленням, кабінет, OAuth для claude.ai, свої ключі розпізнавання і сповіщення | не почато |
-| 5 | Перед відкриттям іншим | Без зберігання чужих файлів, ліміти на чати і строк тексту, доступ для агентів поза IP allowlist, стан акаунтів, шифровані бекапи, видалення, огляд безпеки | не почато |
+| 1 | The base, with no change in behaviour | Nothing visible: the data is separated by user and account, the session is encrypted, the collector is ready for several accounts | done 2026-12-19 |
+| 2 | Several accounts of the owner | A second account next to the main one, signing in with a QR code or a phone number in the panel, the agent reads both | done 2026-12-24 |
+| 3 | Isolation of users | Postgres keeps people apart; each has their own MCP token and connected apps | not started |
+| 4 | A portal | Signing in with Telegram, invitations and approved applications, a personal page, one's own recognition keys and alerts | not started |
+| 5 | Before it is opened to others | No storage of other people's files, limits on chats and on how long texts are kept, access for agents outside the IP allowlist, the state of accounts, encrypted backups, deletion, a security review | not started |
 
-### Що лишилось зробити
+### What is left to do
 
-До етапу 3 (другий користувач):
+Before stage 3 (a second user):
 
-- [ ] Спільні ролі (`mcp_app`, `indexer_app`, `recognizer_app`, `admin_app`) мають доступ до кожної `acc_*`/`u_*` -
-      потрібні ролі на користувача `u<id>_app` / `u<id>_ro`.
-- [ ] Користувач за токеном і входом: зараз `mcp` і панель завжди вважають, що це користувач 1.
-- [ ] Сповіщення всіх акаунтів ідуть на один `OWNER_ID`: потрібен отримувач на користувача.
-- [ ] `agent_ro` (інструмент `sql`) - 2 зʼєднання на всіх.
-- [ ] `notifier` ходить у базу як її власник: потрібна своя роль `notifier_app`, бо код читає тексти й ключі всіх
-      користувачів.
+- [ ] The shared roles (`mcp_app`, `indexer_app`, `recognizer_app`, `admin_app`) have access to every `acc_*`/`u_*`: each user
+      needs roles of their own, `u<id>_app` / `u<id>_ro`.
+- [ ] Telling users apart by the token and the sign-in: now `mcp` and the panel always assume user 1, and apps are connected to that user.
+- [ ] Alerts from all accounts go to the one `OWNER_ID`: each user needs a recipient of their own.
+- [ ] `agent_ro` (the tool `sql`) has 2 connections for everybody.
+- [ ] `notifier` connects to the database as its owner: it needs a role of its own, `notifier_app`, because the code reads the texts and
+      keys of all users.
 
-До етапу 4 (ключі інших людей):
+Before stage 4 (keys of other people):
 
-- [ ] Запечатати ключі розпізнавання, як сесії Telegram: зараз вони лежать у базі відкритими
-      ([security.md](security.md)).
+- [ ] Seal the recognition keys the way the Telegram sessions are sealed: now they are stored in the database unencrypted
+      ([security.md](security.md#known-limits)).
 
-Можна пізніше:
+Can wait:
 
-- [ ] Міграція: `lock_timeout` до advisory lock; скидання прав пропускає права на окремі колонки; повідомлення
-      "нічого не змінено" для не-Postgres помилок.
-- [ ] Перенос файлів: `lost+found` у корені `media/` теж переїде в `acc_1`; лишки `.acc_<id>.moving` поруч з
-      `acc_<id>` не зливаються.
-- [ ] Імпорт сесії при старті процесу без тайм-ауту.
-- [ ] `tests/rehearse_migration.py` не в CI; тест SIGTERM не проганяє справжній `collect-account`.
-- [ ] Пароль `POSTGRES_PASSWORD` у лапках у `.env` `deploy.sh` читає інакше, ніж compose.
+- [ ] The migration: `lock_timeout` before the advisory lock; the reset of rights skips rights on single columns; the message
+      "nothing is changed" for errors that are not from Postgres.
+- [ ] Moving the files: `lost+found` in the root of `media/` moves to `acc_1` too; what is left in `.acc_<id>.moving` next to
+      `acc_<id>` is not merged.
+- [ ] Importing a session when the process starts has no timeout.
+- [ ] `tests/rehearse_migration.py` is not in CI; stopping a real `collect-account` (SIGTERM) is tested only without a sign-in to Telegram.
+- [ ] If `POSTGRES_PASSWORD` is in quotes in `.env`, `deploy.sh` and compose read it differently.
 
-### Не перевірено
+### Not checked
 
-- [ ] Вхід в акаунт не з DC 2, з паролем 2FA, скасування на кроці коду; чи видає Telegram новий QR раніше строку і чи діє
-      тоді старий; номер, для якого код приходить на пошту.
+- [ ] Signing in to an account that is not in DC 2, signing in with a 2FA password, cancelling at the code step; whether Telegram gives a new QR
+      code early and whether the old one still works then; a number whose code comes by email.
 
-### Відомі межі
+### Known limits
 
-- Однакове голосове в двох акаунтах розпізнається двічі.
-- Сповіщення може повторитись, якщо акаунт, що його надіслав, вимкнули, а інший зберіг повідомлення пізніше.
-- Приховування паролів у відповідях агента ввімкнене завжди.
-- Вимкнення акаунта - лише в базі ([operations.md](operations.md#акаунти)); вихід з Telegram при відключенні -
-  етап 5, робить збирач.
+- The same voice message in two accounts is recognized twice.
+- An alert may come twice if the account that sent it was turned off and another one saved the message later.
+- Masking of passwords in the agent's answers is always on.
+- An account can be turned off only in the database ([operations.md](operations.md#accounts)). Signing it out of Telegram at the same time is
+  part of stage 5; the collector will do it.
 
-Ризик: Telegram може обмежити вхід неофіційного застосунку з адреси дата-центру. Підключати по одному, з паузою.
+The risk: Telegram may restrict an unofficial app that signs in from a data centre's address.
+Connect accounts one at a time, with a pause between them.

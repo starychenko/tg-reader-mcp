@@ -10,7 +10,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { useShown } from "@/hooks/use-shown"
 import { answered, api, ApiError, errorText, type PeopleGroup } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
-import { GROUP, tidy } from "./groups"
+import { tr } from "@/lib/lang"
+import { GROUP, NEW_NAME, tidy } from "./groups"
 
 /** The name of a group: a new one, or another name for `group`, in the place of its row. */
 export function GroupForm({ account, group, groups, open, onClose, onMerge }: {
@@ -33,7 +34,7 @@ export function GroupForm({ account, group, groups, open, onClose, onMerge }: {
     e.preventDefault()
     const sent = input.current!.value, name = tidy(sent)
     if (!name) {
-      setError({ text: "Впиши назву" })
+      setError({ text: tr("Enter a name", "Впиши назву") })
       input.current!.focus()
       return
     }
@@ -41,14 +42,18 @@ export function GroupForm({ account, group, groups, open, onClose, onMerge }: {
     setError(null)
     try {
       if (group) await api.renameGroup(account, group.id, name); else await api.createGroup(account, name)
-      toast.success(group ? "Назву збережено" : `Групу "${name}" створено`)
+      toast.success(group ? tr("The name is saved", "Назву збережено") : tr(`Group "${name}" created`, `Групу "${name}" створено`))
       if (input.current?.value === sent) input.current.value = ""   // the next name, typed meanwhile, stays
       onClose?.()
     } catch (err) {
       if (shown.current && !(group && err instanceof ApiError && err.status === 404)) {   // a group that is gone takes its row and this form away
-        setError({ text: `Не вийшло: ${errorText(err)}`, taken: err instanceof ApiError && err.status === 409 ? err.data.id : undefined })
+        setError({
+          text: tr(`It did not work: ${errorText(err)}`, `Не вийшло: ${errorText(err)}`),
+          taken: err instanceof ApiError && err.status === 409 ? err.data.id : undefined,
+        })
         input.current?.focus()
-      } else failedAway(`Група "${group?.name ?? name}"`, group ? "перейменовано" : "створено", errorText(err), answered(err))
+      } else failedAway(tr(`Group "${group?.name ?? name}"`, `Група "${group?.name ?? name}"`),
+        group ? tr("renamed", "перейменовано") : tr("created", "створено"), errorText(err), answered(err))
     }
     void client.invalidateQueries({ queryKey: ["people"] })   // without an answer it may be done too
     setSaving(false)
@@ -56,10 +61,14 @@ export function GroupForm({ account, group, groups, open, onClose, onMerge }: {
 
   const field = (
     <Input ref={input} id={id} defaultValue={group?.name} maxLength={GROUP.name} autoComplete="off" autoFocus={!!group} onChange={() => setError(null)}
-      placeholder={group ? undefined : "Назва нової групи"} aria-label={group ? `Нова назва групи ${group.name}` : "Назва нової групи"} aria-invalid={!!error}
-      aria-describedby={error ? `${id}-error` : undefined} className={group ? undefined : "w-0 flex-1"} />
+      placeholder={group ? undefined : NEW_NAME} aria-label={group ? tr(`New name for the group ${group.name}`, `Нова назва групи ${group.name}`) : NEW_NAME}
+      aria-invalid={!!error} aria-describedby={error ? `${id}-error` : undefined} className={group ? undefined : "w-0 flex-1"} />
   )
-  const button = <BusyButton type="submit" variant={group ? "default" : "outline"} size={group ? "sm" : "default"} busy={saving}>{saving && <Spinner />}{group ? "Зберегти" : "Створити"}</BusyButton>
+  const button = (
+    <BusyButton type="submit" variant={group ? "default" : "outline"} size={group ? "sm" : "default"} busy={saving}>
+      {saving && <Spinner />}{group ? tr("Save", "Зберегти") : tr("Create", "Створити")}
+    </BusyButton>
+  )
   return (
     <form ref={form} onSubmit={save} noValidate className="grid scroll-mb-3 gap-2">
       {group ? field : <div className="flex gap-2">{field}{button}</div>}
@@ -67,8 +76,10 @@ export function GroupForm({ account, group, groups, open, onClose, onMerge }: {
       {group && (
         <div className="flex flex-wrap gap-2">
           {button}
-          <Button type="button" variant="outline" size="sm" onClick={onClose}>Скасувати</Button>
-          {into && into.id !== group.id && <Button type="button" variant="outline" size="sm" onClick={() => onMerge?.(into)}>Обʼєднати з нею</Button>}
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>{tr("Cancel", "Скасувати")}</Button>
+          {into && into.id !== group.id && (
+            <Button type="button" variant="outline" size="sm" onClick={() => onMerge?.(into)}>{tr("Merge into it", "Обʼєднати з нею")}</Button>
+          )}
         </div>
       )}
     </form>

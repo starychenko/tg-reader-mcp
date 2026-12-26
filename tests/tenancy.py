@@ -315,7 +315,7 @@ async def connections() -> None:
     await p.close()
     # all the services together leave the collector, with its process for each account, half of the server's connections
     limits = await pool.fetch("SELECT rolconnlimit FROM pg_roles WHERE rolname IN ('mcp_app', 'indexer_app', "
-                              "'recognizer_app', 'admin_app', 'connector_app', 'agent_ro')")
+                              "'recognizer_app', 'admin_app', 'connector_app', 'courier_app', 'agent_ro')")
     assert min(r[0] for r in limits) > 0 and sum(r[0] for r in limits) <= int(await pool.fetchval("SHOW max_connections")) / 2, limits
     await pool.close()
 
@@ -406,7 +406,7 @@ async def groups_of_people() -> None:
 
     async def may(role, table):
         return {p for p in ("SELECT", "INSERT", "UPDATE", "DELETE") if await pool.fetchval("SELECT has_table_privilege($1, $2, $3)", role, table, p)}
-    for role in ("mcp_app", "admin_app", "agent_ro", "indexer_app", "recognizer_app", "connector_app"):
+    for role in ("mcp_app", "admin_app", "agent_ro", "indexer_app", "recognizer_app", "connector_app", "courier_app"):
         ours = role in ("mcp_app", "admin_app")
         assert await may(role, "u_1.people_groups") == ({"SELECT", "INSERT", "UPDATE", "DELETE"} if ours else set()), role
         assert await may(role, "u_1.people_group_members") == ({"SELECT", "INSERT", "DELETE"} if ours else set()), role
@@ -428,10 +428,124 @@ async def writing_at_once() -> None:
     await (await common.connect_db()).close()
     assert await pool.fetchval("SELECT count(*) FROM acc_1.direct_chats") == 0
     may = {role: {p for p in ("SELECT", "INSERT", "UPDATE", "DELETE") if await pool.fetchval("SELECT has_table_privilege($1, 'acc_1.direct_chats', $2)", role, p)}
-           for role in ("mcp_app", "agent_ro", "indexer_app", "recognizer_app", "connector_app", "admin_app")}
-    assert may == {"mcp_app": {"SELECT"}, "agent_ro": set(), "indexer_app": set(), "recognizer_app": set(), "connector_app": set(),
+           for role in ("mcp_app", "agent_ro", "indexer_app", "recognizer_app", "connector_app", "courier_app", "admin_app")}
+    assert may == {"mcp_app": {"SELECT"}, "agent_ro": set(), "indexer_app": set(), "recognizer_app": set(), "connector_app": set(), "courier_app": set(),
                    "admin_app": {"SELECT", "INSERT", "UPDATE", "DELETE"}}, may
     await pool.execute("DROP TABLE acc_1.writable_chats")
+    await pool.close()
+
+
+async def connected_apps() -> None:
+    """Only the panel gives an app access, and only as a code. The server makes tokens of it and takes access away, and never gives it.
+    The courier sees nothing but the addresses it goes to, what it posts there, and which messages wake an app: numbers and time."""
+    pool = await common.connect_db()
+    adm, mcp, ro = [await asyncpg.connect(url) for url in (ADM_URL, MCP_URL, SQL_URL)]
+    grant = await adm.fetchval("INSERT INTO core.app_grants (client_id, name, redirect_host, resource) VALUES ('https://a.example/c', 'А', 'a.example', "
+                               "'https://mcp.example/mcp') RETURNING id")
+    await adm.execute("INSERT INTO core.app_tokens (hash, grant_id, redirect_uri, challenge, expires_at) VALUES ('\\x01', $1, 'https://a.example/b', 'c', now())", grant)
+    assert await pool.fetchval("SELECT kind FROM core.app_tokens") == "code"
+    for q in ("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ('\\x02', 1, 'access', now())", "SELECT hash FROM core.app_tokens",
+              "UPDATE core.app_tokens SET used_at = NULL", "UPDATE core.app_grants SET resource = ''", "UPDATE core.app_clients SET document = ''"):
+        await denied(adm, q)
+    await mcp.execute("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ('\\x02', $1, 'access', now())", grant)
+    await mcp.execute("UPDATE core.app_tokens SET used_at = now(); UPDATE core.app_grants SET used_at = now()")
+    for q in ("INSERT INTO core.app_grants (client_id, name, redirect_host, resource) VALUES ('', '', '', '')", "UPDATE core.app_grants SET resource = ''",
+              "UPDATE core.app_tokens SET grant_id = 1", "UPDATE core.app_tokens SET expires_at = now()", "SELECT * FROM core.app_clients"):
+        await denied(mcp, q)
+    for q in ("SELECT * FROM core.app_clients", "SELECT * FROM core.app_grants", "SELECT * FROM core.app_tokens"):
+        await denied(ro, q)
+    # what wakes an app: the server asks for it, the courier alone says that the address wants it, and reads the secret; the panel looks on
+    await mcp.execute("INSERT INTO core.app_events (id, grant_id, url, chat_id, secret, expires_at) VALUES ('sub_a', $1, 'https://a.example/e', NULL, 'whsec_x', now())", grant)
+    await mcp.execute("UPDATE core.app_events SET secret = 'whsec_y', created_at = now(), expires_at = now() + interval '1 hour'")
+    for q in ("SELECT secret FROM core.app_events", "UPDATE core.app_events SET verified_at = now()", "UPDATE core.app_events SET url = ''", "UPDATE core.app_events SET chat_id = 1",
+              "INSERT INTO core.app_events (id, grant_id, url, secret, expires_at, verified_at) VALUES ('sub_b', 1, '', '', now(), now())",
+              "SELECT * FROM core.app_deliveries", "INSERT INTO acc_1.wake_chats (chat_id) VALUES (1)", "DELETE FROM acc_1.wake_chats"):
+        await denied(mcp, q)
+    for q in ("SELECT secret FROM core.app_events", "UPDATE core.app_events SET expires_at = now()", "DELETE FROM core.app_events", "SELECT * FROM core.app_deliveries",
+              "SELECT * FROM acc_1.wake_messages"):
+        await denied(adm, q)
+    for q in ("SELECT * FROM core.app_events", "SELECT * FROM core.app_deliveries", "SELECT * FROM wake_chats", "SELECT * FROM acc_1.wake_messages"):
+        await denied(ro, q)
+    await pool.execute("INSERT INTO chats (id, title, enabled) VALUES (5, 'Чат', true), (6, 'Інший', true), (7, 'Закритий', true); INSERT INTO closed_chats (chat_id) VALUES (7); "
+                       "INSERT INTO messages (chat_id, msg_id, date, text, out, deleted) SELECT c, n, now() - interval '1 hour' * (n = 4)::int, 'слова', n = 2, n = 3 "
+                       "FROM unnest('{5,6,7}'::bigint[]) c, generate_series(1, 4) n")
+    await adm.execute("INSERT INTO acc_1.wake_chats (chat_id, title, at) VALUES (5, 'Чат', now() - interval '1 minute'), (7, 'Закритий', now() - interval '1 minute')")
+    await adm.execute("INSERT INTO core.app_clients (client_id) VALUES ('https://a.example/c')")
+    async with pool.acquire() as con:
+        await con.execute("SET ROLE courier_app")
+        assert await con.fetchval("UPDATE core.app_clients SET document = '{}', error = '' RETURNING client_id") == "https://a.example/c"
+        assert await con.fetchval("UPDATE core.app_events SET verified_at = now(), error = '' RETURNING secret") == "whsec_y"
+        # neither his own words, nor what was deleted or written before, nor another chat, nor a closed one
+        assert [tuple(r)[:2] for r in await con.fetch("SELECT * FROM acc_1.wake_messages")] == [(5, 1)] and len(await con.fetch("SELECT id, enabled FROM core.accounts")) >= 1
+        await con.execute("INSERT INTO core.app_deliveries (sub_id, account_id, chat_id, msg_id, at) VALUES ('sub_a', 1, 5, 1, now())")
+        for q in ("UPDATE core.app_events SET url = ''", "UPDATE core.app_events SET secret = ''", "UPDATE core.app_events SET expires_at = now()", "SELECT client_id FROM core.app_grants",
+                  "INSERT INTO core.app_events (id, grant_id, url, secret, expires_at) VALUES ('sub_b', 1, '', '', now())", "SELECT * FROM acc_1.messages",
+                  "SELECT * FROM acc_1.v_messages", "SELECT * FROM acc_1.wake_chats", "SELECT * FROM u_1.closed_chats", "SELECT name FROM core.accounts"):
+            await denied(con, q)
+        for q in ("SELECT * FROM core.app_grants", "SELECT * FROM core.app_tokens", "SELECT * FROM core.accounts", "SELECT * FROM core.sessions", "SELECT * FROM core.users",
+                  "SELECT * FROM acc_1.chats", "SELECT * FROM u_1.directory", "UPDATE core.app_clients SET client_id = ''", "DELETE FROM core.app_clients",
+                  "INSERT INTO core.app_clients (client_id) VALUES ('https://b.example/c')"):
+            await denied(con, q)
+        await con.execute("RESET ROLE")
+    assert not await pool.fetch("SELECT r, t FROM unnest(ARRAY['agent_ro', 'indexer_app', 'recognizer_app', 'connector_app']) r, unnest(ARRAY['app_clients', "
+                                "'app_grants', 'app_tokens', 'app_events', 'app_deliveries']) t WHERE has_any_column_privilege(r, 'core.' || t, 'SELECT, INSERT, UPDATE') OR has_table_privilege(r, 'core.' || t, 'DELETE')")
+    # taken away: the tokens go with it, whoever does it
+    assert await adm.fetchval("DELETE FROM core.app_grants RETURNING id") == grant and await pool.fetchval("SELECT count(*) FROM core.app_tokens") == 0
+    assert await pool.fetchval("SELECT (SELECT count(*) FROM core.app_events) + (SELECT count(*) FROM core.app_deliveries)") == 0
+    await pool.execute("DELETE FROM messages; DELETE FROM chats WHERE id IN (5, 6, 7); DELETE FROM closed_chats; DELETE FROM wake_chats")
+    for con in (adm, mcp, ro):
+        await con.close()
+    await pool.close()
+
+
+async def files_to_send() -> None:
+    """The server of the tools puts a file there and neither reads it back nor puts another in its place. The panel gets the one file of
+    a request that waits, by the number of that request."""
+    from reader import outgoing
+    pool = await common.connect_db()
+    mcp, adm = await asyncpg.connect(MCP_URL), await asyncpg.connect(ADM_URL)
+    held = await outgoing.keep(mcp, b"%PDF-1")
+    assert await outgoing.keep(mcp, b"%PDF-1") == await outgoing.known(mcp, held["sha256"]) == held
+    for q in ("SELECT data FROM outgoing", "SELECT * FROM outgoing", "UPDATE outgoing SET data = '1'", "UPDATE outgoing SET head = 'x'", "UPDATE outgoing SET sha256 = 'x'",
+              "INSERT INTO outgoing (sha256, at, size, looks, head, data) VALUES ('x', now() + interval '9 years', 1, '', '', '1')", "SELECT waiting_file(1)"):
+        await denied(mcp, q)
+    for q in ("SELECT data FROM outgoing", "INSERT INTO outgoing (sha256, size, looks, head, data) VALUES ('x', 1, '', '', '1')", "UPDATE outgoing SET data = '1'"):
+        await denied(adm, q)
+    others = await pool.fetch("SELECT r FROM unnest(ARRAY['agent_ro', 'indexer_app', 'recognizer_app', 'connector_app', 'courier_app']) r WHERE has_any_column_privilege(r, 'u_1.outgoing', "
+                              "'SELECT, INSERT, UPDATE') OR has_table_privilege(r, 'u_1.outgoing', 'DELETE') OR has_function_privilege(r, 'u_1.waiting_file(bigint)', 'EXECUTE')")
+    assert not others, others
+
+    async def ask(payload: str, kind: str = "send", ago: int = 0) -> int:
+        return await pool.fetchval("INSERT INTO requests (account_id, kind, payload, at) VALUES (1, $1, $2, now() - make_interval(hours => $3)) RETURNING id", kind, payload, ago)
+    named = '{"sha256": "%s"}' % held["sha256"]
+    n = await ask(named)
+    assert await adm.fetchval("SELECT waiting_file($1)", n) == b"%PDF-1"
+    for other in (await ask(named + " ", ago=25), await ask(named, "edit"), await ask('{"text": "%s"}' % held["sha256"]), 404):
+        assert await adm.fetchval("SELECT waiting_file($1)", other) is None, other
+    await pool.execute("DELETE FROM requests WHERE id <> $1", n)
+    async with adm.transaction():   # as confirm.decide() of the panel does
+        await adm.execute("UPDATE requests SET status = 'approved' WHERE id = $1", n)
+        await outgoing.drop(adm, named)
+    assert await adm.fetchval("SELECT waiting_file($1)", n) is None and await pool.fetchval("SELECT count(*) FROM outgoing") == 1, "it is being sent"
+    # one that is being asked for at this very moment is not lost with the request before it
+    async with mcp.transaction():
+        await outgoing.known(mcp, held["sha256"])
+        await adm.execute("UPDATE requests SET status = 'declined' WHERE id = $1", n)
+
+        async def drop():
+            async with adm.transaction():
+                await outgoing.drop(adm, named)
+        going = asyncio.ensure_future(drop())
+        await asyncio.sleep(0.3)
+        assert not going.done()
+        n = await mcp.fetchval("INSERT INTO requests (account_id, kind, payload) VALUES (1, 'send', $1) RETURNING id", named)
+    await going
+    assert await adm.fetchval("SELECT waiting_file($1)", n) == b"%PDF-1"
+    await adm.execute("UPDATE requests SET status = 'declined' WHERE id = $1", n)
+    await drop()
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 0
+    for con in (mcp, adm):
+        await con.close()
     await pool.close()
 
 
@@ -1298,7 +1412,7 @@ async def supervisor_pending() -> None:
 
 async def main() -> None:
     want = await fresh()
-    for section in (busy_start, cleaning_gives_way, two_starts, connections, directory_speed, shared_username, groups_of_people, writing_at_once, deleted_items,
+    for section in (busy_start, cleaning_gives_way, two_starts, connections, directory_speed, shared_username, groups_of_people, writing_at_once, connected_apps, files_to_send, deleted_items,
                     migrated, atomic, unknown, cli, config_section, keys_section, sessions_section, supervisor_section, children_section,
                     logins_section, first_login, supervisor_pending):
         await reset()

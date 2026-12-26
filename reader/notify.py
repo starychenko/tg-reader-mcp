@@ -25,10 +25,10 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 
-from . import accounts, questions, settings
+from . import accounts, ahead, questions, settings
 from .common import alert_key, get_state, sent_key, set_state
 from .config import SERVICE_CHATS, Config, cfg
-from .digest import alert, defang, msg_link, send
+from .digest import DAY_TIME, alert, defang, msg_link, send
 from .lang import tr
 
 log = logging.getLogger("notify")
@@ -36,7 +36,6 @@ URGENT_CHATS = [int(x) for x in os.environ.get("URGENT_CHATS", "").split(",") if
 LOOKBACK_H = 16          # hours, at least: lookback()
 TEXT_CAP = 300
 SUPERGROUP = -1000000000000   # ids from here down: supergroups and channels, where msg_id is the same for every member
-DAY_TIME = tr("%d %b %H:%M", "%d.%m %H:%M")   # 05.06 is the 6th of May to some
 LONG_AGO = datetime.min.replace(tzinfo=timezone.utc)
 STEADY = timedelta(minutes=10)   # a collector process that has worked this long is well again (supervisor.STABLE_SEC)
 
@@ -179,7 +178,8 @@ async def send_audit(pool: asyncpg.Pool) -> None:
     loop = asyncio.get_running_loop()
     if loop.time() < _audit_retry["at"]:
         return
-    await pool.execute("DELETE FROM audit WHERE sent_at < now() - interval '90 days'")
+    # what tells of a message still to be sent is kept until it is: a year ahead at most
+    await pool.execute("DELETE FROM audit WHERE sent_at < now() - interval '90 days' AND NOT coalesce(ref, '') = ANY($1::text[])", [r["ref"] for r in await ahead.found(pool)])
     rows = await pool.fetch("SELECT id, at, text FROM audit WHERE sent_at IS NULL ORDER BY id LIMIT 500")
     if not rows:
         return

@@ -1,534 +1,428 @@
-# Експлуатація
+# Operations
 
-## Встановлення
+[Українською](uk/operations.md)
 
-Потрібно: Linux-сервер з Docker і Docker Compose 2.21+, reverse proxy з TLS (Pangolin, Traefik, Caddy тощо),
-API id і hash з [my.telegram.org](https://my.telegram.org) і бот від @BotFather.
+This is about the server. The light edition is installed and set up by one command: [README](../README.md#light-edition-start-in-five-minutes).
 
-1. Склади код у `/opt/stacks/tg-reader` (або будь-куди), `cp .env.example .env && chmod 600 .env` (у файлі всі паролі)
-   і заповни: див. [configuration.md](configuration.md). Паролі й токени - кожен свій `openssl rand -hex 24`.
-2. Папки: бекапи належать uid 70 (postgres), `data` і `media` - uid 10002 (застосунок). Інакше docker створить їх від
-   root, і вхід та збирач не зможуть у них писати:
+## Installation
+
+You need a Linux server with Docker (25.0.5 or newer is better, [here is why](security.md#known-limits)) and Docker Compose 2.21+, a reverse proxy with TLS
+(Pangolin, Traefik, Caddy or another), an API id and hash from [my.telegram.org](https://my.telegram.org) and a bot from @BotFather. Run the commands as root:
+`chown` needs it.
+
+1. Put the code into `/opt/stacks/tg-reader` (or anywhere), run `cp .env.example .env && chmod 600 .env` (the file holds all the passwords) and fill it in: see
+   [configuration.md](configuration.md). Every password and token is an `openssl rand -hex 24` of its own.
+2. Folders: the backups belong to uid 70 (postgres), `data` and `media` to uid 10002 (the application). Otherwise docker makes them as root, and the sign-in and
+   the collector cannot write to them:
    ```bash
    mkdir -p backups data media
    chown 70:70 backups && chown 10002:10002 data media && chmod 700 backups data media
    ```
-3. Мережа reverse proxy (або своя, тоді `EDGE_NETWORK` у `.env`):
+3. The network of the reverse proxy. Only the proxy, `gateway` and `admin` should be in it. If you take one of your own, set `EDGE_NETWORK` in `.env` and also
+   `EDGE_GATEWAY_IP` and `EDGE_ADMIN_IP`, two free addresses of its subnet. Docker gives fixed addresses only in a network made with `--subnet`:
    ```bash
    docker network create --subnet 10.203.14.0/24 tgmcp_edge
    ```
-   Без неї `deploy.sh` зупиниться з рядком `network ... declared as external, but could not be found`.
-4. Ключі запечатування сесії - до входу і до першого `docker compose up` (інакше docker створить на місці файлів
-   ключів порожні каталоги, див. "Типові проблеми"):
+   Without it `deploy.sh` stops with the line `network ... declared as external, but could not be found`.
+4. The keys that seal the session. Make them before the sign-in and before the first `docker compose up`, or docker makes empty folders where the key files
+   should be:
    ```bash
    docker compose build
    mkdir -p secrets && chown 10002:10002 secrets && chmod 700 secrets
-   docker run --rm --network none -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
+   docker run --rm --network none -e AGENT_LANG=en -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
    ```
-   Скопіюй `secrets/master.key` у безпечне місце офлайн: без нього сесію не розпечатати (див. [security.md](security.md)).
-   Другий файл копіювати не треба: якщо є лише `master.key`, та сама команда допише `master.pub` з нього.
-5. Вхід у Telegram для першого акаунта. Можна пропустити й увійти з панелі після запуску: "Акаунти" -> "Підключити
-   акаунт" або "Увійти знову", обидва заповнюють акаунт 1; до того в журналі збирача буде `not logged in`. API id/hash,
-   телефон, код і пароль 2FA вводиш сам; сесія лягає в `data/session.sealed` (запечатана відкритим ключем), збирач
-   переносить її в базу перед кожним запуском процесу акаунта:
+   Copy `secrets/master.key` to a safe place offline: without it the session cannot be opened (see [security.md](security.md#telegram-session-and-keys)). The
+   other file needs no copy: if there is only `master.key`, the same command makes `master.pub` from it.
+5. Sign in to Telegram for the first account. You can skip this and sign in from the panel after the start: Accounts > "Connect an account". You type the API id
+   and hash, the phone number, the code and the 2FA password yourself; the session goes into `data/session.sealed`, sealed, and the collector moves it into the
+   database:
    ```bash
    docker compose run --rm login
    ```
-6. Запуск:
+6. Start:
    ```bash
    docker compose up -d
    ```
-7. Reverse proxy: домен агента на `gateway:8080` (бажано з IP allowlist), домен панелі на `admin:8080` (адреса `EDGE_ADMIN_IP`) через
-   Pangolin або інший проксі, що сам авторизує людину і **перезаписує** заголовок `Remote-Email`.
-8. Бот сповіщень: власник натискає в ньому Start.
-9. Підключення в Claude: URL `https://<домен>/mcp`, заголовок `Authorization: Bearer <MCP_TOKEN>`.
-10. Довідник людей - у панелі або попроси агента (`set_person`); розпізнавання - у панелі.
+7. The reverse proxy: the agent's domain goes to `gateway:8080` (preferably with an IP allowlist), the panel's domain to `admin:8080` (the address
+   `EDGE_ADMIN_IP`) through Pangolin or another proxy that signs people in by itself and **overwrites** the header `Remote-Email`.
+8. The bot for alerts: the owner presses Start in it.
+9. The agent: the URL `https://<agent domain>/mcp` with the header `Authorization: Bearer <MCP_TOKEN>`. Instead of this header, ChatGPT, Claude and others can
+   [connect by OAuth](#connect-chatgpt-or-claude-by-oauth).
+10. The directory of people is filled in in the panel, or by asking the agent (`set_person`); recognition is set up in the panel. Writing in Telegram is off
+    until you choose a level in the settings.
 
-Кроки 2 і 4 на наявному сервері робить `deploy.sh`.
+[`deploy.sh`](#updating-deploysh) does steps 2 and 4 by itself, but the folder with a filled `.env` and the network of step 3 have to be there before it.
 
-## Акаунти
+### Hand over a file to send
 
-**Підключити ще один** - у панелі, "Акаунти" -> "Підключити акаунт" ([panel.md](panel.md)). Команд на сервері не
-треба: збирач прийме вхід за кілька секунд.
+A file too big for a tool call is first handed over by an agent that has a terminal, with the key `MCP_TOKEN` (the key of a [connected
+app](#connect-chatgpt-or-claude-by-oauth) does not work here):
 
-**Увійти знову** (сесію завершено, ключ замінено) - "Увійти знову" на картці акаунта. Приймається лише той самий
-Telegram, докладніше - [panel.md](panel.md#підключення-акаунта).
+```bash
+curl --fail-with-body --data-binary @report.pdf -H "Authorization: Bearer $MCP_TOKEN" https://<agent domain>/upload
+# {"upload": "<number>", "size": 48213}
+```
 
-`docker compose run --rm login` - запасний шлях лише для акаунта 1, коли панель недоступна. Сесію іншого Telegram
-таким чином не підставити: файл замінить запечатану сесію в базі, але збір акаунта зупиниться зі сповіщенням. Виправити -
-увійти знову тим самим акаунтом (з панелі або `login`).
+The number goes into `send_message`: `file={"name": "report.pdf", "upload": "<number>"}`. It is good for an hour, or for as little as two minutes when there are
+too many other files. Refusals: 400, the file is empty; 401, the wrong key; 403, no account has the level `send`; 408, it took longer than 5 minutes; 409, too
+many files are waiting; 413, it is bigger than 10 MB. Two files are taken at a time, the rest wait. If the proxy in front of `gateway` has a smaller limit on
+the body of a request, raise it for `/upload`.
 
-**Вимкнути акаунт** (кнопки в панелі немає):
+## Connect ChatGPT or Claude by OAuth
+
+This follows the published pages of OpenAI and Anthropic and the MCP specification of 2026-07-28; it has not been checked with the real ChatGPT and Claude yet.
+
+1. In `.env` set `MCP_ORIGIN=https://<agent domain>`, and `ADMIN_ORIGIN` to the address of the panel, also `https`. Then run `docker compose up -d`. `MCP_TOKEN`
+   works as before.
+2. On the agent's domain the proxy has to let through to `gateway:8080` not only `/mcp` but also `/.well-known/oauth-protected-resource`,
+   `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`, `/oauth/token` and `/oauth/revoke`, without a sign-in page of its
+   own. If there is an IP allowlist, add the published addresses: [OpenAI](https://developers.openai.com/api/docs/guides/ip-addresses) (the line about ChatGPT)
+   and [Anthropic](https://platform.claude.com/docs/en/api/ip-addresses) (Outbound). They change from time to time. Do not open the panel's domain to them: only
+   your browser goes there.
+3. On the panel's domain the proxy has to return, after the sign-in, to the same address `/oauth/authorize` with everything that follows the `?`. If it has lost
+   that, the panel says that the app does not ask in the right way: sign in to the panel beforehand and start again in the app.
+4. Check it. The first command has to show an address with `/mcp` in `resource`, the second a line `WWW-Authenticate` with `resource_metadata`:
+   ```bash
+   curl -s https://<agent domain>/.well-known/oauth-protected-resource/mcp
+   curl -si https://<agent domain>/mcp | grep -i www-authenticate
+   ```
+5. In the app, add a connector with the address `https://<agent domain>/mcp`, exactly this one: you can copy it in the panel, Agent > "Connected apps". The
+   panel opens: check the site and press "Connect".
+
+Connecting the same app a second time replaces the first connection. So one program on two computers (Claude Code, for example) would keep pushing itself out:
+leave `MCP_TOKEN` on the second one. An app that has not called for 60 days has to be connected again. After a change of `MCP_ORIGIN`, every app has to.
+
+### A new message wakes an app
+
+A connected app can learn by itself that something has been written in a chat: ChatGPT, for example, subscribes to events of an MCP server. This follows the
+page of OpenAI and the extension MCP Events (SEP-3415, still Beta); where they differ, OpenAI's page wins. It has not been checked with the real ChatGPT yet.
+
+1. In the panel, in the menu of a chat, choose "Allow waking apps". The chat has to be saved, open and seen by agents. Until at least one is chosen, an app sees no
+   events. An app connected earlier may remember that there are none: after the first chosen chat, refresh the list of the server's tools in it.
+2. In the app, ask it to watch for new messages. It subscribes by itself and renews the subscription every day.
+3. In the panel, Agent > "Connected apps", see what it is subscribed to and whether there were errors.
+
+`courier` has to reach the site of the app, `https` and port 443; nothing has to be opened on your side. While an app is subscribed, it [writes nothing at
+once](security.md#a-new-message-wakes-an-app).
+
+## Accounts
+
+**Connect one more** in the panel, Accounts > "Connect an account" ([panel.md](panel.md#connecting-an-account)). No commands on the server are needed: the
+collector takes the sign-in over within seconds.
+
+**Sign in again** (the session was ended, the key was replaced) with "Sign in again" on the card of the account. Only the same Telegram is accepted.
+
+`docker compose run --rm login` is a spare way, for account 1 only, when the panel cannot be reached. It cannot put in the session of another Telegram: the
+collecting of the account stops, with an alert, until you sign in again with the same account.
+
+**Turn an account off** (the panel has no button for it). What agents have scheduled in it Telegram sends anyway, and nobody can cancel it any more, so first
+choose "Only read" for this account and wait until the journal shows that it is cancelled. Then, on the server:
 
 ```bash
 docker compose exec -T db psql -U reader -d reader -c "SELECT id, title, enabled FROM core.account_titles"
 docker compose exec -T db psql -U reader -d reader -c "UPDATE core.accounts SET enabled = false WHERE id = 2"
 ```
 
-Збирач зупиняє його процес за кілька секунд; агент, панель, розбір, розпізнавання і сповіщення перестають його бачити
-приблизно за 15 с. Дані й запечатана сесія лишаються, строки зберігання до вимкненого акаунта не застосовуються, а
-сесію в Telegram треба завершити самому (Налаштування -> Пристрої). Увімкнути назад - `enabled = true` або знову
-підключити той самий Telegram з панелі.
+The collector stops the process of the account within seconds; the agent, the panel, parsing, recognition and alerts stop seeing it in about 15 s. The data and
+the sealed session stay, storage times do not apply to an account that is off, and you have to end the session in Telegram yourself (Settings > Devices). To
+turn it back on, set `enabled = true` or connect the same Telegram from the panel again.
 
-**Скільки акаунтів.** Жорсткої межі немає, але кожен акаунт - це ще один процес збирача, і вони ділять:
+**How many accounts.** There is no hard limit, but each account is one more process of the collector, and they share:
 
-- 1.5 ГБ памʼяті контейнера: після кожного нового акаунта глянь `docker stats`;
-- 100 зʼєднань, які дозволяє Postgres: процес акаунта бере до 4 своїх. Решта сервісів разом може взяти близько 60,
-  скільки б не було акаунтів (у `mcp`, панелі, `indexer` і `recognizer` зʼєднання спільні). Тож на 9 акаунтів вистачає
-  навіть у найгіршому разі.
+- the 1.5 GB of memory of the container: look at `docker stats` after each new account;
+- the 100 connections Postgres allows: the process of an account takes up to 4 of its own. All the other services together may take about 60, however many
+  accounts there are. So there is enough for 9 accounts even in the worst case.
 
-## Оновлення (deploy.sh)
+## Updating (deploy.sh)
 
-З робочої машини, де є ssh-доступ до сервера:
+From a working computer with bash that can reach the server by ssh as root (the script gives folders to other owners and does not use `sudo`):
 
 ```bash
 git pull && DEPLOY_HOST=<ssh-alias> ./deploy.sh
 ```
 
-`DEPLOY_DIR` - якщо стек не в `/opt/stacks/tg-reader`. Скрипт:
+Set `DEPLOY_DIR` if the stack is not in `/opt/stacks/tg-reader`. The script:
 
-1. перевіряє Docker Compose (2.21+) і `MCP_TOKEN` (свій, не з прикладу), дає `.env` права 600;
-2. розпаковує нову версію поруч, у `.next/`, збирає образ (разом з панеллю, тому серверу потрібен доступ до реєстру npm;
-   на 2 ядрах це близько пів хвилини) і проганяє в ньому офлайн-тести;
-3. генерує в `.env` відсутні або слабкі паролі ролей, `CONNECTOR_TOKEN` і `INTERNAL_TOKEN`; якщо там немає `TG_API_ID` і
-   `TG_API_HASH`, один раз переносить їх з `data/session.api` (значення не друкуються);
-4. створює теки `backups`, `data`, `media`, `secrets` з потрібними власниками, вмісту не чіпає. Ключі: немає жодного -
-   створює пару і пише `WARNING: copy secrets/master.key offline`; є лише `master.key` - дописує `master.pub`; немає
-   `master.key` або на місці файлу каталог - зупиняється;
-5. ставить нові файли й образ на місце старих, старі до кінця кроку 6 чекають у `.prev/`;
-6. запускає базу (перестворює, лише якщо змінились її налаштування). Базу в старому форматі переносить: див.
-   [перехід на етап 1](#перехід-на-етап-1);
-7. перестворює решту сервісів, а також `digest`, якщо він працює;
-8. чекає 20 с, перевіряє, що всі сервіси працюють і в журналі від старту немає помилок. Успіх - `deploy ok`.
+1. checks Docker Compose (2.21+) and `MCP_TOKEN` (your own, not the example), and gives `.env` the mode 600;
+2. unpacks the new version beside the old one, in `.next/`, builds the image (together with the panel, so the server needs access to the npm registry; about
+   half a minute on 2 cores) and runs the offline tests in it;
+3. generates the missing or weak passwords of the roles, `CONNECTOR_TOKEN` and `INTERNAL_TOKEN` in `.env`; if `TG_API_ID` and `TG_API_HASH` are not there,
+   copies them once from `data/session.api` (the values are not printed);
+4. makes the folders `backups`, `data`, `media` and `secrets` with the right owners and leaves what is in them alone. Keys: if there are none, it makes a pair
+   and writes `WARNING: copy secrets/master.key offline`; if there is only `master.key`, it makes `master.pub`; if there is no `master.key`, or a folder in
+   place of the file, it stops;
+5. puts the new files and image in place of the old ones; the old ones wait in `.prev/` until step 6 is over;
+6. starts the database (recreates it only if its settings have changed) and checks whether data has to be moved;
+7. recreates the other services, and `digest` too if it is running;
+8. waits 20 s, checks that all the services are running and that there are no errors in the logs since the start. If all is well, it says `deploy ok`.
 
-| Чим закінчився деплой | Що це означає |
+| How the deploy ended | What it means |
 |---|---|
-| `NOT DEPLOYED`, далі `the version in use ... keeps running` або `the old version are in place again` | Файли й образ старої версії на місці. Причина - у виводі вище. Якщо якийсь сервіс стоїть: `docker compose up -d` |
-| `NOT DEPLOYED: the database is already moved or does not answer` | Звʼязок обірвався під час перенесення бази. Нова версія лишилась на місці, сервіси можуть стояти: задеплой ще раз, старої версії не запускай |
-| `NOT DEPLOYED: there was no version here before` | Перша установка, база не запустилась. Усунь причину з виводу і задеплой ще раз |
-| `NOT DEPLOYED: starting ... failed` без жодного з рядків вище | Нові файли вже на місці, але не всі сервіси запустились. Усунь причину і задеплой ще раз |
-| `NOT RUNNING: ...` або `The new version is running, but with the errors above` | Нова версія вже працює, розбирайся з помилкою у виводі |
+| `NOT DEPLOYED`, then `the version in use ... keeps running` or `the old version are in place again` | The files and the image of the old version are in place. The reason is in the output above. If a service is stopped: `docker compose up -d` |
+| `NOT DEPLOYED: the database is already moved or does not answer` | The connection broke while the database was being moved. The new version stays in place, services may be stopped: deploy again, do not start the old version |
+| `NOT DEPLOYED: there was no version here before` | A first installation, and the database did not start. Remove the cause given in the output and deploy again |
+| `NOT DEPLOYED: starting ... failed` without any of the lines above | The new files are already in place, but not all the services have started. Remove the cause and deploy again |
+| `NOT RUNNING: ...` or `The new version is running, but with the errors above` | The new version is already running, look into the error in the output |
 
-Якщо звʼязок із сервером обірвався до перенесення бази, на сервері самі запускаються старі сервіси, а якщо після - деплой
-там доходить до кінця. Повідомлення тоді не видно: перевір `docker compose ps` на сервері.
+If the connection to the server broke, there is no message to see: look at `docker compose ps` on the server.
 
-Вже розібрані файли Excel після оновлення не перечитуються: `search_files` і `sql` показують їх значення так, як їх було
-прочитано раніше, а `get_attachment` читає файл наново. Перечитати всі, що ще лежать на диску (для кожного акаунта свій
-`acc_<id>`, у команді він двічі):
+The collector adds what is missing in the tables, roles and views (`schema/*.sql`) by itself at every start. Databases of versions before 1.1.0 had to be moved.
+The public repository begins with 1.1.0, so only the author's own servers need that, and only the [Ukrainian file](uk/operations.md) describes it.
 
-```bash
-docker compose exec -T db psql -U reader -d reader -c "DELETE FROM acc_1.doc_files f USING acc_1.messages m
-  WHERE m.chat_id = f.chat_id AND m.msg_id = f.msg_id AND m.media_status = 'stored' AND f.kind = 'excel'"
-```
+### Updating from 1.1.0
 
-Після оновлення з версії, яка ще не знала посилань, цитат і реакцій, збирач один раз перечитує у фоні історію збережених чатів,
-не далі ніж за `BACKFILL_DAYS`, щоб їх додати; старіші повідомлення лишаються без них. Нове читається першим, файли вдруге не
-завантажуються. Перший старт перебудовує індекс пошуку і може тривати довше, а відділи з довідника один раз переносяться в
-групи людей.
+Run `deploy.sh` as always. Nothing has to be moved: the database is only added to, and `MCP_TOKEN`, the level of writing, the closed chats and the chats where
+the agent writes at once stay as they were. The new things ("Only chosen", OAuth, events) are off until you turn them on. What changes at once:
 
-Шаблони БД (`schema/*.sql`) застосовуються самі при старті збирача й ідемпотентні. Відкат - деплой попередньої
-версії; для переходу на етапи 1 і 2 - див. нижче. Перед поверненням на версію, яка ще не знала груп людей і реакцій, прибери
-views з новими колонками, інакше ні старий збирач, ні `notifier` не запустяться, тож і сповістити про це буде нікому. Дані
-лишаються, views стара версія створить сама. Решта рядків зупиняє повторне читання історії: стара версія читала б її без пауз, а
-після наступного оновлення воно почнеться спочатку:
+- there is a new service, `courier`, with the password `COURIER_DB_PASSWORD`. `deploy.sh` adds it to `.env` by itself; if you update by hand, add your own
+  `openssl rand -hex 24`. While `MCP_ORIGIN` is empty, `courier` sleeps;
+- `AGENT_LANG` is now also the language of the panel, the digest and the errors of a sign-in. With `en`, as in `.env.example`, they become English;
+- there are more tools: connect the agents again or start a new chat, because they read the list when they connect;
+- for the agent to send files from its own computer, the proxy on the agent's domain has to let through `POST /upload` with a body of up to 10 MB.
 
-```bash
-docker compose stop collector notifier
-docker compose exec -T db psql -U reader -d reader -v ON_ERROR_STOP=1 <<'SQL'
-DO $$ DECLARE v record; BEGIN
-  FOR v IN SELECT schemaname, viewname FROM pg_views WHERE schemaname ~ '^acc_[0-9]+$' AND viewname IN ('v_messages', 'v_directory')
-  LOOP EXECUTE format('DROP VIEW %I.%I CASCADE', v.schemaname, v.viewname); END LOOP;
-  FOR v IN SELECT nspname FROM pg_namespace WHERE nspname ~ '^acc_[0-9]+$' LOOP
-    EXECUTE format('UPDATE %I.chats SET backfill_done = true WHERE enabled AND NOT backfill_done', v.nspname);
-    EXECUTE format('DELETE FROM %I.state WHERE key = ''backfill:content''', v.nspname);
-  END LOOP;
-END $$;
-SQL
-```
+### Going back to 1.1.0
 
-Одразу після цього деплой стару версію.
+The database does not have to be restored: 1.1.0 does not see the new tables, and after the next update they work again. But there are new things it does not
+know, so first, while the new version is still running:
 
-Нові таблиці (`requests`, `owner_settings`, `direct_chats`) і колонки журналу змін старій версії не заважають: вона їх не бачить. Записувати в
-Telegram вона не вміє, тож дозволи просто не діють, а запити, що чекали, лишаються без відповіді.
+1. Cancel what agents have scheduled: one by one in the journal (the Agent page), or all at once by choosing "Only read" in Settings for each account with
+   "Cancel the scheduled messages" ticked. Wait until the journal shows it as undone. Otherwise Telegram will send it, and 1.1.0 can neither show nor cancel it.
+2. Answer the requests that are waiting. A request with a file, a time or formatting is shown by 1.1.0 as broken.
+3. If "Only chosen" is on, close the chats the agent must not see: 1.1.0 does not know this mode and shows agents every chat that is not closed. Or put a new
+   `MCP_TOKEN` into `.env`: with the old one the agent does not get in.
 
-Чатів, закритих для агента (`SELECT chat_id, title FROM u_1.closed_chats`), стара версія не знає: агент знову побачить збережене з них і
-зможе читати їх онлайн, а чати з вибраних папок знову зберігатимуться. Якщо список не порожній, спершу виріши, що з ними робити.
-
-Відділи (`directory.dept`) лишились такими, як були до оновлення, а груп стара версія не бачить. Якщо в старій версії відділи
-правили, наступне оновлення цих правок не перенесе: групи вже є. Щоб перенести, після старту старої версії видали таблиці груп кожного
-користувача (групи, створені вручну, зникнуть):
-
-```sql
-DROP TABLE u_1.people_group_members, u_1.people_groups;
-```
-
-**Вручну, без `deploy.sh`** - зроби [повну копію](#повна-копія) бази, онови файли, далі спершу збирач (нові права і views
-для решти дає він на старті):
+Then deploy the old version, **all the services together**. Do not take a single service back: `mcp` of the new version with the collector of 1.1.0 would send a
+scheduled message at once.
 
 ```bash
+git checkout v1.1.0 && DEPLOY_HOST=<ssh-alias> ./deploy.sh
+```
+
+Right after that, on the server:
+
+```bash
+docker compose exec -T db psql -U reader -d reader -c "DELETE FROM core.app_grants" -c "DELETE FROM u_1.outgoing"
+```
+
+The first part removes the connected apps (they do not work with 1.1.0 anyway), the second the files that were waiting to be sent. The daily copy of 1.1.0 does
+not know that they have to be left out, and would take them, together with the keys that events are signed with; it makes its first copy 10 minutes after the
+start.
+
+Going back and updating again have been checked on a test server with invented data and no Telegram: `deploy.sh` took about a minute and a half each way,
+and nothing was lost. Nobody has done it on a working server yet.
+
+### By hand, without `deploy.sh`
+
+Make a [full copy](#full-copy) of the database, update the files, then start the collector first (it gives the others their new rights and views when it
+starts):
+
+```bash
+grep -q '^COURIER_DB_PASSWORD=.' .env || echo "COURIER_DB_PASSWORD=$(openssl rand -hex 24)" >> .env   # not in the .env of 1.1.0
 docker compose build
 docker compose up -d --no-deps collector && docker compose up -d
-docker compose up -d --no-deps --force-recreate gateway   # перечитати mcp/nginx.conf.template
+docker compose up -d --no-deps --force-recreate gateway   # read mcp/nginx.conf.template again
 ```
 
-## Перехід на етап 2
+## Backups
 
-Етап 2 додає кілька акаунтів і сервіс `connector`. База лише доповнюється (`core.logins`, колонки, роль
-`connector_app`, спільні views), окремої міграції немає. Поки акаунт один, відповіді інструментів ті самі.
+Once a day `backup` runs `pg_dump` into `backups/reader-<yyyymmdd-hhmm>.dump` (the time is UTC). If that fails, it tries again in 15 minutes. It deletes old
+copies only after a new one has been made, when `BACKUP_KEEP_DAYS` full days have passed: with 14, a file goes on day 15-16.
 
-### Перед деплоєм (лише з дозволу власника)
+What the copy does not have:
+
+- `media/`, `.env` and `secrets/master.key`: keep them separately. The Telegram session is sealed in the copy and cannot be opened without this key;
+- the parsed rows of files (the indexer makes them again from `media/`) and the recognition keys (enter them in the panel again);
+- files that were waiting to be sent: a request with such a file is not carried out after a restore, the agent has to ask again;
+- connected apps: an old copy would bring back access you have already revoked. Connect them again after a restore.
+
+A copy holds the whole archive of your messages. Take it off the server only encrypted, for example:
 
 ```bash
-free -h && df -h .                              # збирачу дозволено до 1536 МБ
-docker network inspect tg-reader_internal       # адреса 10.250.12.13 має бути вільною
-chmod 600 .env && cp -p .env .env.before-stage2
+age -r <public-key> backups/reader-20261218-0300.dump > reader-20261218-0300.dump.age
 ```
 
-Зроби [повну копію](#повна-копія) бази, наприклад `backups/pre-stage2.dump`.
+### Full copy
 
-Адресу `10.250.12.13` міг динамічно отримати будь-який контейнер мережі, у тому числі `digest`. Тоді зупини його
-(`docker compose stop <сервіс>`, `docker compose --profile digest stop digest`), задеплой і лише потім запусти знову: він
-отримає іншу адресу. Зупинений вручну `digest` `deploy.sh` сам не запустить: `docker compose --profile digest up -d
-digest`. Назва мережі залежить від папки стека (`docker network ls`).
-
-### Після деплою
-
-- `docker compose logs collector | grep 'logged in as'` - акаунт 1 увійшов; `.env` має `TG_API_ID` і `TG_API_HASH`;
-- агент через поточний конектор шукає й читає; панель відкривається; в `docker compose logs` немає `ERROR`;
-- панель > Налаштування > "Робочі папки": режим "лише робочі папки" для голосових і фото тепер бере лише їх, а не все, що
-  зберігається;
-- `indexer` один раз перечитує файли, що ще лежать на диску: усі, крім Excel, і ті, що раніше не прочитались (після
-  відкату те саме);
-- лише тоді власник підключає другий акаунт з панелі.
-
-### Відкат
+Make one before risky changes. It has the parsed rows, the recognition keys and the connected apps too (after restoring one, check the list of apps in the
+panel):
 
 ```bash
-docker compose exec -T db psql -U reader -d reader -c "UPDATE core.accounts SET enabled = false WHERE id <> 1"
-docker compose exec -T db psql -U reader -d reader -c "UPDATE acc_1.settings SET value = '[\"-\"]' WHERE key = 'folders' AND value = '[]'"
-docker compose rm -sf connector
-# на робочій машині: попередня версія
-git checkout <коміт до етапу 2> && DEPLOY_HOST=<ssh-alias> ./deploy.sh
+(umask 077 && docker compose exec -T db pg_dump -U reader -d reader -Fc > backups/pre-<name>.dump)
 ```
 
-Базу відновлювати не треба. Перша команда вимикає всі акаунти, крім 1: стара версія запустила б їх процеси на одному
-порту. Друга потрібна, якщо в панелі не вибрано жодної папки: стара версія такого не розуміє і почала б сама зберігати
-папки з `READ_FOLDERS`. Вона ставить неіснуючу папку "-", і панель напише, що в Telegram її немає; повернувшись на нову
-версію, зніми її. `data/session.api` не видаляй: стара версія бере API id з нього.
+Such copies are not removed by themselves: delete them when you are sure you will not need them.
 
-## Перехід на етап 1
+### Restoring
 
-Етап 1 переносить базу одного власника (усе в `public`) у схеми `core`, `u_1`, `acc_1`, файли - з `media/` у
-`media/acc_1/`, сесію - у `core.sessions` запечатаною. Для власника нічого не змінюється: ті самі інструменти, панель
-і `MCP_TOKEN`.
+The order is the same for this server and for a new one. Run the commands one at a time.
 
-### 1. Репетиція на копії бази (на сервері)
-
-Спершу - на свіжому щоденному бекапі в окремому тимчасовому Postgres без мережі назовні; робоча база не задіяна.
-
-```bash
-# на робочій машині: код етапу 1 на сервер
-git archive --format=tar.gz -o /tmp/tgr-stage1.tgz feature/multi-user-stage1
-scp /tmp/tgr-stage1.tgz <ssh-alias>:/tmp/ && rm /tmp/tgr-stage1.tgz
-# на сервері, у папці стеку
-mkdir -p /tmp/tgr-stage1 && tar xzf /tmp/tgr-stage1.tgz -C /tmp/tgr-stage1
-docker build -q -t local/tg-reader:rehearsal /tmp/tgr-stage1
-docker network create --internal tgr-rehearsal
-docker run -d --name tgr-rehearsal-db --network tgr-rehearsal \
-    -e POSTGRES_USER=reader -e POSTGRES_PASSWORD=rehearsal -e POSTGRES_DB=reader postgres:17-alpine
-sleep 10
-docker exec tgr-rehearsal-db psql -U reader -d reader -qc \
-    "CREATE ROLE mcp_app; CREATE ROLE agent_ro; CREATE ROLE indexer_app; CREATE ROLE admin_app; CREATE ROLE recognizer_app"
-docker exec -i tgr-rehearsal-db pg_restore -U reader -d reader < "$(ls -t backups/reader-*.dump | head -n 1)"
-COUNTS="SELECT table_schema || '.' || table_name AS t, (xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text::bigint AS n FROM information_schema.tables WHERE table_schema IN ('public', 'u_1', 'acc_1') AND table_type = 'BASE TABLE' ORDER BY table_name"
-docker exec tgr-rehearsal-db psql -U reader -d reader -c "$COUNTS" > /tmp/tgr-counts-before.txt
-DB=postgresql://reader:rehearsal@tgr-rehearsal-db:5432/reader
-time docker run --rm --network tgr-rehearsal -e DATABASE_URL=$DB local/tg-reader:rehearsal python -m reader migrate
-docker exec tgr-rehearsal-db psql -U reader -d reader -c "$COUNTS" > /tmp/tgr-counts-after.txt
-docker run --rm --network tgr-rehearsal -e DATABASE_URL=$DB local/tg-reader:rehearsal python -m reader migrate --check
-```
-
-Має бути: `migrate` друкує "Міграцію виконано" і кількості; кількості по кожній таблиці до і після однакові (крім
-`settings`: частина рядків переходить у `u_1.user_settings`, сума та сама); `migrate --check` - "Міграція не
-потрібна.", код 0. `time` показує, на скільки зупиняться сервіси (локально 100 тис. повідомлень - близько секунди).
-Розібрані рядки файлів і ключі в щоденному бекапі порожні - це нормально.
-
-Прибрати за собою:
-
-```bash
-docker rm -f -v tgr-rehearsal-db && docker network rm tgr-rehearsal && docker rmi local/tg-reader:rehearsal
-rm -rf /tmp/tgr-stage1 /tmp/tgr-stage1.tgz /tmp/tgr-counts-*.txt
-```
-
-Розбіжність у кількостях або помилка `migrate` - не деплоїти, розібратись.
-
-### 2. Перед деплоєм
-
-```bash
-docker compose exec collector python -m reader status > /root/tgr-status-before.txt
-```
-
-Профіль `digest`, якщо працює, `deploy.sh` зупиняє на час міграції разом з `backup` і після неї запускає новою
-версією.
-
-### 3. Деплой
-
-Лише з дозволу власника: `DEPLOY_HOST=<ssh-alias> ./deploy.sh`. Що робить понад звичайне:
-
-- створює ключі, якщо їх немає, і пише `WARNING: copy secrets/master.key offline` - скопіюй `master.key` офлайн одразу;
-- бачить старий формат бази, зупиняє сервіси застосунку, робить `backups/pre-migration-<UTC>.dump` (повний, разом з
-  розібраними файлами і ключами) і переносить базу однією транзакцією: або все, або нічого;
-- якщо копія або `migrate` не вдались чи обірвався звʼязок: база не змінилась, старі сервіси запущено знову, `NOT DEPLOYED: ...` - розберись
-  з причиною, відновлювати з копії не треба. Виняток - `the database is already moved or does not answer`, див.
-  [оновлення](#оновлення-deploysh);
-- збирач на старті переносить `media/*` у `media/acc_1/` (лише якщо база вже перенесена) і запечатує `data/session` у
-  `core.sessions`.
-
-### 4. Перевірка
-
-```bash
-docker compose exec collector python -m reader migrate --check   # "Міграція не потрібна.", код 0
-docker compose exec collector python -m reader status > /root/tgr-status-after.txt
-diff /root/tgr-status-before.txt /root/tgr-status-after.txt      # ті самі чати, кількості ті самі або більші
-docker compose logs collector | grep 'logged in as'
-ls media                                                         # лише acc_1
-```
-
-І вручну:
-
-- агент через поточний конектор знаходить вчорашнє повідомлення і відкриває старий файл (`get_attachment`);
-- панель > Налаштування: збережені значення обох рівнів на місці (голосові, фото, сповіщення - і що зберігати,
-  робота збирача).
-
-### 5. Після перевірки
-
-Старий відкритий файл сесії більше не потрібен. Перевір, що запечатана сесія є в базі, і лише тоді видали його
-(`data/session.sealed` і `data/session.api` лишаються):
-
-```bash
-docker compose exec -T db psql -U reader -d reader -tAc "SELECT account_id, updated_at FROM core.sessions"
-rm data/session
-```
-
-Після цього відкат на стару версію потребуватиме нового входу. `backups/pre-migration-*.dump` містить ключі
-розпізнавання: видали його, коли певен, що відкат не знадобиться і є свіжий щоденний бекап.
-
-### 6. Відкат
-
-Якщо `deploy.sh` зупинився на копії або `migrate` і повернув старі сервіси, відкат не потрібен. Нижче - відкат після
-успішної міграції.
-
-```bash
-docker compose stop collector connector mcp notifier indexer admin recognizer backup
-docker compose exec -T db psql -U reader -d postgres -c "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
-docker compose exec -T db pg_restore -U reader -d reader < backups/pre-migration-<UTC>.dump
-for r in reader mcp_app agent_ro indexer_app admin_app recognizer_app; do
-    docker compose exec -T db psql -U reader -d postgres -qc "ALTER ROLE $r RESET search_path"
-done
-mv media/acc_1/* media/ && rmdir media/acc_1
-# на робочій машині: версія до етапу 1
-git checkout <коміт до етапу 1> && DEPLOY_HOST=<ssh-alias> ./deploy.sh
-```
-
-Стара версія читає `data/session`, тож до кроку 5 вона просто стартує. Повідомлення, що прийшли після міграції,
-збирач дочитає з Telegram сам; зміни довідника, рішень і налаштувань після міграції пропадуть.
-
-### Якщо після міграції в `public` знову зʼявились таблиці
-
-Ознака: збирач перезапускається з "база в старому форматі", а `migrate` падає з `already exists in schema`. Так
-буває, якщо після міграції стартував старий код з іншим `search_path`. Стара версія зі звичайними ролями так не
-робить: вона падає на старті, нічого не створивши. Зупини сервіси і видали ці таблиці - лише якщо вони порожні
-(інакше скрипт нічого не видалить: розберись, що туди записано):
-
-```bash
-docker compose stop collector mcp notifier indexer admin recognizer
-docker compose exec -T db psql -U reader -d reader -v ON_ERROR_STOP=1 <<'SQL'
-BEGIN;
-DO $$ DECLARE t text; n bigint; BEGIN
-    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-        EXECUTE format('SELECT count(*) FROM public.%I', t) INTO n;
-        IF n > 0 THEN RAISE EXCEPTION 'public.% не порожня (% рядків): нічого не видалено', t, n; END IF;
-    END LOOP;
-    FOR t IN SELECT tablename FROM pg_tables WHERE schemaname = 'public' LOOP
-        EXECUTE format('DROP TABLE IF EXISTS public.%I CASCADE', t);
-    END LOOP;
-END $$;
-DROP FUNCTION IF EXISTS public.request_rules_refresh(), public.indexer_heartbeat(), public.recognizer_report(text);
-COMMIT;
-SQL
-docker compose up -d --no-deps --force-recreate collector mcp notifier indexer admin recognizer
-```
-
-`DROP ... CASCADE` прибирає й старі views у `public`; функції `num()`, `dt()` і `pg_trgm` лишаються.
-
-## Резервні копії
-
-`backup` раз на добу робить `pg_dump` у `backups/reader-<ррррммдд-ггхх>.dump` (час UTC). Не вдалось - пробує знову за 15
-хвилин. Старі копії видаляє лише після нової вдалої, коли минуло `BACKUP_KEEP_DAYS` повних днів: з 14 файл зникає на
-15-16 день.
-
-Чого в копії немає:
-
-- `media/`, `.env` і `secrets/master.key` - їх зберігай окремо. Сесія Telegram у копії запечатана, без цього ключа її не
-  відкрити;
-- розібраних рядків файлів (indexer відновить їх з `media/`) і ключів розпізнавання (ввести знову в панелі).
-
-Копія містить увесь архів листування. Копіюй її поза сервер лише зашифрованою, наприклад:
-
-```bash
-age -r <публічний-ключ> backups/reader-20261218-0300.dump > reader-20261218-0300.dump.age
-```
-
-### Повна копія
-
-Перед ризикованими змінами, разом з розібраними рядками і ключами розпізнавання:
-
-```bash
-(umask 077 && docker compose exec -T db pg_dump -U reader -d reader -Fc > backups/pre-<назва>.dump)
-```
-
-Такі копії самі не прибираються: видали, коли певен, що не знадобиться.
-
-### Відновлення
-
-Порядок один для цього сервера і для нового. Команди виконуй по одній.
-
-1. **Лише на новому сервері.** Пройди [встановлення](#встановлення) до кроку 4 зі збереженим `.env`. Перед командою
-   `keygen` поклади в `secrets/` збережений `master.key` (`chown 10002:10002 secrets/master.key`), а в `media/` -
-   збережені файли (`chown -R 10002:10002 media`). Далі база і порожні ролі (паролі їм дасть збирач):
+1. **Only on a new server.** Follow the [installation](#installation) up to step 4 with the `.env` you have kept. Before the command `keygen`, put the
+   `master.key` you have kept into `secrets/` (`chown 10002:10002 secrets/master.key`), and the files you have kept into `media/`
+   (`chown -R 10002:10002 media`). Then start the database and make empty roles (the collector gives them their passwords):
    ```bash
    docker compose up -d --wait db
-   docker compose exec -T db psql -U reader -d reader -c "CREATE ROLE mcp_app; CREATE ROLE agent_ro; CREATE ROLE indexer_app; CREATE ROLE admin_app; CREATE ROLE recognizer_app; CREATE ROLE connector_app"
+   docker compose exec -T db psql -U reader -d reader -c "CREATE ROLE mcp_app; CREATE ROLE agent_ro; CREATE ROLE indexer_app; CREATE ROLE admin_app; CREATE ROLE recognizer_app; CREATE ROLE connector_app; CREATE ROLE courier_app"
    ```
-2. **Лише на наявному.** Зроби [повну копію](#повна-копія) поточної бази і зупини все, що з нею працює (другий рядок -
-   якщо використовуєш `digest`):
+2. **Only on the present server.** Make a [full copy](#full-copy) of the present database and stop everything that works with it (the second line is for those
+   who use `digest`):
    ```bash
-   docker compose stop collector connector mcp notifier indexer admin recognizer backup
+   docker compose stop collector connector courier mcp notifier indexer admin recognizer backup
    docker compose --profile digest stop digest
    ```
-3. Перевір, що файл копії цілий, і віднови його в порожню базу:
+3. Check that the file of the copy is whole, and restore it into an empty database:
    ```bash
-   docker compose exec -T db pg_restore -f /dev/null < backups/reader-20261218-0300.dump && echo "копія ціла"
+   docker compose exec -T db pg_restore -f /dev/null < backups/reader-20261218-0300.dump && echo "the copy is whole"
    docker compose exec -T db psql -U reader -d postgres -c "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
    docker compose exec -T db pg_restore -U reader -d reader < backups/reader-20261218-0300.dump
-   docker compose up -d collector && docker compose up -d
+   docker compose up -d collector admin
    ```
-   `digest`, якщо зупиняв, запусти окремо: `docker compose --profile digest up -d digest`.
+4. The agent's limits have also gone back to the day of the copy: the closed chats, "Only chosen", the level of writing and the chats where it writes at once.
+   Check them in the panel, and only then start the rest, `mcp` among them (`digest` separately, if you stopped it):
+   ```bash
+   docker compose up -d
+   docker compose --profile digest up -d digest
+   ```
 
-Не відновлюй поверх наявної бази (`pg_restore --clean`): нові таблиці лишаться, рядки задвояться, і збирач не
-запуститься.
+Do not restore over a database that is there (`pg_restore --clean`): new tables stay, rows are doubled, and the collector does not start.
 
-Після відновлення:
+After a restore:
 
-- повідомлення, новіші за копію, збирач дочитає з Telegram сам. Якщо після копії в акаунт входили знову, сесія з копії
-  може вже не діяти: увійди ще раз;
-- якщо акаунт підключено вже після копії, видали його папку `media/acc_<id>` і підключи знову: інакше наступний новий
-  акаунт отримає той самий номер разом з чужими файлами;
-- якщо файлів `media/` немає, скажи збирачу завантажити їх знову (у межах строку зберігання), для кожного акаунта свій
-  `acc_<id>`:
+- the collector reads messages newer than the copy from Telegram by itself. If somebody signed in to the account again after the copy was made, the session in
+  the copy may no longer work: sign in once more;
+- if an account was connected after the copy was made, delete its folder `media/acc_<id>` and connect it again: otherwise the next new account gets the same
+  number, together with somebody else's files;
+- if the files in `media/` are gone, tell the collector to download them again (within the storage time), with its own `acc_<id>` for each account:
   ```bash
   docker compose exec -T db psql -U reader -d reader -c "UPDATE acc_1.messages SET media_status = 'pending', media_path = NULL, media_tries = 0 WHERE media_status = 'stored'" -c "DELETE FROM acc_1.doc_files WHERE error IN ('файлу немає на диску', 'the file is not on the disk')"
   ```
 
-## Моніторинг
+## Monitoring
 
-Notifier пише власнику ботом. У години тиші (за замовчуванням з 21 до 8) не пише нічого, крім запитів агента: що сталося вночі, прийде
-вранці.
-Сповіщає, коли:
+The notifier writes to the owner through the bot. In the quiet hours (from 21 to 8 by default) it sends nothing but requests of the agent: what happened at
+night comes in the morning. It tells you when:
 
-- збирач мовчить довше за `STALE_MIN` хвилин або так і не запрацював після підключення (кожен акаунт окремо, з його
-  назвою; після нового входу відлік починається заново);
-- акаунт вийшов з Telegram: одне сповіщення про вхід, без окремого "не працює";
-- ключ сесії не підходить або файл сесії не читається: одне на весь збирач, навіть коли акаунт 1 вимкнено;
-- якісь чати не вдалося прочитати два проходи поспіль: усі одним списком;
-- indexer не працює понад 30 хв;
-- резервної копії не було понад 36 годин;
-- довідник, групи людей, правила чатів, рішення, налаштування чи щось у Telegram змінив не власник, зазвичай агент (до 15 змін одним
-  повідомленням);
-- агент просить щось підтвердити: одразу, також у години тиші (тоді без звуку), з повним текстом і посиланням на панель.
+- the collector has been silent for more than `STALE_MIN` minutes, or has never started working after the account was connected (each account separately, with
+  its name);
+- an account has been signed out of Telegram: one alert about the sign-in, without a separate "not working";
+- the key of the session does not fit, or the file of the session cannot be read: one for the whole collector;
+- some chats could not be read in two passes in a row: all of them in one list;
+- the indexer has not been working for over 30 min;
+- there has been no backup for over 36 hours;
+- the directory, groups of people, rules of chats, decisions, settings or something in Telegram was changed by somebody other than the owner, usually the agent
+  (up to 15 changes in one message);
+- the agent asks for something to be confirmed: at once, in the quiet hours too (then without a sound), with the whole text and a link to the panel.
 
-Про ту саму проблему нагадує раз на 12 годин, а якщо вона минула і повернулась, пише одразу. "Не працює" минає, коли
-збирач пропрацював понад 10 хвилин.
+It reminds you of the same problem once in 12 hours, and if the problem has passed and come back, it writes at once. "Not working" is over once the collector
+has worked for more than 10 minutes. About chats that cannot be read it writes once; again when one more such chat has been added, when a chat was readable for
+over an hour and broke again, or after a restart of the collector (no more than once in 12 hours). Whether it is over can be seen in the panel, on the Chats
+page.
 
-Виняток - чати, що не читаються: про них пише один раз. Знову - коли додався ще один такий чат, коли чат читався понад
-годину і зламався або після перезапуску збирача (не частіше ніж раз на 12 годин). Чи минуло, видно в панелі на "Чатах".
+The state is shown in the panel (the main page) and to the agent by `service_status`. Logs: `docker compose logs -f <service>`; the lines of an account's
+process have its number, for example `collect[2]`.
 
-Стан видно в панелі (головна сторінка) і агенту - `chat_rules`. Логи: `docker compose logs -f <сервіс>`; рядки процесу
-акаунта мають його номер, наприклад `collect[2]`.
-
-Журнал викликів агента - `tool_calls`, його можна аналізувати й через агента. Помилки його запитів `sql` дивись тут само
-(`error`): у журнал бази вони не пишуться, бо цитують повідомлення.
+The log of the agent's calls is `tool_calls`; it can be analysed through the agent too. Of a database error in a query of `sql` it keeps only the type, because
+the text may quote messages.
 
 ```sql
 SELECT tool, count(*), sum((error IS NOT NULL)::int) AS errors, round(avg(ms)) AS ms
 FROM v_tool_calls WHERE at > now() - interval '7 days' GROUP BY 1 ORDER BY 2 DESC;
 ```
 
-## Ресурси
+## Resources
 
-Ліміти памʼяті в compose: `mcp` і `collector` (усі акаунти разом) по 1.5 ГБ, `indexer` 1.25 ГБ, `db` і `recognizer` по
-1 ГБ, `digest` 384 МБ, `connector` і `backup` по 256 МБ, решта менше. Кожен процес Postgres - до 384 МБ власної памʼяті.
-Диск: `media/acc_<id>/` кожного акаунта до його `MEDIA_MAX_GB`, база - переважно розібрані рядки файлів (близько 1 ГБ на
-600 файлів за 90 днів), текст повідомлень - мегабайти.
+Memory limits in compose: `mcp` and `collector` (all accounts together) 1.5 GB each, `indexer` 1.25 GB, `db` and `recognizer` 1 GB each, `digest` 384 MB,
+`connector` and `backup` 256 MB each, the rest less. Each process of Postgres has up to 384 MB of its own memory. Disk: `media/acc_<id>/` of each account up to
+its `MEDIA_MAX_GB`; the database is mostly the parsed rows of files (about 1 GB for 600 files in 90 days), the texts of messages are megabytes.
 
-## Типові проблеми
+## Common problems
 
-| Симптом | Що робити |
+| Symptom | What to do |
 |---|---|
-| `deploy.sh`: `Docker Compose 2.21 or newer is needed` | Онови Docker Compose. Нічого ще не змінено |
-| Збирач не стартує, у логах `TG_API_ID must be a number` (або `OWNER_ID`) | У `.env` там не число; найчастіше переплутано `TG_API_ID` і `TG_API_HASH` |
-| Збирач у циклі перезапусків, у логах `placeholder or too short` | Пароль ролі в `.env` з прикладу або короткий; `deploy.sh` замінить, або `openssl rand -hex 24` вручну |
-| `deploy.sh`: `NOT DEPLOYED: secrets/master.key is missing or is a directory` | Ключ має бути до запуску: на місці відсутнього файлу docker створює каталог. Порожній каталог прибери (`rmdir`), поверни `master.key` з офлайн-копії, `master.pub` допишеться сам. Ключ загублено - див. [новий ключ](#новий-ключ-сесії) |
-| "не може розшифрувати сесію Telegram: немає ключа або він інший" | `secrets/master.key` не той, що запечатував сесію, або не читається uid 10002. Поверни правильний, див. [новий ключ](#новий-ключ-сесії) |
-| Панель після входу довго показує "збирач приймає акаунт" або "збирач не відповідає" | Збирач не працює, або `secrets/master.key` відсутній чи пошкоджений (тоді є сповіщення): вхід чекає в `core.logins` і прийметься сам, щойно ключ повернуть |
-| "Файл сесії Telegram у теці data не читається", нові входи з панелі не приймаються | Виправ права (читає uid 10002) або прибери файл `data/session.sealed` чи `data/session`: доки він не читається, збирач не бере нових входів |
-| "Файл сесії Telegram (session.sealed) пошкоджено або запечатаний іншим ключем" | Файл від `login` не прийнято, збирач працює з попередньою сесією. Прибери файл або зроби `login` ще раз |
-| "Файл сесії Telegram (session) пошкоджено: його не прийнято" | Старий відкритий файл `data/session` обрізаний, а сесії в базі ще немає. Увійди з панелі або поклади справний файл |
-| Панель: "уже триває інший вхід" | Попередній вхід покинуто без скасування. Зачекай, скільки пише панель, або `docker compose restart connector` |
-| Панель: "сервіс входу зараз не відповідає" | `docker compose logs connector`; чи заданий `CONNECTOR_TOKEN` |
-| Панель: "на сервері не задано TG_API_ID і TG_API_HASH" | Додай їх у `.env` і `docker compose up -d connector collector` |
-| `deploy.sh`: `address already in use` | Фіксовану адресу зайняв інший контейнер, його покаже `docker network inspect tg-reader_internal`. Зупини його, задеплой, потім запусти знову |
-| У логах `the database is being read, waiting to update its layout` | Сервіс стартує, поки триває довгий запит агента або резервна копія. Він сам пробує далі, до 10 хвилин; робити нічого не треба |
-| "Читач чатів не увійшов у Telegram" | Сесію завершено (Telegram > Пристрої) або входу ще не було. Панель > Акаунти > "Увійти знову". Без панелі, лише для акаунта 1: `docker compose run --rm login`, потім `docker compose restart collector` (без перезапуску збирач підхопить вхід сам при наступному запуску процесу акаунта, до ~15 хв). Поки входу немає, нове не зберігається, але вимкнення чатів, "Видалити збережене" і строки зберігання діють |
-| "Не можу прочитати чат ..." | Глянь чат у самому Telegram: схоже, акаунт більше не має до нього доступу. Якщо він не потрібен, вимкни його в панелі |
-| Файл "розбирається зараз (або розбір не завершився)" | Новий файл - зачекай кілька хвилин. Звичайна зупинка чи оновлення спроби у файлу не забирає, аварійна (памʼять, вимкнення сервера) - забирає одну з двох; "не завершився двічі" - більше не пробується, схоже, на ньому падає сам розбір |
-| Файл "захищений паролем" | Пароль поставив автор; потрібна копія без пароля |
-| Агент каже, що не може писати в Telegram, або не бачить інструментів для цього | Запис вимкнено: панель > Налаштування, "Що агент може робити в Telegram". "Не дав дозволу писати в цей чат одразу" - це про "прочитано": чат треба вибрати в меню біля нього. Після зміни рівня почни новий чат з агентом або підключи його заново: перелік інструментів він читає при підключенні |
-| Запит підтверджено, але "підтверджено надто давно" | Збирач стояв понад 10 хвилин після відповіді. Перевір його і попроси агента ще раз |
-| Під запитом у боті немає кнопок | Їх вмикає `BOT_BUTTONS=1`. Якщо в логах `notifier` є `another program listens to this bot`, цього бота слухає інша програма: заведи окремого в @BotFather |
-| Агент не бачить нового чату | Чи він у папці `READ_FOLDERS` / увімкнений у панелі; `chat_rules` покаже правила. Чи не закритий він для агента: такого чату агент не бачить ні в архіві, ні онлайн, ні в списках, `chat_rules` каже лише, скільки їх, а які саме - видно в панелі, вкладка "Закриті" |
-| Розпізнавання стоїть | Панель > Налаштування: причина біля ключа (немає коштів, ключ відхилено, ліміт місяця). "Сервіс не відповідає" - зачекай, черга піде сама; "сервіс відхиляє всі файли" - перевір вибрану модель |
+| `deploy.sh`: `Docker Compose 2.21 or newer is needed` | Update Docker Compose. Nothing has been changed yet |
+| `deploy.sh`: `address already in use` | Another container has taken a fixed address, `docker network inspect tg-reader_internal` shows which. Stop it, deploy, then start it again |
+| `deploy.sh`: `NOT DEPLOYED: secrets/master.key is missing or is a directory` | Remove the empty folder that is in place of the key (`rmdir`) and put `master.key` back from the offline copy; `master.pub` is made by itself. If the key is lost, see [a new key](#a-new-session-key) |
+| The collector does not start, the logs have `TG_API_ID must be a number` (or `OWNER_ID`) | The value in `.env` is not a number; most often `TG_API_ID` and `TG_API_HASH` are swapped |
+| The collector keeps restarting, the logs have `placeholder or too short` | The password of a role in `.env` is the example or too short; `deploy.sh` replaces it, or run `openssl rand -hex 24` by hand |
+| `mcp`, `admin` or `courier` do not start, the logs have `MCP_ORIGIN must be like` or `MCP_ORIGIN needs ADMIN_ORIGIN` | Correct `.env`: [what the address has to be](configuration.md#env-networks-and-the-panel) |
+| The logs of `courier` have `courier_app cannot log in` | `COURIER_DB_PASSWORD` is missing in `.env` or was changed while the collector was running: put it in and restart both, `docker compose up -d collector courier`. Once or twice at the very first start it is normal |
+| The logs have `the database is being read, waiting to update its layout` | A service is starting while a long query of the agent or a backup is running. It keeps trying by itself, for up to 10 minutes; there is nothing to do |
+| "The chat reader cannot open the Telegram session" | `secrets/master.key` is not the one that sealed the session, or uid 10002 cannot read it. Put the right one back, see [a new key](#a-new-session-key) |
+| "The chat reader is not signed in to Telegram" | The session has been ended (Telegram > Devices), or nobody has signed in yet. Panel > Accounts > "Sign in again". Without the panel, for account 1 only: `docker compose run --rm login`, then `docker compose restart collector`. Until you sign in, nothing new is saved, but turning chats off, "Delete what is saved" and storage times still work |
+| "The file of the Telegram session in the folder data cannot be read" | Correct the permissions (uid 10002 reads it), or remove the file `data/session.sealed` or `data/session`: until it can be read, the collector takes no new sign-ins |
+| "The file of the Telegram session (session.sealed) is damaged or sealed with another key" | The file from `login` was not taken, the collector works with the previous session. Remove the file or run `login` once more |
+| "Cannot read chat ..." | Look at the chat in Telegram itself: the account probably has no access to it any more. If you do not need it, turn it off in the panel |
+| After a sign-in the panel shows "The collector is picking up the account" for a long time, or "the collector does not answer" | The collector is not running, or `secrets/master.key` is missing or damaged (then there is an alert): the sign-in waits in `core.logins` and is taken by itself |
+| The panel: "another sign-in is under way" | An earlier sign-in was abandoned without cancelling. Wait as long as the panel says, or `docker compose restart connector` |
+| The panel: "the sign-in service does not answer now" | `docker compose logs connector`; check that `CONNECTOR_TOKEN` is set |
+| The panel: "TG_API_ID and TG_API_HASH are not set on the server" | Add them to `.env` and run `docker compose up -d connector collector` |
+| A file is "being parsed now (or the parsing did not finish)" | If it is new, wait a few minutes. "The parsing did not finish in two tries" means it is not tried again: the parser itself probably crashes on it |
+| A file is "protected with a password" | Its author set the password; you need a copy without one |
+| The agent does not see a new chat | Is it in a folder that is saved, or turned on in the panel: `chat_rules` shows the rules. Is it closed to the agent (the panel, the tab "Closed"). Is "Only chosen" set on the Chats page: then you have to show a new chat to the agent yourself |
+| The agent says it cannot write in Telegram, or does not see the tools for it | Writing is off: panel > Settings, "What the agent may do in Telegram". After a change of the level start a new chat with the agent or connect it again: it reads the list of tools when it connects |
+| The agent says the owner has not given his permission to write in this chat at once | This is about marking as read: choose the chat in the menu next to it, "Allow writing at once" |
+| A request was confirmed, but "confirmed too long ago" | The collector was stopped for over 10 minutes after the answer. Check it and ask the agent once more |
+| A request in the bot has no buttons | `BOT_BUTTONS=1` turns them on. If the logs of `notifier` have `another program listens to this bot`, another program is using this bot: make a separate one in @BotFather |
+| The panel: "Could not connect the app" | The reason is there too. "The app must be given exactly this address": add the connector again with this address, with `/mcp` at the end. "Is the service courier running?": `docker compose logs courier`. "The site ... does not answer": try again in a minute |
+| An app does not get to the page of the panel | The proxy on the agent's domain does not let through `/.well-known/...` or the addresses of the app: [steps 2 and 4](#connect-chatgpt-or-claude-by-oauth) |
+| An app does not wake up on new messages | Is the chat chosen in the panel, and is there a subscription in "Connected apps"; the last error is there too. An event goes out after the message is saved, that is, in up to a few minutes, and after a stop of over an hour old ones are not sent. How many were accepted: `docker compose logs courier` |
+| A connected app asks for confirmation where another agent writes at once | Messages wake it: [that is how it should be](security.md#a-new-message-wakes-an-app), also for a day after the subscription ends |
+| The bot: "the same key came twice within a minute" | If the app keeps working, the answer was lost on the way and there is nothing to do. If it asks to be connected again, revoke it in the panel first |
+| The bot: "app ... is cut off: its old key was used again" | Somebody may have a copy of the key. The access is already gone; if you need the app, connect it again |
+| Recognition has stopped | Panel > Settings: the reason is next to the key (no money left, the key is not accepted, the monthly limit). "The service does not answer": wait, the queue goes on by itself; "the service rejects every file": check the chosen model |
 
-### Новий ключ сесії
+### A new session key
 
-Новий вхід допомагає лише тоді, коли `secrets/master.key` і `secrets/master.pub` - одна пара: запечатує сесію другий
-файл, відкриває перший.
+A new sign-in helps only when `secrets/master.key` and `secrets/master.pub` are one pair: the second file seals the session, the first opens it.
 
-1. Правильний `master.key` є: поклади його на місце, віддай застосунку (`chown 10002:10002 secrets/master.key`), а
-   `master.pub` видали. Немає: видали обидва і приготуйся увійти знову в кожен акаунт.
-2. Команда `keygen` з кроку 4 [встановлення](#встановлення) допише `master.pub` або створить нову пару. Новий
-   `master.key` скопіюй офлайн.
-3. Перествори контейнери, бо вони тримають старі файли: `docker compose up -d --force-recreate collector connector`.
-4. Лише з новою парою: панель > Акаунти > "Увійти знову" на кожному акаунті.
+1. If you have the right `master.key`, put it in place, give it to the application (`chown 10002:10002 secrets/master.key`) and delete `master.pub`. If you do
+   not, delete both and get ready to sign in to every account again.
+2. The command `keygen` from step 4 of the [installation](#installation) makes `master.pub` or a new pair. Copy a new `master.key` offline.
+3. Recreate the containers, because they hold on to the old files: `docker compose up -d --force-recreate collector connector`.
+4. Only with a new pair: panel > Accounts > "Sign in again" on every account.
 
-## Не робити
+## Releasing
 
-- `chown -R` на всю папку стеку: `pgdata` і `backups` належать uid 70, `data`, `media` і `secrets` - uid 10002.
-- `docker compose up` без ключів у `secrets/`: на їх місці зʼявляться порожні каталоги.
-- Відкривати `admin` чи `gateway` в інтернет без проксі з авторизацією.
+The light edition gets to PyPI from GitHub Actions (`.github/workflows/publish.yml`) when a release is published on GitHub. There is no password or token: PyPI
+recognizes the workflow itself.
 
-## Відкликати доступ
+Once, before the first release:
 
-**Сервер у Telegram:** Налаштування > Пристрої > "Reader (server)", у кожному акаунті окремо.
+1. [pypi.org](https://pypi.org): an account with two-factor sign-in. Account > Publishing > a new pending publisher for GitHub: project `tg-reader-mcp`, owner
+   `starychenko`, repository `tg-reader-mcp`, workflow `publish.yml`, environment `pypi`. It does not reserve the name until the first publication.
+2. GitHub > Settings > Environments > `pypi`, with yourself in Required reviewers: without that a release goes to PyPI with no last question.
 
-**Запис у Telegram:** панель > Налаштування > "Лише читати". Діє одразу, також на вже підтверджене, але ще не виконане.
+For every version:
 
-**Агент:** впиши в `.env` новий `MCP_TOKEN` (`openssl rand -hex 24`) і перествори обидва сервіси. `docker compose restart`
-не годиться: він не перечитує `.env`, і старий токен діє далі.
+1. The number in `pyproject.toml` and a section in `CHANGELOG.md`, all in `main`.
+2. A release on GitHub with the tag `vX.Y.Z`, the same number: with another one the workflow stops.
+3. Actions > publish > Review deployments > Approve.
+
+A number can be used on PyPI only once, even if the version is deleted: a mistake is corrected only by the next number.
+
+## What not to do
+
+- `chown -R` on the whole folder of the stack: `pgdata` and `backups` belong to uid 70, `data`, `media` and `secrets` to uid 10002.
+- `docker compose up` without the keys in `secrets/`: empty folders appear in their place.
+- Opening `admin` or `gateway` to the internet without a proxy that signs people in.
+
+## Taking access away
+
+**The server in Telegram:** Settings > Devices > "Reader (server)", in each account separately.
+
+**Writing in Telegram:** panel > Settings > "Only read". It works at once, also for what is confirmed but not yet done. Telegram would send what agents have
+scheduled by itself, so the panel says how much of it there is and cancels it unless you clear the tick. The collector does the cancelling: if it is not
+running, start it or delete what is scheduled in Telegram itself.
+
+**An app connected by OAuth:** panel > Agent > "Connected apps" > "Revoke". It works from the next call. What the app has scheduled Telegram sends anyway:
+cancel it in the journal on the same page. To cut them all off at once, empty `MCP_ORIGIN` and run `docker compose up -d`: with the same address they come back,
+so revoke the ones you do not need.
+
+**An agent with `MCP_TOKEN`:** put a new `MCP_TOKEN` into `.env` (`openssl rand -hex 24`) and recreate both services. `docker compose restart` will not do: it
+does not read `.env` again, and the old token keeps working.
 
 ```bash
 docker compose up -d gateway mcp
-curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer <старий токен>' https://<домен>/mcp   # має бути 401
+curl -s -o /dev/null -w '%{http_code}\n' -H 'Authorization: Bearer <old token>' https://<agent domain>/mcp   # has to be 401
 ```
 
-Новий токен впиши в конектор Claude.
+Put the new token into the settings of the agent.

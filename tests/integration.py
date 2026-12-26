@@ -335,7 +335,11 @@ async def main() -> None:
         await con.execute("SET enable_seqscan = off")
         plan = "\n".join(r[0] for r in await con.fetch(
             f"EXPLAIN SELECT 1 FROM messages m WHERE {M.SEARCH_DOC} ~ 'годинник'"))
-    assert "messages_words_trgm" in plan, plan
+        assert "messages_words_trgm" in plan, plan
+        for word in ("companies", "met", "adding"):   # a choice of forms leaves it something to go by
+            [[pattern]] = M.parse_query(word)[1]
+            plan = "\n".join(r[0] for r in await con.fetch(f"EXPLAIN ANALYZE SELECT 1 FROM messages m WHERE {M.SEARCH_DOC} ~ '{pattern}'"))
+            assert "messages_words_trgm" in plan and "Rows Removed by Index Recheck" not in plan, plan
     # those of the versions before are gone: each would be written to with every message
     assert [r[0] for r in await pool.fetch("SELECT indexname FROM pg_indexes WHERE schemaname = 'acc_1' AND indexname LIKE 'messages%trgm'")] == ["messages_words_trgm"]
     await pool.execute("UPDATE messages SET media = 'голосове', recognized = 'везіть бегемотика у Львів' WHERE chat_id = $1 AND msg_id = 5", TEAM)
@@ -345,11 +349,13 @@ async def main() -> None:
     # Postgres reads the patterns of a query the way Python does
     await pool.executemany("UPDATE messages SET text = $3 WHERE chat_id = $1 AND msg_id = $2", [
         (TEAM, 21, "Є в наявності, домовились минулого року"), (TEAM, 22, "Колеги, доброго ранку, який строк?"),
-        (TEAM, 23, "набір «Лего» чорного кольору, об’єм 5 л, для екшн-камери")])
+        (TEAM, 23, "набір «Лего» чорного кольору, об’єм 5 л, для екшн-камери"),
+        (TEAM, 27, "The company met its supplier, who pays for shipping"), (TEAM, 28, "a companion, metal, a payment plane")])
     await pool.executemany("UPDATE messages SET media = $3 WHERE chat_id = $1 AND msg_id = $2", [
         (TEAM, 25, "файл: Нові_ціни_2026.xlsx"), (TEAM, 26, "файл: вітрина_фото.jpg")])
     for query, found in (("наявність", "[21]"), ("рік", "[21]"), ("лего", "[23]"), ("обєм", "[23]"), ("колір", "[23]"),
-                         ("екшн-камера", "[23]"), ("ціна", "[25]"), ("фото", "[26]")):
+                         ("екшн-камера", "[23]"), ("ціна", "[25]"), ("фото", "[26]"),
+                         ("companies", "[27]"), ("meeting", "[27]"), ("paid", "[27]"), ("shipped", "[27]"), ("companion", "[28]"), ("planes", "[28]")):
         r = await M.search_saved(query, chat=str(TEAM))
         assert "Знайдено 1," in r and found in r, (query, r)
 

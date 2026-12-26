@@ -3,13 +3,15 @@ import hashlib
 import logging
 import os
 import re
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import asyncpg
 
 from . import schema
 from .config import cfg
 
-TOKEN_RE = re.compile(r"(?:bot)?\d{6,}:[\w-]{30,}|sk-[\w-]{20,}|sk_[0-9a-f]{32,}|gsk_\w{20,}")
+TOKEN_RE = re.compile(r"(?:bot)?\d{6,}:[\w-]{30,}|sk-[\w-]{20,}|sk_[0-9a-f]{32,}|gsk_\w{20,}|tg[ar]_[\w-]{30,}|whsec_[\w+/=-]{20,}")
 
 
 class MaskSecrets(logging.Formatter):
@@ -51,7 +53,8 @@ async def connect_db() -> asyncpg.Pool:
     passwords = {}
     for env, role in (("MCP_DB_PASSWORD", "mcp_app"), ("INDEXER_DB_PASSWORD", "indexer_app"),
                       ("AGENT_RO_PASSWORD", "agent_ro"), ("ADMIN_DB_PASSWORD", "admin_app"),
-                      ("RECOGNIZER_DB_PASSWORD", "recognizer_app"), ("CONNECTOR_DB_PASSWORD", "connector_app")):
+                      ("RECOGNIZER_DB_PASSWORD", "recognizer_app"), ("CONNECTOR_DB_PASSWORD", "connector_app"),
+                      ("COURIER_DB_PASSWORD", "courier_app")):
         pw = os.environ.get(env, "")
         if pw:
             if not pw.isalnum():  # goes into DDL, which takes no parameters
@@ -67,6 +70,11 @@ async def connect_db() -> asyncpg.Pool:
             for role, pw in passwords.items():
                 await con.execute(f"ALTER ROLE {role} LOGIN PASSWORD '{pw}'")
     return pool
+
+
+def month() -> date:
+    """The first day of this month: what recognition has cost is counted by it."""
+    return datetime.now(ZoneInfo(cfg.tz)).date().replace(day=1)
 
 
 async def set_state(pool: asyncpg.Pool, key: str, value: str) -> None:

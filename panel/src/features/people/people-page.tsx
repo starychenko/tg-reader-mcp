@@ -15,6 +15,7 @@ import { useWide } from "@/hooks/use-wide"
 import type { Person } from "@/lib/api"
 import { count } from "@/lib/format"
 import { inRow, keepFocus } from "@/lib/keep-focus"
+import { tr } from "@/lib/lang"
 import { useReturnFocus } from "@/lib/return-focus"
 import { GroupFilter } from "./group-filter"
 import { GroupsDialog } from "./groups-dialog"
@@ -74,22 +75,24 @@ export function PeoplePage({ accounts, onConnect }: { accounts: AccountsState; o
   const shown = PEOPLE_VIEWS.find((v) => v.id === view)!
 
   return (
-    <Page title="Люди" about="Довідник, з якого агент знає, хто є хто." action={
+    <Page title={tr("People", "Люди")} about={tr("The directory that tells the agent who is who.", "Довідник, з якого агент знає, хто є хто.")} action={
       <>
-        <Button variant="outline" size="sm" disabled={!people} onClick={() => { focus.remember(); setManaging((was) => ({ key: (was?.key ?? 0) + 1, open: true })) }} aria-label="Групи людей"><TagsIcon /> Групи</Button>
+        <Button variant="outline" size="sm" disabled={!people} onClick={() => { focus.remember(); setManaging((was) => ({ key: (was?.key ?? 0) + 1, open: true })) }}
+          aria-label={tr("Groups of people", "Групи людей")}><TagsIcon /> {tr("Groups", "Групи")}</Button>
         <RefreshButton onClick={retry} busy={busy} />
       </>
     }>
       {accounts.list && !accounts.own ? <NoAccount list={accounts.list} onConnect={onConnect} /> : (
         <>
-          {failure && <LoadError title="Не вдалося отримати список" text={failure.message} onRetry={retry} busy={busy} />}
+          {failure && <LoadError title={tr("Could not load the list", "Не вдалося отримати список")} text={failure.message} onRetry={retry} busy={busy} />}
           <div ref={box} className="flex flex-col gap-3">
             {(people || !failure) && (
               <>
                 <div className="flex flex-wrap items-center gap-2">
-                  <ViewSwitch label="Яких людей показати" panel="people-view" views={PEOPLE_VIEWS} counts={counts} value={view} onChange={changeView} />
+                  <ViewSwitch label={tr("Which people to show", "Яких людей показати")} panel="people-view" views={PEOPLE_VIEWS} counts={counts} value={view} onChange={changeView} />
                   {groups.length > 0 && view !== "fresh" && <GroupFilter {...{ groups, all }} counts={inGroups} value={group ? groupId : null} onChange={changeGroup} />}
-                  <SearchInput ref={search} value={query} onChange={changeQuery} onClear={clearQuery} placeholder="Імʼя, роль або група" label="Пошук людей" />
+                  <SearchInput ref={search} value={query} onChange={changeQuery} onClear={clearQuery}
+                    placeholder={tr("Name, role or group", "Імʼя, роль або група")} label={tr("Search for people", "Пошук людей")} />
                 </div>
                 <p className="text-sm text-muted-foreground">{shown.about}</p>
               </>
@@ -98,7 +101,9 @@ export function PeoplePage({ accounts, onConnect }: { accounts: AccountsState; o
               {!people ? !failure && <div aria-busy className="grid gap-2">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-13 rounded-lg" />)}</div>
                 : !items.length ? <PeopleEmpty {...{ view, query }} grouped={!!group && view !== "fresh"} fresh={people.filter((p) => p.id == null).length} onView={changeView} onAll={showAll} onClear={clearQuery} />
                   : wide ? <PeopleTable items={items} /> : <PeopleList items={items} />}
-              {found.length > limit && <Button variant="outline" className="mx-auto" onClick={more}>Показати ще ({count(found.length - limit)})</Button>}
+              {found.length > limit && (
+                <Button variant="outline" className="mx-auto" onClick={more}>{tr("Show more", "Показати ще")} ({count(found.length - limit)})</Button>
+              )}
             </div>
           </div>
         </>

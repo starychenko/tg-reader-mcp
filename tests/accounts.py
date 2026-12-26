@@ -46,7 +46,7 @@ from telethon.crypto import AuthKey  # noqa: E402
 from telethon.sessions import StringSession  # noqa: E402
 
 from reader import __main__ as cli  # noqa: E402
-from reader import accounts, collect, common, confirm, crypto, digest, indexer, internal, logins, mcp_server, notify, permits, questions, schema, scope, sessions, settings  # noqa: E402
+from reader import accounts, collect, common, confirm, crypto, digest, indexer, internal, logins, mcp_server, notify, permits, questions, schema, scope, sessions, settings, sight  # noqa: E402
 from reader.config import cfg  # noqa: E402
 from reader.internal import serve_internal  # noqa: E402
 
@@ -178,8 +178,8 @@ async def schemas() -> None:
             await denied(c, "UPDATE core.accounts SET label = ''")
         await c.close()
     limits = {r[0]: r[1] for r in await pool.fetch("SELECT rolname, rolconnlimit FROM pg_roles")}
-    assert [limits[r] for r in ("mcp_app", "indexer_app", "recognizer_app", "admin_app", "connector_app", "agent_ro")] \
-        == [20, 4, 6, 12, 4, 2]
+    assert [limits[r] for r in ("mcp_app", "indexer_app", "recognizer_app", "admin_app", "connector_app", "courier_app", "agent_ro")] \
+        == [20, 4, 6, 12, 4, 2, 2]
 
     # one Telegram account is one row; a failed attempt leaves nothing behind
     try:
@@ -206,9 +206,9 @@ async def schemas() -> None:
 
     # a database of the previous release gets everything new on the next start, its data stays
     await pool.execute("DROP VIEW core.account_titles CASCADE; ALTER TABLE core.accounts DROP COLUMN label; "
-                       "DROP INDEX core.accounts_tg_id; DROP VIEW u_1.v_decisions; DROP TABLE core.logins; "
+                       "DROP INDEX core.accounts_tg_id; DROP VIEW IF EXISTS u_1.v_decisions, acc_1.v_decisions, acc_2.v_decisions; DROP TABLE core.logins; "
                        "ALTER TABLE u_1.decisions DROP COLUMN account_id; "
-                       "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector; "
+                       "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector CASCADE; "
                        "INSERT INTO u_1.audit (text) VALUES ('адмінка, чат: зберігати'), ('чат: зберігати'); "
                        "GRANT SELECT ON acc_1.v_messages, acc_1.v_tool_calls, acc_2.v_messages TO agent_ro")
     await (await common.connect_db()).close()
@@ -230,7 +230,7 @@ async def schemas() -> None:
     await pool.execute("INSERT INTO core.users (id) VALUES (2)")
     await (await common.connect_db()).close()
     assert {r[0] for r in await pool.fetch("SELECT viewname FROM pg_views WHERE schemaname = 'u_2'")} \
-        == {"v_directory", "v_decisions", "v_tool_calls"}
+        == {"v_directory", "v_decisions", "v_tool_calls", "chosen_now"}
     await pool.close()
 
 
@@ -332,13 +332,13 @@ def fake_collector(text: str):
         async def get_messages(self, _peer, ids):
             return types.Message(id=ids, peer_id=peer, date=datetime.now(timezone.utc), message=text)
 
-    async def closed():
-        return set()
+    async def all_seen():
+        return sight.Sight(frozenset(), None)
 
     async def dialog(chat_id=None):
         return {CHAT: peer}.get(chat_id)
 
-    return SimpleNamespace(dialog=dialog, client=Client(), closed=closed, all_peers={CHAT: peer}, peer_id=lambda _p: CHAT)
+    return SimpleNamespace(dialog=dialog, client=Client(), sight=all_seen, all_peers={CHAT: peer}, peer_id=lambda _p: CHAT)
 
 
 async def live() -> None:
@@ -515,14 +515,14 @@ async def questions_asked() -> None:
         assert await questions.tell(pools)
         assert await questions.tell(pools)
         [(method, body)] = out
-        assert method == "sendMessage" and body["chat_id"] == 4242 and "reply_markup" not in body and f"#{first}" in body["text"], body
+        assert method == "sendMessage" and body["chat_id"] == 4242 and "reply_markup" not in body and f"</b>, r{first}\n" in body["text"], body   # as the agent calls it
         assert "Олена &lt;b&gt;" in body["text"] and "https://panel.example/#agent" in body["text"], body
         # he says yes to the address as well: it is there to read, and cannot be pressed
         assert "зло" in body["text"] and "/шлях?q=1" in body["text"] and "https://зло" not in body["text"], body
         assert (await row(first))["told"]
         other = await new("Привіт, https://добре.example/шлях?q=1")
         await questions.tell(pools)
-        assert out[1][1]["text"].replace(f"#{other}", "") != body["text"].replace(f"#{first}", ""), "two requests that differ in the address alone look different"
+        assert out[1][1]["text"].replace(f"r{other}", "") != body["text"].replace(f"r{first}", ""), "two requests that differ in the address alone look different"
         # the bot is away: told a little later
         out.clear()
         late = await new("друге")
@@ -1317,13 +1317,13 @@ async def tools() -> None:
                 asked.append(n)
                 yield types.Message(id=9, peer_id=peer or types.PeerChannel(1000000000 + n), date=datetime.now(timezone.utc),
                                     message=f"онлайн {n}")
-        async def closed():
-            return set()
+        async def all_seen():
+            return sight.Sight(frozenset(), None)
         peers = {c: types.PeerChannel(-c - 10 ** 12) for c in (CHAT, OWN1 if n == 1 else OWN2)}
 
         async def dialog(chat_id=None):
             return peers.get(chat_id)
-        return SimpleNamespace(dialog=dialog, client=Client(), closed=closed, all_peers=peers, peer_id=lambda _p: CHAT)
+        return SimpleNamespace(dialog=dialog, client=Client(), sight=all_seen, all_peers=peers, peer_id=lambda _p: CHAT)
 
     async def serve(n, opens):
         task = asyncio.create_task(serve_internal(live_account(n, opens), 111, n, 1))
@@ -1497,6 +1497,23 @@ async def tools() -> None:
     await tool_error(M.list_chats(), "немає підключених акаунтів")
     assert "логіст" in await M.who()
     await owner.execute("UPDATE core.accounts SET enabled = true")
+    # agents see only chosen chats: an account connected later has none, not even the chat that is chosen in another one
+    await owner.execute("INSERT INTO u_1.chosen_only (one) VALUES (true)")
+    await owner.execute("INSERT INTO acc_2.chosen_chats (chat_id) VALUES ($1)", OWN2)
+    async with owner.acquire() as con, con.transaction():
+        new = await schema.create_account(con, 1, 555, "Новий")
+    await owner.execute(f"INSERT INTO acc_{new}.state (key, value) VALUES ('heartbeat', ''), ('session', 'ok')")
+    for chat, title in ((OWN2, "Реклама"), (-4002, "Нова")):
+        await owner.execute(f"INSERT INTO acc_{new}.dialogs (id, title, kind) VALUES ($1, $2, 'supergroup')", chat, title)
+        await owner.execute(f"INSERT INTO acc_{new}.chats (id, title, kind, enabled) VALUES ($1, $2, 'supergroup', true)", chat, title)
+        await message(f"acc_{new}", chat, 5, "ціна новинка")
+    assert "новинка" not in await M.search_saved("ціна") and "ціна Реклама" in await M.search_saved("ціна")
+    assert "Нова" not in await M.list_chats() and await M.sql("SELECT account, id FROM v_dialogs") == f"account\tid\nробочий\t{OWN2}"
+    assert "ціна Реклама" in await M.read_saved(OWN2)   # one account has it, as far as an agent can see
+    for chat in (OWN2, -4002):
+        await tool_error(M.read_saved(chat, account="Новий"), "лише вибрані чати")
+    await owner.execute("DELETE FROM u_1.chosen_only")
+    assert "новинка" in await M.search_saved("ціна") and "новинка" in await M.read_saved("Нова")
     cfg.media_root = was
     await scope.pools.close()
     await owner.close()

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import asyncpg
 
+from reader import outgoing
 from reader.lite.db import Pool
 from reader.lite.translate import translate
 
@@ -56,6 +57,10 @@ async def values() -> None:
     await db.execute("INSERT INTO decisions (decided_on, topic) VALUES ($1, 'x')", date(2026, 12, 25))
     assert await db.fetchval("SELECT decided_on FROM decisions") == date(2026, 12, 25)
     assert await db.fetchval("SELECT id FROM chats WHERE id = ANY($1::bigint[])", [2, 5]) == 2
+    folder = "SELECT count(*) FROM messages d WHERE EXISTS (SELECT 1 FROM unnest(d.folders) AS f(value) WHERE lower(f.value) = ANY($1))"
+    assert [await db.fetchval(folder, [name]) for name in ("дім", "сад")] == [1, 0]
+    three = "SELECT a, b, c FROM unnest($1::bigint[], $2::bigint[], $3::int[]) AS p (a, b, c) ORDER BY a"
+    assert [tuple(r) for r in await db.fetch(three, [1, 2], [5, 6], [7, 8])] == [(1, 5, 7), (2, 6, 8)] and not await db.fetch(three, [], [], [])
     assert await db.fetchval("SELECT count(*) FROM chats WHERE NOT id = ANY($1::bigint[])", []) == 2
     await db.close()
 
@@ -212,6 +217,9 @@ async def upgraded() -> None:
     assert was == now, set(was) ^ set(now)
     assert await dbs[0].fetchval("SELECT text FROM messages WHERE msg_id = 5") == "kept"
     assert await dbs[0].fetchval("PRAGMA user_version") == store.VERSION
+    # when it was: the copies of that version take a moment to end (owner.older). A new file has none to wait for
+    upgraded_at = "SELECT value FROM state WHERE key = 'upgraded' AND updated_at > now() - interval '1 minute'"
+    assert (await dbs[0].fetchval(upgraded_at), await dbs[-1].fetchval(upgraded_at)) == ("1", None)
     # a chat where the owner confirmed each message is not one where agents write at once
     assert await dbs[0].fetchval("SELECT count(*) FROM direct_chats") == 0 == await dbs[0].fetchval("SELECT count(*) FROM sqlite_schema WHERE name = 'writable_chats'")
     # the one department of a person became groups, whole but for " / "; that happens once: the next start brings nothing back
@@ -230,8 +238,29 @@ async def upgraded() -> None:
     except asyncpg.UniqueViolationError:
         pass
     await again.close()
+    # version 4 knew only of closed chats, so all the others stay open until the owner chooses, and of recognition only an empty table under its name
+    old = HOME / "v4.db"
+    made = sqlite3.connect(old)
+    made.executescript(Path(__file__).with_name("fixtures").joinpath("lite_v1.sql").read_text(encoding="utf-8").replace("{service}", schema.SERVICE)
+                       + "".join(sql for v, sql in sorted(store.CHANGES.items()) if v <= 4)
+                       + "INSERT INTO chats (id, title, enabled) VALUES (1, 'a', 1), (2, 'b', 1); INSERT INTO closed_chats (chat_id) VALUES (2); "
+                       "INSERT INTO messages (chat_id, msg_id, date, text) VALUES (1, 5, 1700000000000000, 'kept'); PRAGMA user_version = 4;")
+    made.close()
+    four = await store.open_db(old)
+    assert await four.fetchval("PRAGMA user_version") == store.VERSION and await four.fetchval("SELECT text FROM messages") == "kept"
+    assert not await four.fetchval("SELECT count(*) FROM chosen_only") and [r["id"] for r in await four.fetch("SELECT id FROM open_chats")] == [1]
+    await four.execute("INSERT INTO chosen_only DEFAULT VALUES")
+    assert not await four.fetch("SELECT id FROM open_chats")
+    await four.execute("INSERT INTO recognition (chat_id, msg_id, status, model) VALUES (1, 5, 'done', 'x')")
+    await four.execute("SELECT recognizer_report($1)", "{}")
+    assert (await four.fetchrow("SELECT tries, at FROM recognition"))["at"].tzinfo and await four.fetchval("SELECT value FROM state WHERE key = 'recognizer'") == "{}"
+    file = await outgoing.keep(four, b"\x00\xff1")   # nor did it send files
+    assert await outgoing.take(four, file) == b"\x00\xff1" and [r["id"] for r in await four.fetch("SELECT id FROM chats ORDER BY id")] == [1, 2]
+    await four.execute("DELETE FROM messages")
+    assert await four.fetchval("SELECT count(*) FROM recognition") == 0
+    await four.close()
     # any program that knows SQLite reads the file: no index in it needs a function of ours
-    plain = sqlite3.connect(old)
+    plain = sqlite3.connect(HOME / "old.db")
     assert plain.execute("SELECT count(*) FROM people_groups WHERE key = 'закупівлі'").fetchone() == (1,)
     plain.execute("INSERT INTO people_groups (name, key) VALUES ('x', 'x')")
     plain.close()

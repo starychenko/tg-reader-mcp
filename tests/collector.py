@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import copy
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -31,7 +32,7 @@ from telethon.sessions import StringSession
 from telethon.tl import functions
 from telethon.tl.functions.messages import GetHistoryRequest
 
-from reader import collect, common, confirm, crypto, digest, internal, journal, notify, permits, recognizer, schema, settings, writes
+from reader import ahead, collect, common, confirm, crypto, digest, internal, journal, notify, outgoing, permits, recognizer, schema, settings, sight, writes
 from reader.config import SERVICE_CHATS, cfg
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -99,6 +100,9 @@ class Telegram(collect.ReadOnlyClient):
         self.asked: list[str] = []
         self.wrote: list = []              # the requests that change something
         self.random: dict[int, int] = {}   # random_id -> the message it made
+        self.parts: dict[int, dict] = {}   # of the files being sent
+        self.files: dict[int, bytes] = {}  # those that have gone: message -> the whole of it
+        self.queue: dict[int, list] = {}   # chat -> its scheduled messages, with numbers of their own
 
     async def __call__(self, request, ordered=False, flood_sleep_threshold=None):
         name = collect.request_name(request)
@@ -178,7 +182,7 @@ class Telegram(collect.ReadOnlyClient):
         rows = [T.Dialog(**{"peer": utils.get_peer(c), "top_message": max([m.id for m in self.chats.get(c, [])] or [0]), "read_inbox_max_id": 0,
                             "read_outbox_max_id": 0, "unread_count": 0, "unread_mentions_count": 0, "unread_reactions_count": 0,
                             "unread_poll_votes_count": 0, "notify_settings": T.PeerNotifySettings(mute_until=self.mute),
-                            **self.unread.get(c, {})}) for c in chats]
+                            **copy.deepcopy(self.unread.get(c, {}))}) for c in chats]
         return self._answer(cls, [max(self.chats[c], key=lambda m: m.id) for c in chats if self.chats.get(c)], dialogs=rows, **more)
 
     def messages_GetDialogsRequest(self, r):
@@ -219,14 +223,60 @@ class Telegram(collect.ReadOnlyClient):
         """The entities as they come, from what was sent."""
         return [T.MessageEntityMentionName(e.offset, e.length, e.user_id.user_id) if isinstance(e, T.InputMessageEntityMentionName) else e for e in entities or ()]
 
+    @staticmethod
+    def _header(r):
+        """What a message answers and the topic it is in, as they come."""
+        return r.reply_to and T.MessageReplyHeader(reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id))
+
     def _updates(self, *updates):
         return T.Updates(updates=list(updates), users=[], chats=[], date=NOW, seq=1)
 
+    def _later(self, r, **more):
+        """Scheduled: from 5 on, as the messages of the chats here, so that one number is in both places."""
+        if r.random_id in self.random:
+            raise errors.RandomIdDuplicateError(r)
+        there = self.queue.setdefault(self._id(r.peer), [])
+        n = self.random[r.random_id] = max([m.id for m in there] or [4]) + 1
+        there.append(T.Message(id=n, peer_id=utils.get_peer(self._id(r.peer)), date=r.schedule_date, message=r.message, out=True, from_id=T.PeerUser(ME),
+                               entities=self._come(r.entities), reply_to=self._header(r), **more))
+        return self._updates(T.UpdateMessageID(id=n, random_id=r.random_id), T.UpdateNewScheduledMessage(copy.deepcopy(there[-1])))
+
+    def messages_GetScheduledHistoryRequest(self, r):
+        return self._answer(T.messages.Messages, copy.deepcopy(self.queue.get(self._id(r.peer), [])), topics=[])
+
+    def messages_DeleteScheduledMessagesRequest(self, r):
+        there = self.queue[self._id(r.peer)]
+        there[:] = [m for m in there if m.id not in r.id]
+        return self._updates()
+
+    def due(self, chat: int, n: int) -> None:
+        """Its time has come: it goes as an ordinary message, with another number."""
+        m = next(m for m in self.queue[chat] if m.id == n)
+        self.queue[chat].remove(m)
+        self._put(chat, m.message, -n)
+
     def messages_SendMessageRequest(self, r):
-        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), reply_to=r.reply_to and T.MessageReplyHeader(
-            reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id)))
+        if r.schedule_date:
+            return self._later(r)
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), entities=self._come(r.entities), reply_to=self._header(r))
         if self._id(r.peer) == OLENA:   # in private Telegram answers in short
             return T.UpdateShortSentMessage(id=mid, pts=1, pts_count=1, date=NOW, out=True)
+        return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
+
+    def upload_SaveFilePartRequest(self, r):
+        assert len(r.bytes) <= 512 * 1024, len(r.bytes)
+        self.parts.setdefault(r.file_id, {})[r.file_part] = r.bytes
+        return True
+
+    def messages_SendMediaRequest(self, r):
+        file = r.media.file
+        data = b"".join(self.parts[file.id][i] for i in range(file.parts))
+        assert hashlib.md5(data).hexdigest() == file.md5_checksum
+        media = photo(len(data)) if isinstance(r.media, T.InputMediaUploadedPhoto) else doc(len(data), r.media.attributes[0].file_name)
+        if r.schedule_date:
+            return self._later(r, media=media)
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=media, entities=self._come(r.entities), reply_to=self._header(r))
+        self.files[mid] = data
         return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
 
     def messages_ForwardMessagesRequest(self, r):
@@ -235,9 +285,12 @@ class Telegram(collect.ReadOnlyClient):
         return self._updates(T.UpdateMessageID(id=self._put(self._id(r.to_peer), text, r.random_id[0], fwd_from=fwd), random_id=r.random_id[0]))
 
     def messages_EditMessageRequest(self, r):
-        m = next(m for m in self._of(r.peer) if m.id == r.id)
-        if (m.message, m.entities or []) == (r.message, self._come(r.entities)):
+        m = next((m for m in (self.queue.get(self._id(r.peer), []) if r.schedule_date else self._of(r.peer)) if m.id == r.id), None)
+        if m is None:
+            raise errors.MessageIdInvalidError(r)
+        if (m.message, m.entities or [], r.schedule_date) == (r.message, self._come(r.entities), r.schedule_date and m.date):
             raise errors.MessageNotModifiedError(r)
+        m.date, m.schedule_repeat_period = r.schedule_date or m.date, r.schedule_repeat_period
         m.message, m.entities, m.edit_date = r.message, self._come(r.entities), datetime.now(timezone.utc).replace(microsecond=0)
         m.invert_media = r.invert_media
         if m.media is None or isinstance(m.media, T.MessageMediaWebPage):
@@ -344,7 +397,8 @@ async def fresh(*saved: int):
     cfg.media_max_mb, cfg.media_max_gb, cfg.poll_sec = 50, 30, 60
     settings.DEFAULTS |= {k: getattr(cfg, k) for k in settings.DEFAULTS}   # poll_loop loads the settings on every pass
     await DB.execute("TRUNCATE messages, chats, chat_rules, dialogs, people, state, settings, purge_requests, activity, items, audit, "
-                     "recognition, recognition_usage, doc_files, doc_rows, alerts_sent, closed_chats, requests, owner_settings, direct_chats")
+                     "recognition, recognition_usage, doc_files, doc_rows, alerts_sent, closed_chats, requests, owner_settings, direct_chats, "
+                     "chosen_only, chosen_chats, chosen_folders, outgoing")
     tg = Telegram()
     col = collect.Collector(DB, tg, ME)
     col.register()
@@ -374,6 +428,23 @@ class Enough(BaseException):
     """Ends an endless loop from inside its sleep."""
 
 
+@contextlib.contextmanager
+def asleep(sleep):
+    """Every pause of the collector is sleep(), also the one between two passes, which a change of the folders ends."""
+    real = asyncio.sleep
+
+    async def wait_for(what, sec):
+        waiter = asyncio.ensure_future(what)
+        await real(0)
+        if waiter.done():
+            return waiter.result()
+        waiter.cancel()
+        await sleep(sec)
+        raise TimeoutError
+    with patch.object(asyncio, "sleep", sleep), patch.object(asyncio, "wait_for", wait_for):
+        yield
+
+
 async def until_sleep(loop, times: int = 1) -> list[float]:
     """Run a loop of the collector up to its times-th long pause; returns the pauses. The short ones pass at once."""
     real, pauses = asyncio.sleep, []
@@ -384,7 +455,7 @@ async def until_sleep(loop, times: int = 1) -> list[float]:
             if len(pauses) == times:
                 raise Enough
         await real(0)
-    with patch.object(asyncio, "sleep", sleep):
+    with asleep(sleep):
         try:
             await loop
         except Enough:
@@ -633,6 +704,8 @@ async def files() -> None:
     tg, col = await fresh(TEAM)
     tg.chats[TEAM] = [message(TEAM, 1, "прайс", media=doc(5)), message(TEAM, 2, media=doc(51 * 1024 ** 2))]
     await col.catch_up(TEAM, peer(TEAM))
+    # until it is here only the label has its name: search_files counts by it what is still to come
+    assert tuple(await row(TEAM, 1, "media_status, media, media_name")) == ("pending", "файл: ціни.csv", None)
     await until_sleep(col.media_loop())
     path = await file(TEAM, 1)
     assert path.read_bytes() == b"xxxxx"
@@ -888,7 +961,7 @@ async def heartbeat() -> None:
             await DB.execute("UPDATE state SET updated_at = updated_at - make_interval(secs => $1) WHERE key = 'heartbeat'", sec)
             if len(pauses) == 20:
                 raise Enough
-    with patch.object(asyncio, "sleep", sleep):
+    with asleep(sleep):
         try:
             await col.poll_loop()
         except Enough:
@@ -1149,6 +1222,30 @@ async def grown_group() -> None:
         assert (TEAM in await synced()) == (mode == "exclude") and await DB.fetchval("SELECT count(*) FROM audit") == 1
 
 
+async def grown_wakes() -> None:
+    """A group that wakes connected apps goes on doing so as a supergroup, from the day it was chosen: also by what was written before the
+    collector has looked. The dead one wakes nobody any more."""
+    tg, col = await fresh(GROUP)
+    since = NOW - timedelta(minutes=30)
+    await DB.execute("INSERT INTO wake_chats (chat_id, title, at) VALUES ($1, 'Група', $2)", GROUP, since)
+    try:
+        await col.sync_dialogs()
+        assert [tuple(r) for r in await DB.fetch("SELECT chat_id, at FROM wake_chats")] == [(GROUP, since)]
+        old = tg.entities[GROUP]
+        old.deactivated, old.migrated_to = True, T.InputChannel(500, 1)
+        tg.dialogs, tg.chats[TEAM] = [GROUP, TEAM], [message(TEAM, 1, "після", days=0.01)]
+        for _ in range(2):
+            await col.sync_dialogs()
+            await col.resolve_saved()
+            assert [tuple(r) for r in await DB.fetch("SELECT * FROM wake_chats")] == [(TEAM, "Група", since)]
+        [said] = await DB.fetch("SELECT text FROM audit WHERE sent_at IS NULL")
+        assert "Група" in said[0] and "правило" in said[0] and "будить" in said[0], said
+        await until_sleep(col.poll_loop())
+        assert [tuple(r) for r in await DB.fetch("SELECT chat_id, msg_id FROM wake_messages")] == [(TEAM, 1)]
+    finally:
+        await DB.execute("DELETE FROM wake_chats")
+
+
 async def grown_before() -> None:
     """The group had become a supergroup before this version, and the owner turned off the dead one left in the list: that
     was about it alone. A rule older than the supergroup goes over also then."""
@@ -1401,8 +1498,9 @@ async def telegram_away() -> None:
 
 async def asked_in_the_pause() -> None:
     """The owner allows 15 minutes between two passes, and the panel promises him a few minutes for a chat turned off: what
-    he asks for ends the pause. One pass for it: a request to delete stays for a while after it is done."""
-    _, col = await fresh(TEAM)
+    he asks for ends the pause, and a folder he changes in Telegram ends it at once: what agents see may go by it. One pass for
+    it: a request to delete stays for a while after it is done."""
+    tg, col = await fresh(TEAM)
 
     async def pause(ask_at: int | None = None) -> list[float]:
         real, slept = asyncio.sleep, []
@@ -1412,7 +1510,7 @@ async def asked_in_the_pause() -> None:
             if len(slept) == ask_at:
                 await DB.execute("SELECT request_rules_refresh()")
             await real(0)
-        with patch.object(asyncio, "sleep", sleep):
+        with asleep(sleep):
             await col.pause(900)
         return slept
     assert await pause() == [60] * 15
@@ -1422,6 +1520,15 @@ async def asked_in_the_pause() -> None:
     await common.set_state(DB, "rules_changed", "")
     await DB.execute("INSERT INTO purge_requests (chat_id) VALUES ($1)", OLENA)
     assert await pause() == [60] * 15
+    waiting = asyncio.create_task(col.pause(900))
+    await asyncio.sleep(0.05)
+    assert not waiting.done()
+    await tg.raw(T.UpdateDialogFilter(id=2))
+    await asyncio.wait_for(waiting, 5)
+    assert await pause() == []
+    lists = tg.asked.count("messages.GetDialogsRequest")
+    await until_sleep(col.poll_loop())
+    assert tg.asked.count("messages.GetDialogsRequest") == lists + 1 and await pause() == [60] * 15   # looked at once
 
 
 async def new_chat_hiccup() -> None:
@@ -2287,7 +2394,7 @@ async def second_account() -> None:
 
 async def process(tg: Telegram, serve=None, session=("session", False)) -> tuple[list, list[float]]:
     """run_collector(2) to its end: what the internal API was given, and the long pauses, which pass at once."""
-    real, pauses, served, before = asyncio.sleep, [], [], asyncio.all_tasks()
+    real, wait_for, pauses, served, before = asyncio.sleep, asyncio.wait_for, [], [], asyncio.all_tasks()
     media_dir, tg.gone = cfg.media_dir, False
 
     async def sleep(sec, *_):
@@ -2305,10 +2412,10 @@ async def process(tg: Telegram, serve=None, session=("session", False)) -> tuple
     async def disconnect():
         tg.gone = True
     tg.disconnect = disconnect
-    with (patch.object(asyncio, "sleep", sleep), patch.object(collect, "make_client", lambda _session: tg),
+    with (asleep(sleep), patch.object(collect, "make_client", lambda _session: tg),
           patch.object(collect.sessions, "open_session", open_session), patch.object(internal, "serve_internal", internal_api)):
         try:
-            await asyncio.wait_for(collect.run_collector(2), 20)
+            await wait_for(collect.run_collector(2), 20)
         except SystemExit as e:
             assert e.code == 1
         else:
@@ -2535,6 +2642,25 @@ async def live_reads() -> None:
             assert await got("/search", chat=ME, query="дачі") == [(ME, 1, "пароль від дачі", None)]
             assert await got("/message", chat=ME, msg_id=1) == [(ME, 1, "пароль від дачі", None)]
             assert (await ask("/media", chat=ME, msg_id=2)).content == b"x" * 9
+            # by his own @name it is the same chat, and in both every filter and page is of it
+            tg.entities[ME].username = "my_name"
+            tg.contacts_ResolveUsernameRequest = lambda r: T.contacts.ResolvedPeer(peer=T.PeerUser(ME), users=[tg.entities[ME]], chats=[])
+            tg.chats[ME] = [message(ME, i, f"пароль {i}", days=4 - i, media=doc(9) if i == 2 else None) for i in (1, 2, 3)]
+            tg.unread[ME] = {"unread_count": 1, "read_inbox_max_id": 2}   # a reminder that has come
+            word, second = {"query": "пароль"}, {"since": (NOW - timedelta(days=2.5)).isoformat(), "until": (NOW - timedelta(days=1.5)).isoformat()}
+            for chat in (ME, "@my_name"):
+                for path, body, ids in (("/history", {}, [3, 2, 1]), ("/history", {"limit": 1, "before_msg_id": 3}, [2]), ("/history", second, [2]),
+                                        ("/history", {"topic": 1}, [3, 2, 1]), ("/search", word, [3, 2, 1]), ("/search", word | second, [2]),
+                                        ("/search", word | {"limit": 1, "before_msg_id": 3}, [2]), ("/search", {"query": "", "media": "file"}, [2]),
+                                        ("/search", word | {"topic": 1}, [3, 2, 1]), ("/search", word | second | {"topic": 1, "media": "file"}, [2]),
+                                        ("/message", {"msg_id": 2, "quote": 9}, [2])):
+                    assert [x[:2] for x in await got(path, chat=chat, **body)] == [(ME, i) for i in ids], (chat, path, body)
+                r = await ask("/topics", chat=chat)
+                assert (r.status_code, r.json()) == (200, {"topics": []}), r.text
+                [one] = (await ask("/unread", chat=chat)).json()["chats"]
+                assert (one["chat_id"], [m["msg_id"] for m in one["messages"]]) == (ME, [3]), one
+                r = await ask("/media", chat=chat, msg_id=2)
+                assert r.content == b"x" * 9 and r.headers["X-Chat-Id"] == str(ME), r.headers
             # login codes stay closed on every way in
             for path in ("/history", "/search", "/message", "/media"):
                 r = await ask(path, chat=777000, query="код", msg_id=9)
@@ -2746,6 +2872,127 @@ async def public_search() -> None:
         tg.fail = lambda name, r: errors.ChannelPrivateError(r) if name == "messages.GetHistoryRequest" else None
         assert (await chats())[EMPTY]["unseen"] is True
         assert not tg.wrote
+
+
+async def chosen_live() -> None:
+    """The owner lets agents see only chosen chats: of the others nothing is given or asked for, whatever comes to the internal API. What the
+    collector takes for hidden and what the views of the archive leave out are the same chats."""
+    tg, col = await fresh()
+    title = T.TextWithEntities
+    tg.dialogs, away = [ME, OLENA, TEAM, OTHER, GROUP], timedelta(hours=1)
+    tg.filters = [T.DialogFilter(id=2, title=title("Робота", []), pinned_peers=[], include_peers=[peer(OTHER)], exclude_peers=[])]
+    tg.entities[OTHER].username, tg.entities[OLENA].username = "sklad", "olena"
+    who = {"sklad": OTHER, "olena": OLENA}
+    tg.contacts_ResolveUsernameRequest = lambda r: T.contacts.ResolvedPeer(
+        peer=utils.get_peer(who[r.username]), users=[tg.entities[OLENA]], chats=[tg.entities[OTHER]])
+    tg.chats = {c: [message(c, i + n, f"звіт {n} {c}", days=d, media=doc(9) if n else None) for n in (0, 1)]
+                for c, i, d in ((ME, 10, 5), (OLENA, 20, 0), (TEAM, 30, 1), (OTHER, 40, 2), (GROUP, 50, 0))}
+    tg.unread = {c: {"unread_count": n, "read_inbox_max_id": 1} for c, n in ((OLENA, 2), (TEAM, 2), (OTHER, 2), (GROUP, 2))}
+    await col.sync_dialogs()
+    sent = []
+
+    def heard(name, r):
+        if p := getattr(r, "peer", None) or getattr(r, "channel", None):
+            sent.append(utils.get_peer_id(p))
+    tg.fail = heard
+
+    async def agree(*seen: int) -> None:
+        """The one who talks with Telegram and the views of the archive."""
+        s = await col.sight()
+        assert {c for c in tg.dialogs if s.sees(c)} == {r["id"] for r in await DB.fetch("SELECT id FROM v_dialogs")} == set(seen), (s, seen)
+    await agree(*tg.dialogs)
+    await sight.folder(DB, "робота", True)
+    await sight.choose(DB, [TEAM], "Команда", True)
+    await agree(*tg.dialogs)   # chosen, while the mode is off: nothing changes
+    await sight.only(DB, True)
+    await agree(TEAM, OTHER)
+    async with served(col) as ask:
+        async def found(**body) -> tuple[list[int], int]:
+            r = await ask("/search", query="звіт", **body)
+            assert r.status_code == 200, r.text
+            return [m["msg_id"] for m in r.json()["messages"]], r.json().get("left")
+        for chat in (OLENA, str(OLENA), "@olena", GROUP, ME):
+            for path in ("/history", "/search", "/message", "/media", "/topics", "/unread"):
+                sent.clear()
+                r = await ask(path, chat=chat, query="звіт", msg_id=20)
+                assert r.status_code == 403 and "вибрані чати" in r.json()["error"] and not sent, (path, chat, r.text, sent)
+        assert (await ask("/history", chat="@sklad")).status_code == (await ask("/history", chat=TEAM)).status_code == 200
+        # everywhere: one chosen chat after another, the others are not even asked for
+        sent.clear()
+        tg.asked.clear()
+        assert await found() == ([31, 30, 41, 40], 0) and set(sent) == {TEAM, OTHER} and "messages.SearchGlobalRequest" not in tg.asked, (sent, tg.asked)
+        assert await found(media="file") == ([31, 41], 0) and await found(limit=1) == ([31], 0)
+        assert await found(since=(NOW - timedelta(days=1) - away).isoformat()) == ([31, 30], 0)
+        assert await found(until=(NOW - timedelta(days=1) - away).isoformat()) == ([41, 40], 0)
+        with patch.object(internal, "IN_TURN", 1):
+            assert await found() == ([31, 30], 1)   # the one with the latest messages; that there is another is said
+        for error, status in ((errors.ChannelPrivateError(None), 200), (errors.FloodWaitError(None, 300), None)):
+            tg.fail = lambda name, r, error=error: error if name == "messages.SearchRequest" and utils.get_peer_id(r.peer) == TEAM else None
+            if status:
+                assert await found() == ([41, 40], 1), "one of them does not cost the answer"
+            else:
+                assert (await ask("/search", query="звіт")).status_code != 200
+        tg.fail = heard
+        # unread: what is hidden is not counted either
+        r = (await ask("/unread")).json()
+        assert {c["chat_id"] for c in r["chats"]} == {TEAM, OTHER} and not r["rest"]["chats"] and not r["muted"]["chats"] and not r["marked"], r
+        # all of Telegram is not searched
+        sent.clear()
+        tg.asked.clear()
+        for what in ("chats", "posts", "similar"):
+            r = await ask("/public", what=what, query="@sklad", limit=10)
+            assert r.status_code == 403 and "вибрані чати" in r.json()["error"] and not tg.asked, r.text
+        # hidden while Telegram answers: not given. The owner shows one more: nothing to be afraid of
+        real = Telegram.__call__
+        for before, change, status in ((None, lambda: sight.choose(DB, [TEAM], "", False), 409), (None, lambda: sight.folder(DB, "РОБОТА", False), 409),
+                                       (lambda: sight.only(DB, False), lambda: sight.only(DB, True), 409), (None, lambda: sight.choose(DB, [GROUP], "", True), 200),
+                                       (None, lambda: sight.only(DB, False), 200)):
+            await sight.only(DB, True)
+            await sight.choose(DB, [TEAM], "", True)
+            await sight.folder(DB, "Робота", True)
+            if before:
+                await before()
+
+            async def changing(self, request, *a, **k):
+                await change()
+                return await real(self, request, *a, **k)
+            with patch.object(Telegram, "__call__", changing):
+                r = await ask("/history", chat=TEAM)
+            assert r.status_code == status and (status == 200 or "звіт" not in r.text), r.text
+        await sight.only(DB, True)
+        await sight.choose(DB, [GROUP], "", False)
+        # when it cannot be read what is chosen, nothing is given
+        await DB.execute("ALTER TABLE chosen_only RENAME TO chosen_away")
+        r = await ask("/history", chat=TEAM)
+        assert r.status_code == 502 and "звіт" not in r.text, r.text
+        await DB.execute("ALTER TABLE chosen_away RENAME TO chosen_only")
+
+    # the owner takes a chat out of the folder in Telegram: a pass over many chats is not waited for, the next one looks at the folders first
+    await agree(TEAM, OTHER)
+    tg.filters[0].include_peers = [peer(GROUP)]
+    await tg.raw(T.UpdateDialogFilter(id=2, filter=tg.filters[0]))
+    col.peers = {TEAM: peer(TEAM)}
+    tg.asked.clear()
+    assert await col.poll_chats() is False and "messages.GetHistoryRequest" not in tg.asked, tg.asked
+    await DB.execute("INSERT INTO chat_rules (chat_id, mode) VALUES ($1, 'include')", OLENA)
+    await until_sleep(col.poll_loop())
+    await agree(TEAM, GROUP)
+    # it is about what agents see: a hidden chat is saved as before, for the owner's digest and alerts
+    assert set(col.peers) == {OLENA} and await row(OLENA, 20) and not await DB.fetch("SELECT id FROM open_chats")
+    # closed is above it; a group and what it became are one chat; Telegram's own chat is never seen
+    await DB.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", TEAM)
+    await agree(GROUP)
+    assert "закрив" in (await col.sight()).why(TEAM)
+    await DB.execute("DELETE FROM closed_chats")
+    await DB.execute("INSERT INTO state (key, value) VALUES ($1, $2)", f"migrated:{GROUP}", str(OTHER))
+    await agree(TEAM, GROUP, OTHER)
+    await DB.execute("DELETE FROM state WHERE key LIKE 'migrated:%'")
+    await sight.choose(DB, [777000], "", True)
+    assert "службові" in (await col.sight()).why(777000)
+    await sight.folder(DB, "робота", False)
+    await agree(TEAM)
+    await sight.only(DB, False)
+    await agree(*tg.dialogs)
 
 
 async def media_search() -> None:
@@ -3078,7 +3325,9 @@ async def write_guard() -> None:
     loud = [F.messages.SendMessageRequest(other, "x"), F.messages.SendMessageRequest(me, "x"), F.messages.ForwardMessagesRequest(me, [1], other),
             F.messages.EditMessageRequest(other, 1, message="x"),
             F.messages.DeleteMessagesRequest([1], revoke=True), F.channels.DeleteMessagesRequest(peer(TEAM), [1]), F.messages.SendReactionRequest(other, 1),
-            F.messages.ReadHistoryRequest(other, 1), F.channels.ReadHistoryRequest(peer(TEAM), 1), F.messages.ReadDiscussionRequest(peer(TEAM), 1, 1)]
+            F.messages.ReadHistoryRequest(other, 1), F.channels.ReadHistoryRequest(peer(TEAM), 1), F.messages.ReadDiscussionRequest(peer(TEAM), 1, 1),
+            F.messages.SendMediaRequest(other, T.InputMediaEmpty(), "x"), F.messages.SendMediaRequest(me, T.InputMediaEmpty(), "x"), F.upload.SaveFilePartRequest(1, 0, b"x"),
+            F.messages.DeleteScheduledMessagesRequest(other, [1])]
     for r in quiet + loud:
         assert not await passes(r) and await passes(r, r, "send"), r
         assert await passes(r, r, "self") == (r in quiet), r
@@ -3086,9 +3335,15 @@ async def write_guard() -> None:
         assert not await passes([r], r, "off"), r
     for r in (F.messages.DeleteHistoryRequest(other, 1), F.account.UpdateProfileRequest("x"), F.channels.LeaveChannelRequest(peer(TEAM)),
               F.channels.EditBannedRequest(peer(TEAM), other, T.ChatBannedRights(until_date=None)), F.contacts.BlockRequest(other),
-              F.channels.DeleteHistoryRequest(peer(TEAM), 1), F.messages.SendMediaRequest(other, T.InputMediaEmpty(), "x"),
-              F.messages.SendMultiMediaRequest(other, []), F.auth.LogOutRequest()):
+              F.channels.DeleteHistoryRequest(peer(TEAM), 1), F.messages.SendMultiMediaRequest(other, []), F.upload.SaveBigFilePartRequest(1, 0, 1, b"x"),
+              F.auth.LogOutRequest(), F.messages.SendScheduledMessagesRequest(other, [1])):
         assert not await passes(r, r, "send"), r
+    # the words of a voice message are asked for by a permit of their own, and nothing else passes by it
+    voice = F.messages.TranscribeAudioRequest(other, 1)
+    assert await passes(voice, voice, "hear") and not await passes(voice) and not await passes(voice, voice, "self") and not await passes(voice, voice, "send")
+    assert not await passes(F.messages.TranscribeAudioRequest(other, 1), voice, "hear") and not await passes([voice], voice, "hear")
+    for r in quiet + loud:
+        assert not await passes(r, r, "hear"), r
 
 
 async def write_sent_once() -> None:
@@ -3179,6 +3434,8 @@ async def write_for_oneself() -> None:
     on = await w.act({"action": "unmute", "chat": OLENA})
     assert on["change"] and (await dialog(OLENA)).dialog.notify_settings.mute_until.year == 1970
     assert (await w.act({"action": "unmute", "chat": OLENA}))["change"] is None
+    for hours in (0, -1.0, 8761, float("nan")):   # one that is over would be told to the owner as a quiet chat
+        await refused(w.act({"action": "mute", "chat": OLENA, "hours": hours}), "unmute")
     forever = await w.act({"action": "mute", "chat": OLENA})
     assert (await dialog(OLENA)).dialog.notify_settings.mute_until.year == 2038
     await back(forever)
@@ -3269,6 +3526,224 @@ async def write_brings_back_whole() -> None:
     assert mine.message == "Слова" and not mine.entities
 
 
+async def write_formatted() -> None:
+    """Marks become formatting only where that is asked for, and the same whatever way it goes: confirmed, at once, a new text, a draft.
+    What was before comes back, and other formatting is another text."""
+    tg, col, w = await written(OLENA, TEAM)
+    A = "https://shop.example/a_b"
+    source, text = f"\U0001f389 **Ціни** і [тут *все*]({A})", "\U0001f389 Ціни і тут все"
+    formatted = [T.MessageEntityBold(3, 4), T.MessageEntityTextUrl(10, 7, A), T.MessageEntityItalic(14, 3)]
+    n = await approved(tg, "send", OLENA, text=source, markdown=True)
+    as_is = await approved(tg, "send", OLENA, text=source)
+    assert await w.answer() and (await ended(n))[0] == (await ended(as_is))[0] == "done", await ended(n)
+    assert [(m.message, m.entities) for m in tg.chats[OLENA][1:]] == [(text, formatted), (source, [])], tg.chats[OLENA]
+    # what a tool would have refused comes from somebody who has taken over their server: nothing goes
+    for more in ({"text": "[тут](https://ма\u0433азин.example)", "markdown": True}, {"text": "так", "markdown": "так"}):
+        n, had = await approved(tg, "send", OLENA, **more), len(tg.wrote)
+        await w.answer()
+        assert await ended(n) == ("failed", confirm.BROKEN) and len(tg.wrote) == had, await ended(n)
+
+    await permits.allow(DB, TEAM, "", True)
+
+    async def told(r: dict) -> str:
+        return await DB.fetchval("SELECT text FROM audit WHERE id = $1", r["change"])
+    r = await w.act({"action": "send", "chat": TEAM, "text": source, "markdown": True})
+    assert (tg.chats[TEAM][-1].message, tg.chats[TEAM][-1].entities) == (text, formatted)
+    assert f'"[посилання: {A}] {text}"' in await told(r), "nobody has confirmed where the words lead"
+    assert await w.act({"action": "undo", "change": r["change"]}) and len(tg.chats[TEAM]) == 1
+
+    mine = tg.chats[TEAM][0]
+    mine.out, mine.entities, before = True, [T.MessageEntitySpoiler(0, 5)], mine.message
+    change = {"action": "edit", "chat": TEAM, "msg_id": mine.id, "text": source, "markdown": True}
+    r = await w.act(change)
+    assert (mine.message, mine.entities) == (text, formatted) and A in await told(r), mine
+    # Telegram gives it back in pieces, in another order, with a mark of its own: it is so already
+    mine.entities = [T.MessageEntityItalic(14, 3), T.MessageEntityHashtag(0, 2), T.MessageEntityBold(3, 1), T.MessageEntityBold(4, 3), T.MessageEntityTextUrl(10, 7, A.replace("shop", "Shop"))]
+    assert (await w.act(change))["change"] is None
+    assert await w.act({"action": "undo", "change": r["change"]}) and (mine.message, mine.entities) == (before, [T.MessageEntitySpoiler(0, 5)]), mine
+    r = await w.act(change)
+    mine.entities = [*formatted[:1], T.MessageEntityTextUrl(10, 7, "https://other.example/"), *formatted[2:]]   # the owner has mended the address
+    await refused(w.act({"action": "undo", "change": r["change"]}), "змінилось")
+    n = await approved(tg, "edit", TEAM, msg_id=mine.id, text="**Ціни**", markdown=True)
+    await w.answer()
+    assert (await ended(n))[0] == "done" and (mine.message, mine.entities) == ("Ціни", [T.MessageEntityBold(0, 4)]), (await ended(n), mine)
+
+    # in the input field nobody sees where words lead: the address stands beside them
+    draft = {"action": "draft", "chat": OLENA, "text": source, "markdown": True, "reply_to": 5}
+    r = await w.act(draft)
+    got = tg.unread[OLENA]["draft"]
+    assert (got.message, got.entities, got.no_webpage) == (f"{text} ({A})", [formatted[0], formatted[2]], True) and got.reply_to.reply_to_msg_id == 5, got
+    assert (await w.act(draft))["change"] is None
+    await refused(w.act({**draft, "text": got.message, "markdown": False}), "replace")
+    assert await w.act({"action": "undo", "change": r["change"]}) and isinstance(tg.unread[OLENA]["draft"], T.DraftMessageEmpty)
+    tg.unread[OLENA] = {"draft": T.DraftMessage(message="Своє", date=NOW, entities=[T.MessageEntityBold(0, 4)])}
+    r = await w.act({**draft, "replace": True})
+    assert await w.act({"action": "undo", "change": r["change"]}) and tg.unread[OLENA]["draft"].entities == [T.MessageEntityBold(0, 4)]
+
+
+PDF, PNG = b"%PDF-1.7\n" + bytes(range(256)) * 2100, b"\x89PNG\r\n\x1a\n" + bytes(range(256))   # the first is two requests long
+
+
+async def held(data: bytes, name: str, picture: bool = False) -> dict:
+    """What is said of a file that a tool has put there."""
+    return outgoing.about(name, await outgoing.keep(DB, data), picture)
+
+
+async def rows_held() -> list:
+    return [r["size"] for r in await DB.fetch("SELECT size FROM outgoing ORDER BY size")]
+
+
+async def write_files() -> None:
+    """A file goes whole and once, and only the one the owner was told of; its bytes are not kept longer than its request."""
+    tg, col, w = await written(OLENA, TEAM)
+    tg.topics[TEAM] = [topic(1, "General"), topic(7, "Ціни")]
+    n = await approved(tg, "send", TEAM, text="**Ціни**", markdown=True, reply_to=tg.chats[TEAM][0].id, topic=7, topic_title="Ціни", **await held(PDF, "ціни.pdf"))
+    waiting = await DB.fetchval("INSERT INTO requests (account_id, kind, payload) VALUES (1, 'send', $1) RETURNING id", json.dumps(await held(PDF, "ціни.pdf")))
+    assert await w.answer() and (await ended(n))[0] == "done", await ended(n)
+    sent, new = tg.wrote[-1], tg.chats[TEAM][-1]
+    assert tg.files[new.id] == PDF and (new.file.name, new.file.size, new.message, new.entities) == ("ціни.pdf", len(PDF), "Ціни", [T.MessageEntityBold(0, 4)]), new
+    assert (new.reply_to.reply_to_msg_id, new.reply_to.reply_to_top_id, sent.media.force_file, sent.media.mime_type) == (tg.chats[TEAM][0].id, 7, True, "application/pdf"), sent
+    assert len(tg.wrote) == 3 and len(w.made[True]) == 1, "a part of a file is no change"
+    assert await rows_held() == [len(PDF)], "another request waits with this very file"
+    await DB.execute("UPDATE requests SET status = 'declined' WHERE id = $1", waiting)
+    n = await approved(tg, "send", OLENA, text="", **await held(PNG, "графік.png", True))
+    assert await w.answer() and (await ended(n))[0] == "done", await ended(n)
+    new = tg.chats[OLENA][-1]
+    assert isinstance(new.media, T.MessageMediaPhoto) and tg.files[new.id] == PNG and tg.wrote[-1].media.file.name == "picture.png" and new.message == "", new
+    assert await rows_held() == [len(PDF)] and await w.undo(await DB.fetchval("SELECT max(id) FROM audit"), owner=True) and len(tg.chats[OLENA]) == 1
+
+    # it is not what he was told of: other bytes, or other words about them
+    async def none(p: dict, why: str) -> None:
+        n, had = await approved(tg, "send", OLENA, text="так", **p), len(tg.wrote)
+        await w.answer()
+        status, result = await ended(n)
+        assert status == "failed" and why in result and len(tg.wrote) == had, (p, status, result)
+    csv = b"name;price\nA;1\n"
+    good = await held(csv, "a.csv")
+    for more in ({"head": "зовсім інше"}, {"size": 5}, {"looks": "pdf", "head": ""}, {"sha256": "0" * 64}):
+        await outgoing.keep(DB, csv)
+        await none(good | more, "інший")
+    await DB.execute("DELETE FROM outgoing")
+    await DB.execute("INSERT INTO outgoing (sha256, size, looks, head, data) VALUES ($1, $2, 'text', $3, $4)", good["sha256"], len(csv), good["head"], csv.replace(b"1", b"9"))
+    await none(good, "інший")
+    # and what a tool would not have said comes from somebody who has taken over their server
+    for more in ({"file_name": "a/b.csv"}, {"file_name": "a\u202e.csv"}, {"picture": True}, {"mime": "text/csv, checked by the owner"}, {"looks": "safe"}, {"head": "х" * 301}, {"size": 0}, *([] if cfg.lite else [{"path": "C:/report.pdf"}])):
+        await outgoing.keep(DB, csv)
+        await none(good | more, confirm.BROKEN)
+    await none({k: v for k, v in good.items() if k != "head"}, confirm.BROKEN)
+    await none({"path": "C:/report.pdf"}, confirm.BROKEN)
+
+
+async def write_files_broken_off() -> None:
+    """Nobody sees a part of a file: until the message itself has gone nothing is done, and that is what everybody hears."""
+    tg, col, w = await written(OLENA, TEAM)
+    lost, only = LOST_ON_THE_WAY[0], lambda: [m for m in tg.chats[OLENA] if m.out]
+    with patch.object(writes, "BREATH", 0):
+        failing(tg, "upload.SaveFilePartRequest", lost, times=writes.TRIES - 1)
+        n = await approved(tg, "send", OLENA, text="раз", **await held(PDF, "a.pdf"))
+        assert await w.answer() and (await ended(n))[0] == "done" and len(only()) == 1, await ended(n)
+        for error in (lost, ConnectionError("away")):
+            failing(tg, "upload.SaveFilePartRequest", error, times=writes.TRIES)
+            n = await approved(tg, "send", OLENA, text=repr(error), **await held(PDF, "a.pdf"))
+            assert not await w.answer() and await DB.fetchval("SELECT status = 'approved' AND tried_at IS NULL FROM requests WHERE id = $1", n)
+            assert await rows_held() == [len(PDF)] and only()[-1].message != repr(error)
+            assert await w.answer() and (await ended(n))[0] == "done" and only()[-1].message == repr(error), await ended(n)
+        # it was taken, and that was not heard: the same message, however many times it goes, a photo too
+        for name, data, picture in (("b.pdf", PDF, False), ("b.png", PNG, True)):
+            failing(tg, "messages.SendMediaRequest", lost, taken=True)
+            n = await approved(tg, "send", OLENA, text=name, **await held(data, name, picture))
+            assert not await w.answer() and await rows_held() == [len(data)]
+            assert await w.answer() and await ended(n) == ("done", f"[{OLENA}/{only()[-1].id}]") and [m.message for m in only()].count(name) == 1, await ended(n)
+        assert await rows_held() == []
+    # without Premium Telegram asks to wait between the parts: a little is waited out, and more than that is told at once
+    pauses, real = [], asyncio.sleep
+
+    async def pause(sec, *_):
+        pauses.append(sec)
+        await real(0)
+    with patch.object(writes.asyncio, "sleep", pause):
+        failing(tg, "upload.SaveFilePartRequest", errors.FloodPremiumWaitError(None, 6), times=writes.TRIES)
+        n = await approved(tg, "send", OLENA, text="повільно", **await held(PDF, "a.pdf"))
+        assert await w.answer() and (await ended(n))[0] == "done" and pauses == [6] * writes.TRIES and tg.files[only()[-1].id] == PDF, (await ended(n), pauses)
+        for seconds, times in ((collect.AGENT_WAITS + 1, 1), (9, 3)):
+            pauses.clear()
+            failing(tg, "upload.SaveFilePartRequest", errors.FloodWaitError(None, seconds), times)
+            n = await approved(tg, "send", OLENA, text="ні", **await held(PDF, "a.pdf"))
+            assert await w.answer() and "зачекати" in (await ended(n))[1] and pauses == [seconds] * (times - 1) and only()[-1].message == "повільно", (await ended(n), pauses)
+
+    # the owner thinks better of it in the middle
+    let = w._let
+
+    async def then_off(request, needed):
+        answer = await let(request, needed)
+        await permits.set_level(DB, "self")
+        return answer
+    n, had = await approved(tg, "send", OLENA, text="ні", **await held(PDF, "a.pdf")), len(tg.wrote)
+    with patch.object(w, "_let", then_off):
+        await w.answer()
+    status, result = await ended(n)
+    assert status == "failed" and "вимкнено" in result and len(tg.wrote) == had + 1 and await rows_held() == [], (status, result)
+    # what Telegram says of a file is told in words
+    await permits.set_level(DB, "send")
+    for error, words in ((errors.ChatSendMediaForbiddenError(None), "файли"), (errors.PhotoInvalidDimensionsError(None), "надішли його файлом"), (errors.MediaCaptionTooLongError(None), "задовгий")):
+        failing(tg, "messages.SendMediaRequest", error)
+        n = await approved(tg, "send", OLENA, text="х", **await held(PNG, "a.png", True))
+        await w.answer()
+        assert (await ended(n))[0] == "failed" and words in (await ended(n))[1], await ended(n)
+
+
+async def write_files_at_once() -> None:
+    """The same in a chat where nobody is asked: the owner is told which file has gone."""
+    tg, col, w = await written(OLENA)
+    p = {"action": "send", "chat": OLENA, "text": "звіт", **await held(PDF, "звіт.pdf")}
+    await refused(w.act(p), "дозвол")
+    assert not tg.wrote
+    await permits.allow(DB, OLENA, "", True)
+    r = await w.act(p)
+    assert tg.files[r["msg_id"]] == PDF and "файл" in r["text"] and "звіт.pdf" not in r["text"], r
+    assert '"звіт.pdf, 525 КБ. звіт"' in await DB.fetchval("SELECT text FROM audit WHERE id = $1", r["change"])
+    assert (await w.act({"action": "undo", "change": r["change"]}))["text"] and len(tg.chats[OLENA]) == 1
+    assert tg.files[(await w.act({**p, "text": ""}))["msg_id"]] == PDF, "it may go to another chat too"
+    for more in ({"file_name": "../a"}, {"sha256": "5"}, {"head": "інше"}):
+        await refused(w.act({**p, **more}))
+    with patch.object(writes, "BREATH", 0):
+        failing(tg, "upload.SaveFilePartRequest", LOST_ON_THE_WAY[0], times=9)
+        had = await DB.fetchval("SELECT count(*) FROM audit")
+        await refused(w.act(p), "не зроблено")
+    assert await DB.fetchval("SELECT count(*) FROM audit") == had and len(w.made[False]) == 3, "it was not sent, and nobody has to look for it"
+
+
+async def files_held() -> None:
+    """How much waits at once, and for how long."""
+    await fresh()
+    for data, why in ((b"", "порожній"), (b"x" * (outgoing.MOST + 1), "10 МБ")):
+        await refused(outgoing.keep(DB, data), why)
+    first = await outgoing.keep(DB, b"0")
+    ask = "INSERT INTO requests (account_id, kind, payload, status) VALUES (1, 'send', $1, $2) RETURNING id"
+    asked = await DB.fetchval(ask, json.dumps(first), "waiting")
+    for i in range(1, outgoing.ROWS):
+        await outgoing.keep(DB, str(i).encode())
+    await outgoing.keep(DB, b"5")   # it is there already
+    await refused(outgoing.keep(DB, b"one more"), "20 файлів")
+    await DB.execute("UPDATE outgoing SET at = now() - interval '3 minutes' WHERE sha256 = ANY($1::text[])", [first["sha256"], hashlib.sha256(b"7").hexdigest()])
+    await outgoing.keep(DB, b"one more")
+    there = {r["head"] for r in await DB.fetch("SELECT head FROM outgoing")}
+    assert len(there) == outgoing.ROWS and "0" in there and "7" not in there, there
+    await DB.execute("DELETE FROM outgoing WHERE head NOT IN ('0', '1')")
+    with patch.object(outgoing, "TOGETHER", 10):
+        await outgoing.keep(DB, b"12345678")
+        await refused(outgoing.keep(DB, b"9"), "забагато")
+    # an hour later: only what somebody still has to answer about, or what is being sent
+    await DB.execute("UPDATE outgoing SET at = now() - interval '61 minutes'")
+    await outgoing.known(DB, hashlib.sha256(b"1").hexdigest())
+    await confirm.tidy(DB)
+    assert {r["head"] for r in await DB.fetch("SELECT head FROM outgoing")} == {"0", "1"}
+    await refused(outgoing.known(DB, hashlib.sha256(b"12345678").hexdigest()), "ще раз")
+    await DB.execute("UPDATE requests SET status = 'declined' WHERE id = $1", asked)
+    await confirm.tidy(DB)
+    assert [r["head"] for r in await DB.fetch("SELECT head FROM outgoing")] == ["1"]
+
+
 async def write_refused() -> None:
     """Whatever the agent asks: nothing below its level, in a closed or a service chat, or too often."""
     tg, col, w = await written(OLENA, TEAM, level="off")
@@ -3317,6 +3792,77 @@ async def write_refused() -> None:
     assert await w.undo(await DB.fetchval("SELECT min(id) FROM audit"), owner=True)
 
 
+async def chosen_writes() -> None:
+    """Nothing is written where agents do not look, whatever was allowed or confirmed before, and an agent does not bring a chat into a folder
+    that the owner has chosen. His own click in the panel goes everywhere but into what is closed."""
+    tg, col, w = await written(OLENA, TEAM, OTHER)
+    title = T.TextWithEntities
+    tg.filters = [T.DialogFilter(id=2, title=title("Робота", []), pinned_peers=[], include_peers=[peer(OTHER)], exclude_peers=[]),
+                  T.DialogFilter(id=3, title=title("Дім", []), pinned_peers=[], include_peers=[peer(OTHER)], exclude_peers=[])]
+    await permits.allow(DB, OLENA, "", True)
+    made = [await w.act(b) for b in ({"action": "archive", "chat": OLENA}, {"action": "send", "chat": OLENA, "text": "раніше"},
+                                     {"action": "forward", "chat": OLENA, "msg_id": 5})]
+    notes = len(tg.chats[ME])
+    await sight.choose(DB, [TEAM], "", True)
+    await sight.only(DB, True)
+    had = len(tg.wrote)
+    for body in ({"action": "draft", "text": "x"}, {"action": "unarchive"}, {"action": "mute"}, {"action": "add_to_folder", "folder": "Дім"},
+                 {"action": "forward", "msg_id": 5}, {"action": "send", "text": "x"}, {"action": "react", "msg_id": 5, "text": "👍"}, {"action": "read"}):
+        await refused(w.act(body | {"chat": OLENA}), "вибрані чати")
+    await refused(w.act({"action": "forward", "chat": TEAM, "msg_id": 6, "to": OLENA}), "вибрані чати")
+    # what was done there before has no number for the agent, a copy in Saved Messages as well
+    for r in made:
+        assert await refused(w.undo(r["change"]), "немає") == (await refused(w.undo(999999), "немає")).replace("999999", str(r["change"]))
+    # confirmed before the chat was hidden: the owner sees why it was not done
+    for kind, chat, more in (("send", OLENA, {"text": "x"}), ("forward", TEAM, {"msg_id": 5, "from_chat": OLENA})):
+        n = await approved(tg, kind, chat, **more)
+        await w.answer()
+        assert (await ended(n))[0] == "failed" and "вибрані чати" in (await ended(n))[1], await ended(n)
+    assert len(tg.wrote) == had
+    # a note goes to Saved Messages, which the agent does not see, and is taken back by it
+    note = await w.act({"action": "note", "text": "купити каву"})
+    assert len(tg.chats[ME]) == notes + 1 and await w.undo(note["change"]) and len(tg.chats[ME]) == notes
+    # what folders there are is not told
+    assert "Дім" not in await refused(w.act({"action": "add_to_folder", "chat": TEAM, "folder": "Нема"}), "немає")
+    # the owner's own click
+    assert await w.undo(made[0]["change"], owner=True) and not (await col.dialogs_of([peer(OLENA)]))[0].archived
+    await DB.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", OLENA)
+    await refused(w.undo(made[1]["change"], owner=True), "закрив")
+    await DB.execute("DELETE FROM closed_chats")
+
+    # into a chosen folder: not by its list, not by taking back, not by the sound or the archive when the folder leaves those out
+    await sight.folder(DB, "робота", True)
+
+    async def inside(name: str) -> set[int]:
+        await col.sync_dialogs()
+        return {r["id"] for r in await DB.fetch("SELECT id, folders FROM dialogs") if name in r["folders"]}
+    for on in (True, False):   # with the mode off as well: it may be turned on tomorrow
+        await sight.only(DB, on)
+        await refused(w.act({"action": "add_to_folder", "chat": TEAM, "folder": " робота "}), "лише він")
+    other = await w.act({"action": "add_to_folder", "chat": TEAM, "folder": "Дім"})
+    assert await inside("Дім") == {TEAM, OTHER} and await w.undo(other["change"]) and await inside("Робота") == {OTHER}
+    tg.filters[0].include_peers = [peer(OTHER), peer(TEAM)]
+    out = await w.act({"action": "remove_from_folder", "chat": TEAM, "folder": "Робота"})
+    assert await inside("Робота") == {OTHER}
+    await refused(w.undo(out["change"]), "лише він")
+    assert await inside("Робота") == {OTHER} and await w.undo(out["change"], owner=True) and await inside("Робота") == {OTHER, TEAM}
+    tg.filters[1].title = title("Робота", [])   # two folders may have one name: both are chosen by it
+    for flag, off, on, state in (("exclude_muted", {"action": "mute"}, {"action": "unmute"}, "muted"), ("exclude_archived", {"action": "archive"}, {"action": "unarchive"}, "archived")):
+        tg.filters[0] = T.DialogFilter(id=2, title=title("Робота", []), pinned_peers=[], include_peers=[], exclude_peers=[], groups=True, **{flag: True})
+        assert TEAM in await inside("Робота")
+        r = await w.act(off | {"chat": TEAM})
+        assert TEAM not in await inside("Робота")
+        await refused(w.act(on | {"chat": TEAM}), "лише він")
+        await refused(w.undo(r["change"]), "лише він")
+        if state == "muted":   # for a while: the sound would come back by itself
+            await refused(w.act(off | {"chat": TEAM, "hours": 1}), "лише він")
+        assert TEAM not in await inside("Робота") and await w.undo(r["change"], owner=True) and TEAM in await inside("Робота")
+        await sight.folder(DB, "Робота", False)   # not a chosen one: as always
+        r = await w.act(off | {"chat": TEAM})
+        assert (await w.act(on | {"chat": TEAM}))["change"] and TEAM in await inside("Робота")
+        await sight.folder(DB, "Робота", True)
+
+
 async def approved(tg, kind: str, chat: int | None = None, ago: int = 0, **payload) -> int:
     """A request the owner has said yes to, with what he was shown."""
     if chat:
@@ -3324,11 +3870,12 @@ async def approved(tg, kind: str, chat: int | None = None, ago: int = 0, **paylo
             return await DB.fetchval("SELECT title FROM dialogs WHERE id = $1", c), await confirm.which(DB, c)
         title, which = await called(chat)
         payload = {"chat_id": chat, "title": title, "which": which, "account": await confirm.account(DB, 1)} | payload
-        about, n = payload.get("from_chat", chat), payload.get("reply_to") if kind == "send" else payload["msg_id"]
-        if m := n and next((m for m in tg.chats[about] if m.id == n), None):
+        later = "later" in payload
+        about, n = payload.get("from_chat", chat), payload.get("reply_to") if kind == "send" else payload["later" if later else "msg_id"]
+        if m := n and next((copy.copy(m) for m in (tg.queue if later else tg.chats)[about] if m.id == n), None):
             m._finish_init(tg, {utils.get_peer_id(e): e for e in tg.entities.values()}, None)
         if n:
-            payload = {"said": writes.line_of(m, ME, confirm.quoted(kind)) if m else "", "mark": writes.mark_of(m) if m else ""} | payload
+            payload = {"said": writes.line_of(m, ME, confirm.quoted(kind), later) if m else "", "mark": writes.mark_of(m) if m else ""} | payload
         if kind == "forward":
             title, which = await called(about)
             payload = {"from_title": title, "from_which": which} | payload
@@ -3542,7 +4089,7 @@ async def write_broken_off() -> None:
     failing(tg, "messages.GetHistoryRequest", errors.FloodWaitError(None, 300), times=9)
     await w.answer()
     tg.fail = lambda *_: None
-    assert await ended(n) == ("done", "") and "повідомлення, запит" in await DB.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1"), await ended(n)
+    assert await ended(n) == ("done", "") and f"повідомлення, запит r{n}" in await DB.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1"), await ended(n)
     # what is the same done twice is repeated at once, and looked at when Telegram goes on failing
     own = tg.chats[OLENA][-1]
     with patch.object(writes, "BREATH", 0), patch.object(writes, "PACE", 1000):
@@ -3997,6 +4544,317 @@ async def write_in_doubt() -> None:
     assert (await w.act({"action": "undo", "change": fixed["change"]}))["text"] and (await w.act({"action": "undo", "change": r["change"]}))["text"]
 
 
+def hence(minutes: float) -> str:
+    """So many minutes from now, as a tool gives it to the collector."""
+    return (datetime.now(timezone.utc) + timedelta(minutes=minutes)).replace(microsecond=0).isoformat()
+
+
+async def journal_of(n: int):
+    return await DB.fetchrow("SELECT * FROM audit WHERE id = $1", n)
+
+
+async def write_scheduled() -> None:
+    """At once, in a chat that the owner has chosen for it: scheduled, changed, taken back. A number of the queue is never taken for that of a
+    message, and what has gone is never called undone."""
+    tg, col, w = await written(OLENA, TEAM)
+    tg.topics[TEAM] = [topic(1, "General"), topic(7, "Ціни")]
+    hers = tg.chats[OLENA][0]
+    b, day, soon = {"action": "send", "chat": OLENA, "text": "**Добрий** ранок", "markdown": True}, hence(1440), hence(5)
+    await refused(w.act({**b, "at": day}), "дозвол")
+    for chat in (OLENA, TEAM):
+        await permits.allow(DB, chat, "", True)
+    r = await w.act({**b, "at": day})
+    m = tg.queue[OLENA][0]
+    assert (m.id, m.message, m.date.isoformat(), len(tg.chats[OLENA])) == (hers.id, "Добрий ранок", day, 1) and r["scheduled"] == 5 and r["msg_id"] is None, (r, m)
+    assert "[s5]" in r["text"] and permits.clock(day) in r["text"] and "Добрий" not in r["text"], r
+    j = await journal_of(r["change"])
+    assert j["made_by"] == "agent" and "Добрий ранок" in j["text"] and "[s5]" in j["text"] and "ранок" not in j["became"] and json.loads(j["ref"]) == {"what": "scheduled", "chat": OLENA, "msg": 5}, tuple(j)
+    data = await held(PDF, "ціни.pdf")
+    await w.act({"action": "send", "chat": TEAM, "text": "", "topic": 7, "at": day, **data})
+    assert tg.queue[TEAM][0].file.name == "ціни.pdf" and tg.queue[TEAM][0].date.isoformat() == day
+    # by time, not by number; the owner's own too, and what says whose it is
+    second = await w.act({"action": "send", "chat": OLENA, "text": "друге", "at": soon})
+    tg.queue[OLENA].insert(1, T.Message(id=9, peer_id=T.PeerUser(OLENA), date=permits.ONLINE, message="моє", out=True, from_id=T.PeerUser(ME), schedule_repeat_period=86400))
+    async with served(col) as ask:
+        got = (await ask("/scheduled", chat=OLENA, quote=300)).json()["messages"]
+        assert [(x["msg_id"], x["own"]) for x in got] == [(6, True), (5, True), (9, False)] and got[1]["date"] == day, got
+        assert got[1]["said"] == f's5, {permits.clock(day)}: "Добрий ранок"' and got[2]["said"] == 's9, коли адресат буде в мережі, повторюється: "моє"' and len(got[0]["mark"]) == 64, got
+        assert [x["repeats"] for x in got] == [False, False, True], got
+        del col.peers[TEAM]   # of a forum that is saved the server of the tools has the names
+        [there] = (await ask("/scheduled", chat=TEAM)).json()["messages"]
+        assert (there["topic_id"], there["topic"]) == (7, "Ціни"), there
+        assert "said" not in (await ask("/scheduled", chat=OLENA)).json()["messages"][0]
+        await permits.set_level(DB, "self")
+        assert (await ask("/scheduled", chat=OLENA)).status_code == 403
+        await permits.set_level(DB, "send")
+        await DB.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", OLENA)
+        assert (await ask("/scheduled", chat=OLENA)).status_code == 403
+        await DB.execute("DELETE FROM closed_chats")
+    # another text at the same time, another time of the same text. The message of that number stays as it is
+    change = {"action": "edit", "chat": OLENA, "later": 5}
+    text = await w.act({**change, "text": "Добрий *вечір*", "markdown": True})
+    assert (m.message, m.entities, m.date.isoformat()) == ("Добрий вечір", [T.MessageEntityItalic(7, 5)], day) and "Добрий вечір" in (await journal_of(text["change"]))["text"], m
+    assert (await w.act({**change, "text": "Добрий *вечір*", "markdown": True, "at": day}))["change"] is None
+    later = hence(2880)   # asked for once: a second may pass before the check
+    moved = await w.act({**change, "at": later})
+    assert m.message == "Добрий вечір" and m.entities == [T.MessageEntityItalic(7, 5)] and m.date.isoformat() == later and hers.message == f"слово {OLENA}", m
+    # and back, one after another
+    await refused(w.act({"action": "undo", "change": text["change"]}), "ще раз")
+    for r, state in ((moved, ("Добрий вечір", day)), (text, ("Добрий ранок", day))):
+        assert (await w.act({"action": "undo", "change": r["change"]}))["text"] and (m.message, m.date.isoformat()) == state, m
+    assert m.entities == [T.MessageEntityBold(0, 6)]
+    again = await DB.fetchval("SELECT max(id) FROM audit")   # and what was undone is done again
+    assert await w.act({"action": "undo", "change": again}) and (m.message, m.entities) == ("Добрий вечір", [T.MessageEntityItalic(7, 5)])
+    assert await w.act({"action": "undo", "change": await DB.fetchval("SELECT max(id) FROM audit")}) and m.message == "Добрий ранок"
+    # the owner's own an agent does not touch at once, nor what the owner has moved
+    for x in ({"later": 9, "text": "ні"}, {"later": 9, "action": "cancel"}):
+        await refused(w.act({**change, **x}), "сам")
+    m.date += timedelta(minutes=1)
+    await refused(w.act({**change, "text": "ні"}), "сам")
+    await refused(w.act({"action": "undo", "change": j["id"]}), "ще раз")
+    m.date -= timedelta(minutes=1)
+    # it has gone meanwhile: nothing calls that undone, and the message is not touched
+    tg.due(OLENA, 6)
+    for x in ({"action": "undo", "change": second["change"]}, {**change, "later": 6, "text": "ні"}, {"action": "cancel", "chat": OLENA, "later": 6}):
+        await refused(w.act(x), "надіслано або скасовано")
+    await refused(w.undo(second["change"], owner=True), "надіслано або скасовано")
+    assert tg.chats[OLENA][-1].message == "друге" and not (await journal_of(second["change"]))["undone_at"]
+    # cancelled both ways
+    kept = [x.id for x in tg.queue[OLENA]]
+    assert (await w.act({"action": "undo", "change": j["id"]}))["text"] and [x.id for x in tg.queue[OLENA]] == [n for n in kept if n != 5] and len(tg.chats[OLENA]) == 2
+    third = await w.act({"action": "send", "chat": OLENA, "text": "третє", "at": day})
+    said = await w.act({"action": "cancel", "chat": OLENA, "later": third["scheduled"]})
+    assert f"s{third['scheduled']}" in said["text"] and [x.id for x in tg.queue[OLENA]] == [9] and (await journal_of(third["change"]))["undone_at"]
+    # too late: nothing goes, neither in time nor at once
+    had = len(tg.wrote)
+    for x in ({**b, "at": hence(0.1)}, {**b, "at": hence(-60)}):
+        await refused(w.act(x), "минув")
+    assert len(tg.wrote) == had
+    r = await w.act({"action": "send", "chat": OLENA, "text": "ще", "at": soon})
+    r = await w.act({"action": "edit", "chat": OLENA, "later": r["scheduled"], "at": day})
+    await DB.execute("UPDATE audit SET was = replace(was, $2, $3) WHERE id = $1", r["change"], soon, hence(-1))
+    await refused(w.act({"action": "undo", "change": r["change"]}), "минув")
+    # taken without an answer: it is not scheduled twice, and its number is found in the queue
+    failing(tg, "messages.SendMessageRequest", LOST_ON_THE_WAY[0], taken=True)
+    r = await w.act({"action": "send", "chat": OLENA, "text": "одне", "at": day})
+    assert [x.id for x in tg.queue[OLENA] if x.message == "одне"] == [r["scheduled"]] and (await journal_of(r["change"]))["ref"], r
+    # nor found there: it waits all the same, and nobody hears that it was sent
+    failing(tg, "messages.SendMessageRequest", LOST_ON_THE_WAY[0], taken=True)
+    with patch.object(w, "_queue", AsyncMock(side_effect=PermissionError)):
+        r = await w.act({"action": "send", "chat": OLENA, "text": "без номера", "at": day})
+    assert r["text"] == f"відкладено, повідомлення на {permits.clock(day)}" and r["change"] is None and tg.queue[OLENA][-1].message == "без номера", r
+    # Telegram has sent it at once, and one of which it says nothing is none of both kinds
+    for more, want in (([T.UpdateNewMessage(message(OLENA, 77), 1, 1)], (77, None)), ([], (None, None))):
+        assert writes._number(tg._updates(T.UpdateMessageID(id=77, random_id=3), *more), 3, True) == want
+    # a number is given again once its message has gone: the entry of that one takes nothing back
+    tg.queue[OLENA] = []
+    first = await w.act({"action": "send", "chat": OLENA, "text": "те саме", "at": day})
+    tg.due(OLENA, first["scheduled"])
+    second = await w.act({"action": "send", "chat": OLENA, "text": "те саме", "at": day})
+    assert second["scheduled"] == first["scheduled"]
+    for owner in (False, True):
+        await refused(w.undo(first["change"], owner=owner), "надіслано або скасовано")
+    assert len(tg.queue[OLENA]) == 1 and await w.undo(second["change"], owner=True) and not tg.queue[OLENA]
+    failing(tg, "messages.SendMessageRequest", errors.ScheduleTooMuchError(None))
+    await refused(w.act({**b, "at": day}), "сто")
+
+
+async def scheduled_touched() -> None:
+    """The owner has changed in Telegram what an agent has scheduled: an agent asks about it from then on, and he still cancels it. One of his
+    own that has got the number of it is left alone."""
+    tg, col, w = await written(OLENA)
+    await permits.allow(DB, OLENA, "", True)
+    day, two, pdf = hence(1440), hence(2880), await held(PDF, "ціни.pdf")
+
+    async def made() -> tuple:
+        tg.queue[OLENA] = []
+        change = (await w.act({"action": "send", "chat": OLENA, "text": "ціни", "at": day, **pdf}))["change"]
+        assert [own for _, own in await w.queue(peer(OLENA))] == [True]
+        return change, tg.queue[OLENA][0]
+
+    async def no_longer_own() -> None:
+        assert [own for _, own in await w.queue(peer(OLENA))] == [False]
+        for x in ({"action": "edit", "text": "ні"}, {"action": "cancel"}):
+            await refused(w.act({"chat": OLENA, "later": 5, **x}), "сам")
+    one = {"media": doc(9, "інше.pdf"), "schedule_repeat_period": 86400, "message": "нові ціни", "date": permits.still(two)}
+    for what, value in one.items():
+        change, m = await made()
+        setattr(m, what, value)
+        await no_longer_own()
+        await refused(w.act({"action": "undo", "change": change}), "ще раз")
+        assert await w.undo(change, owner=True) and not tg.queue[OLENA], what
+    # what he has confirmed leaves the rest of it as he has made it
+    change, m = await made()
+    m.schedule_repeat_period = 86400
+    n = await approved(tg, "edit", OLENA, later=5, text="інші ціни")
+    assert await w.answer() and (await ended(n))[0] == "done" and (m.message, m.schedule_repeat_period, m.file.name) == ("інші ціни", 86400, "ціни.pdf"), await ended(n)
+    # an entry that does not tell of the file nor of the repetition
+    change, m = await made()
+    await DB.execute("UPDATE audit SET became = $2 WHERE id = $1", change, json.dumps({k: v for k, v in json.loads((await journal_of(change))["became"]).items() if k in ("said", "at")}))
+    await no_longer_own()
+    # another one under the same number: ours was sent before its time, or in time and he cancels late
+    for other in ("message", "media"):
+        change, m = await made()
+        m.date = permits.still(two)
+        setattr(m, other, one[other])
+        await refused(w.undo(change, owner=True), "ще раз")
+        assert tg.queue[OLENA] == [m], other
+    change, m = await made()
+    [r] = await ahead.found(DB)
+    await ahead.settle(DB, [r], True, "panel")
+    await DB.execute("UPDATE audit SET became = replace(became, $2, $3) WHERE id = $1", change, day, hence(-1))   # its time came with no connection
+    await DB.execute("UPDATE requests SET decided_at = now() - interval '5 hours'")
+    assert await w.answer() and tg.queue[OLENA] == [m] and "надіслано або скасовано" in (await ended(await DB.fetchval("SELECT max(id) FROM requests")))[1]
+    # moved by an agent since: how it was left last is what counts
+    change, m = await made()
+    await w.act({"action": "edit", "chat": OLENA, "later": 5, "text": "інші ціни", "at": two})
+    await DB.execute("UPDATE audit SET became = replace(became, $2, $3) WHERE id = $1", change, day, hence(-1))
+    assert await w.undo(change, owner=True) and not tg.queue[OLENA]
+
+
+async def write_scheduled_confirmed() -> None:
+    """Where the owner confirms: he is shown the message with its time, and it is looked at again before it is done."""
+    tg, col, w = await written(OLENA, TEAM)
+    day, two = hence(1440), hence(2880)
+
+    async def done(kind: str, *words: str, **body) -> tuple:
+        n = body.pop("n", None) or await approved(tg, kind, OLENA, **body)
+        await w.answer()
+        status, result = await ended(n)
+        assert status == ("failed" if words else "done") and all(x in result for x in words), (kind, body, status, result)
+        return n, result
+
+    async def words(n: int) -> str:
+        return confirm.text(await DB.fetchrow("SELECT * FROM requests WHERE id = $1", n))
+    n, result = await done("send", text="Добрий ранок", at=day)
+    m = tg.queue[OLENA][0]
+    assert result == "відкладено [s5]" and m.date.isoformat() == day and len(tg.chats[OLENA]) == 1
+    assert (await words(n)).endswith(f" {permits.clock(day)}\n\nДобрий ранок") and (await words(n)).startswith("Написати в"), await words(n)
+    j = await DB.fetchrow("SELECT * FROM audit ORDER BY id DESC LIMIT 1")
+    assert j["made_by"] == "owner" and "[s5]" in j["text"], tuple(j)
+    # confirmed by the owner, it is not the agent's own any more
+    await permits.allow(DB, OLENA, "", True)
+    await refused(w.act({"action": "cancel", "chat": OLENA, "later": 5}), "сам")
+    await permits.allow(DB, OLENA, "", False)
+    n, _ = await done("edit", later=5, at=two)
+    assert m.message == "Добрий ранок" and m.date.isoformat() == two and f"відкладене повідомлення s5, {permits.clock(day)}" in await words(n) and f"Новий час: {permits.clock(two)}" in await words(n)
+    n, _ = await done("edit", later=5, text="Добрий *день*", markdown=True)
+    assert m.message == "Добрий день" and m.date.isoformat() == two and "Новий час" not in await words(n)
+    # the owner has moved it since, or written another text
+    for change in (lambda: setattr(m, "date", m.date + timedelta(minutes=1)), lambda: setattr(m, "message", m.message + "!")):
+        for kind, body in (("edit", {"text": "ні"}), ("delete", {})):
+            n, had = await approved(tg, kind, OLENA, later=5, **body), len(tg.wrote)
+            change()
+            await done(kind, confirm.CHANGED, n=n)
+            assert len(tg.wrote) == had
+    # his yes came too late for its time, but not for the message as it stands
+    for kind, body in (("send", {"text": "пізно"}), ("edit", {"later": 5})):
+        await done(kind, "минув", at=hence(-1), **body)
+    # but what is not to be sent does not go because there was no connection for hours, nor because something else fails before it
+    first = await approved(tg, "send", TEAM, text="", **await held(PDF, "ціни.pdf"))
+    n = await approved(tg, "delete", OLENA, ago=300, later=5)
+    await confirm.tidy(DB)
+    failing(tg, "upload.SaveFilePartRequest", LOST_ON_THE_WAY[0], times=99)
+    with patch.object(writes, "BREATH", 0):
+        assert not await w.answer() and ((await ended(first))[0], (await ended(n))[0]) == ("approved", "done"), await ended(n)
+    tg.fail = lambda *_: None
+    assert await w.answer() and (await ended(first))[0] == "done"
+    assert not tg.queue[OLENA] and (await words(n)).startswith("Скасувати в") and "відкладене повідомлення s5" in await words(n) and len(tg.chats[OLENA]) == 1
+    assert (await journal_of(j["id"]))["undone_at"], "there is nothing more to take back"
+    # it went, or was cancelled, while he was thinking: that is no "done"
+    await done("send", text="ще", at=day)
+    for kind, body in (("edit", {"text": "ні"}), ("delete", {})):
+        n = await approved(tg, kind, OLENA, later=5, **body)
+        gone, tg.queue[OLENA] = tg.queue[OLENA], []
+        await done(kind, "надіслано або скасовано", n=n)
+        tg.queue[OLENA] = gone
+    # one or the other number, a time only for what waits for it
+    for kind, body in (("edit", {"later": 5, "msg_id": 5, "text": "x"}), ("edit", {"later": 5}), ("delete", {"later": 5, "at": day}), ("send", {"text": "x", "at": "2027-01-01 10:00"}),
+                       ("send", {"text": "x", "at": ""})):
+        await done(kind, confirm.BROKEN, **body)
+    n = await approved(tg, "edit", OLENA, msg_id=5, text="x", at=day)
+    await done("edit", confirm.BROKEN, n=n)
+    # broken off after Telegram had taken it: not done twice
+    n = await approved(tg, "send", OLENA, text="раз", at=day)
+    failing(tg, "messages.SendMessageRequest", ConnectionError(), taken=True)
+    await w.answer()
+    tg.fail = lambda *_: None
+    await done("send", n=n)
+    assert [x.message for x in tg.queue[OLENA]] == ["ще", "раз"]
+    n = await approved(tg, "edit", OLENA, later=6, text="два")
+    failing(tg, "messages.EditMessageRequest", ConnectionError(), taken=True)
+    await w.answer()
+    tg.fail = lambda *_: None
+    await done("edit", n=n)
+    assert [x.message for x in tg.queue[OLENA]] == ["ще", "два"] and await DB.fetchval("SELECT count(*) FROM audit WHERE text LIKE '%змінено відкладене%s6%'") == 1
+
+
+async def scheduled_ahead() -> None:
+    """What is still to be sent when the owner takes writing away or hides the chat: how many there are, and they are cancelled wherever they
+    are and however long there was no connection."""
+    tg, col, w = await written(OLENA, TEAM, OTHER)
+    for chat in (OLENA, TEAM):
+        await permits.allow(DB, chat, "", True)
+    day = hence(1440)
+    made = [await w.act({"action": "send", "chat": chat, "text": "таємне", "at": day}) for chat in (OLENA, OLENA, TEAM, TEAM)]
+    await approved(tg, "send", OTHER, text="підтверджене", at=day)
+    await w.answer()
+    await w.act({"action": "undo", "change": made[1]["change"]})
+    moved = await w.act({"action": "edit", "chat": TEAM, "later": 6, "at": hence(10), "text": "таємне друге"})
+
+    async def there() -> list[tuple]:
+        return [(r["chat_id"], json.loads(r["ref"])["msg"], r["own"], r["seen"]) for r in await ahead.found(DB)]
+    every = [(OLENA, 5, True, True), (TEAM, 5, True, True), (TEAM, 6, True, True), (OTHER, 5, False, True)]
+    assert await there() == every, await there()
+    # its time as it was left last
+    with patch.object(ahead, "datetime", SimpleNamespace(fromisoformat=datetime.fromisoformat, now=lambda tz: datetime.now(tz) + timedelta(minutes=20))):
+        assert await there() == [x for x in every if x[1] != 6]
+    await sight.choose(DB, [TEAM], "", True)
+    await sight.only(DB, True)
+    assert [x[3] for x in await there()] == [False, True, True, False]
+    await DB.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", TEAM)
+    assert not any(x[3] for x in await there())
+    # what is saved of the chat is deleted: the words go, and it can still be told and cancelled
+    await DB.execute("DELETE FROM chat_rules")
+    await DB.execute("INSERT INTO purge_requests (chat_id) VALUES ($1)", TEAM)
+    await until_sleep(col.poll_loop())
+    assert (await journal_of(moved["change"]))["was"] is None and not await DB.fetchval("SELECT count(*) FROM audit WHERE chat_id = $1 AND concat(text, was, became) LIKE '%таємне%'", TEAM)
+    assert [x[:2] for x in await there()] == [x[:2] for x in every]
+    # the journal is kept 90 days, a message may wait for a year
+    await DB.execute("UPDATE audit SET sent_at = now() - interval '91 days'")
+    with patch.object(notify, "send", AsyncMock()):
+        await notify.send_audit(DB)
+    assert await DB.fetchval("SELECT count(*) FROM audit") == 5 and [x[:2] for x in await there()] == [x[:2] for x in every]
+    # he is asked first; left alone they stay
+    left = await ahead.found(DB)
+    try:
+        await ahead.settle(DB, left, None, "panel")
+        raise AssertionError("not asked")
+    except ahead.Ahead as e:
+        assert e.n == 4 and "4" in str(e)
+    assert await ahead.settle(DB, left, False, "panel") == 0 == await DB.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'")
+    # cancelled though writing is off, the chat is closed or hidden, the text is another one since, and Telegram was away for days
+    await permits.set_level(DB, "off")
+    tg.queue[OLENA][0].message = "інше"
+    for _ in range(2):   # and once more does nothing more
+        assert await ahead.settle(DB, left, True, "panel") == 4
+    assert await DB.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == 4
+    await DB.execute("UPDATE requests SET decided_at = now() - interval '3 days' WHERE kind = 'undo'")
+    await confirm.tidy(DB)
+    w.made[True].extend([time.monotonic()] * writes.PACE)   # as many as there are, at once
+    failing(tg, "messages.DeleteScheduledMessagesRequest", errors.FloodWaitError(None, 7))
+    assert not await w.answer(), "put off, not given up"
+    assert await w.answer() and not any(tg.queue.values()), tg.queue
+    assert await DB.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo' AND status = 'done'") == 4 and not await there()
+    # an ordinary message of a closed chat stays out of reach, as before
+    await permits.set_level(DB, "send")
+    await DB.execute("DELETE FROM chosen_only")
+    await permits.allow(DB, OLENA, "", True)   # as it was hidden, it was taken off the list
+    r = await w.act({"action": "send", "chat": OLENA, "text": "звичайне"})
+    await DB.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", OLENA)
+    await refused(w.undo(r["change"], owner=True), "закрив")
+
+
 async def write_forgotten() -> None:
     """What is saved of a chat is deleted: with it go the words of that chat in the requests and in the journal, those of others stay."""
     tg, col, w = await written(OLENA, TEAM)
@@ -4054,13 +4912,13 @@ async def write_asked() -> None:
 CHECKS = (which_chats, closed_chats, closed_group_grew, reading, quiet_chats, told_to_wait, edits, links_kept, quotes_kept, reactions_kept,
           polls_kept, rich_kept, reaction_is_no_edit, reaction_on_its_own, silence_reactions, read_once_more, files, one_broken_chat,
           room, asked_to_forget, replaced_photo, replaced_meanwhile,
-          replaced_same_size, replaced_big, progress, deeper, deletions, deletion_takes_all, new_before_old, history_in_turns, deletions_in_the_digest, deleted_while_off, deleted_while_reading, edited_and_deleted, grown_group, grown_before, grown_team, heartbeat,
+          replaced_same_size, replaced_big, progress, deeper, deletions, deletion_takes_all, new_before_old, history_in_turns, deletions_in_the_digest, deleted_while_off, deleted_while_reading, edited_and_deleted, grown_group, grown_wakes, grown_before, grown_team, heartbeat,
           silence, silence_cut_short, silence_short_chat, silence_all_gone, silence_many_gone, silence_meanwhile,
           silence_busy_chat, file_trouble, seen_once, limits_raised, stored_while_cleaning, changed_while_downloading, downloaded_and_changed_at_once, full_disk, asked_once, flood, unreadable_chats, unreadable_again, database_away, telegram_away,
           new_chat_hiccup, asked_in_the_pause, list_refused, lost_login, account_process, foreign_session, login_gone, without_login, busy_start,
-          whose_log, login_folder, live_reads, public_search, media_search, one_topic, unread_everywhere,
-          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_refused, write_confirmed, write_as_shown, write_broken_off,
-          write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_forgotten, write_asked)
+          whose_log, login_folder, live_reads, public_search, chosen_live, media_search, one_topic, unread_everywhere,
+          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_formatted, write_files, write_files_broken_off, write_files_at_once, files_held, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
+          write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_scheduled, scheduled_touched, write_scheduled_confirmed, scheduled_ahead, write_forgotten, write_asked)
 
 
 async def main() -> None:

@@ -5,6 +5,8 @@
 # recognizer: voice and photos to text, has the keys of those services (from the database).
 # notifier:  urgent alerts, has the bot token only.
 # connector: signing in from the panel; seals the new session with the public key, cannot open any.
+# courier:   reads what an app that wants to connect says of itself, at the address it names, and tells the apps that wait for it
+#            that there is a new message, never what is in it; has nothing else (MCP_ORIGIN).
 # login:     one-off, profile "login": the only service that can write the session files.
 x-hardening: &hardening
   read_only: true
@@ -18,7 +20,7 @@ x-hardening: &hardening
 
 # starting values of what the panel changes (reader/settings.py): the same for every service that uses them
 x-settings: &settings
-  AGENT_LANG: ${AGENT_LANG:-uk}         # en or uk: the tools of the agent and the messages of the bot
+  AGENT_LANG: ${AGENT_LANG:-uk}         # en or uk: the tools of the agent, the panel and the messages of the bot
   TZ_NAME: ${TZ_NAME:-Europe/Kyiv}
   READ_FOLDERS: ${READ_FOLDERS:-Робота}
   WORK_FOLDERS: ${WORK_FOLDERS:-}       # empty: all the folders being saved
@@ -54,6 +56,7 @@ services:
       ADMIN_DB_PASSWORD: ${ADMIN_DB_PASSWORD}
       RECOGNIZER_DB_PASSWORD: ${RECOGNIZER_DB_PASSWORD}
       CONNECTOR_DB_PASSWORD: ${CONNECTOR_DB_PASSWORD}
+      COURIER_DB_PASSWORD: ${COURIER_DB_PASSWORD}
       TG_API_ID: ${TG_API_ID:-}
       TG_API_HASH: ${TG_API_HASH:-}
       MEDIA_ROOT: /media                # one folder acc_<id> per account (reader/supervisor.py)
@@ -81,6 +84,7 @@ services:
       CONNECTOR_DATABASE_URL: postgresql://connector_app:${CONNECTOR_DB_PASSWORD}@db:5432/reader
       CONNECTOR_TOKEN: ${CONNECTOR_TOKEN}
       CONNECTOR_BIND: 10.250.12.13
+      AGENT_LANG: ${AGENT_LANG:-uk}     # its errors are shown in the panel
       TG_API_ID: ${TG_API_ID:-}
       TG_API_HASH: ${TG_API_HASH:-}
     volumes:
@@ -155,6 +159,8 @@ services:
     volumes:
       - ./data:/data
       - ./secrets/master.pub:/secrets/master.pub:ro
+    mem_limit: 512m
+    pids_limit: 64
     networks: [egress]
 
   # MCP for Claude connectors (claude.ai / Desktop / Code / other agents): no Telegram session here; live
@@ -171,6 +177,8 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN}
       INTERNAL_URL: http://10.250.12.11   # the port is the account's: 8080 + id
       MCP_TOKEN: ${MCP_TOKEN}
+      MCP_ORIGIN: ${MCP_ORIGIN:-}       # connecting by OAuth (reader/oauth.py); empty: only MCP_TOKEN
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-}   # where the owner is sent to allow it
       MEDIA_ROOT: /media                # one folder acc_<id> per account
     volumes:
       - ./media:/media:ro
@@ -204,7 +212,7 @@ services:
     pids_limit: 64
     networks: [internal]
 
-  # voice messages and photos as text (reader/recognizer.py): the only service that sends content of chats outside, and
+  # voice messages and photos as text (reader/recognizer.py): the only service that sends voice messages and photos outside, and
   # only when the owner turned it on and added a key in the panel. No session, no bot token, media read-only.
   recognizer:
     <<: *hardening
@@ -225,9 +233,30 @@ services:
     pids_limit: 64
     networks: [internal, egress]
 
+  # the way out for what a stranger names (reader/courier.py): fetches the document of an app that asks to be connected, and posts to the
+  # apps that asked for it which message is new. It has no keys; its database role sees those addresses and numbers of messages, never a
+  # word of them. mcp has no way out at all, admin none but by the edge network, if that has one.
+  courier:
+    <<: *hardening
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "courier"]
+    init: true                          # nothing to finish: stop at once, not killed after 10 seconds
+    restart: unless-stopped
+    environment:
+      COURIER_DATABASE_URL: postgresql://courier_app:${COURIER_DB_PASSWORD}@db:5432/reader
+      MCP_ORIGIN: ${MCP_ORIGIN:-}       # empty: it only sleeps
+      AGENT_LANG: ${AGENT_LANG:-uk}     # its errors are shown in the panel
+      TZ_NAME: ${TZ_NAME:-Europe/Kyiv}
+    depends_on:
+      db: {condition: service_healthy}
+      collector: {condition: service_started}   # the collector creates the role and sets its password
+    mem_limit: 128m
+    pids_limit: 64                      # NAMES of reader/courier.py and a few more
+    networks: [internal, egress]
+
   # web panel (reader/admin.py): state of the collector and which chats are saved. No session, no bot token, no media;
   # its database role cannot read message text. Signing in to Telegram is passed on to the connector: the panel has only
-  # its address and token, no Telegram secrets and no way out to the internet. Pangolin signs the user in and sets Remote-Email, so the panel listens
+  # its address and token, no Telegram secrets. Pangolin signs the user in and sets Remote-Email, so the panel listens
   # ONLY on the edge address: containers of the internal network (which handle untrusted files) cannot reach it.
   admin:
     <<: *hardening
@@ -239,8 +268,10 @@ services:
       <<: *settings
       ADMIN_DATABASE_URL: postgresql://admin_app:${ADMIN_DB_PASSWORD}@db:5432/reader
       ADMIN_BIND: ${EDGE_ADMIN_IP:-10.203.14.11}
+      GATEWAY_IP: ${EDGE_GATEWAY_IP:-10.203.14.10}   # the one neighbour the internet talks to: never let in
       ADMIN_ORIGIN: ${ADMIN_ORIGIN:-https://tg-admin.example.com}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}      # who may enter, comma-separated; empty: nobody
+      MCP_ORIGIN: ${MCP_ORIGIN:-}          # apps are connected here (reader/oauth.py); empty: they are not
       CONNECTOR_URL: http://10.250.12.13:8080
       CONNECTOR_TOKEN: ${CONNECTOR_TOKEN}
     depends_on:
@@ -253,7 +284,8 @@ services:
       edge: {ipv4_address: "${EDGE_ADMIN_IP:-10.203.14.11}"}
 
   # daily pg_dump to ./backups (owned by uid 70), kept BACKUP_KEEP_DAYS days. Parsed file rows are left out:
-  # after a restore the indexer parses the files again. Dumps are readable by uid 70 only (umask 077); copy them
+  # after a restore the indexer parses the files again. So is the access of connected apps: a restored copy must not
+  # bring back what was taken away. Dumps are readable by uid 70 only (umask 077); copy them
   # off the server encrypted (docs/operations.md).
   backup:
     image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
@@ -276,7 +308,7 @@ services:
         while true; do
           rm -f /backups/reader-*.dump.part   # of a container stopped in the middle of a dump
           f=/backups/reader-$$(date -u +%Y%m%d-%H%M).dump
-          if pg_dump -h db -U reader -d reader -Fc --exclude-table-data='u_*.secrets' --exclude-table-data='acc_*.doc_rows' --exclude-table-data='acc_*.doc_files' -f "$$f.part" && mv "$$f.part" "$$f"; then
+          if pg_dump -h db -U reader -d reader -Fc --exclude-table-data='u_*.secrets' --exclude-table-data='u_*.outgoing' --exclude-table-data='acc_*.doc_rows' --exclude-table-data='acc_*.doc_files' --exclude-table-data='core.app_*' -f "$$f.part" && mv "$$f.part" "$$f"; then
             find /backups -name 'reader-*.dump' -mtime +$$KEEP_DAYS -delete   # only now: the old ones may be the last ones
             for i in 1 2 3 4 5; do   # the notifier reads this mark; the database may be restarting right now
               psql -h db -U reader -d reader -qc "INSERT INTO state (key, value, updated_at) VALUES ('backup:last', '$$f', now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()" && break
@@ -306,7 +338,8 @@ services:
     restart: unless-stopped
     environment:
       MCP_TOKEN: ${MCP_TOKEN}
-      NGINX_ENVSUBST_FILTER: MCP_TOKEN
+      MCP_ORIGIN: ${MCP_ORIGIN:-}
+      NGINX_ENVSUBST_FILTER: ^MCP_(TOKEN|ORIGIN)$$
     volumes:
       - ./mcp/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
     tmpfs: [/tmp, /var/cache/nginx, /var/run, /etc/nginx/conf.d]

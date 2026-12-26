@@ -32,7 +32,7 @@ def _text(r) -> tuple[str, bool]:
     what = unlinked(confirm.text(r))
     whole = len(what) <= MOST - 200   # the rest is for what is said around it
     what = html.escape(what if whole else what[:MOST - 200] + "…")
-    return tr(f"<b>The agent asks for your confirmation</b>, #{r['id']}\n\n{what}", f"<b>Агент просить підтвердження</b>, #{r['id']}\n\n{what}"), whole
+    return tr(f"<b>The agent asks for your confirmation</b>, r{r['id']}\n\n{what}", f"<b>Агент просить підтвердження</b>, r{r['id']}\n\n{what}"), whole
 
 
 def _buttons(user_id: int, request_id: int) -> dict:
@@ -76,8 +76,8 @@ async def pressed(pools, update: dict) -> None:
     r = await (await pools.user(user_id)).fetchrow("SELECT id, account_id, kind, payload FROM requests WHERE id = $1 AND bot_msg_id = $2", n, under) if accs else None
     a = next((a for a in accs if r and a.id == r["account_id"]), None)
     old = bool(accs) and r is None   # told twice, when the answer to the first sending was lost, or deleted with what was saved of the chat
-    why = tr("This question is no longer valid: see the newer one or the panel.", "Це питання вже не чинне: дивись новіше або адмінку.") if old else \
-        tr("The account is turned off: turn it on in the panel first.", "Акаунт вимкнено: спершу увімкни його в адмінці.")
+    why = tr("This question is no longer valid: see the newer one or the panel.", "Це питання вже не чинне: дивись новіше або в панелі.") if old else \
+        tr("The account is turned off: connect it again in the panel first.", "Акаунт вимкнено: спершу підключи його знову в адмінці.")
 
     async def show(text: str, **more) -> None:
         await bot("editMessageText", chat_id=cfg.owner_id, message_id=under, text=text, parse_mode="HTML", link_preview_options={"is_disabled": True}, **more)

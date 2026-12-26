@@ -78,7 +78,7 @@ it("says why an answer was not taken, and asks how things stand before the butto
   const stop = new QueryObserver(client, { queryKey: KEY, staleTime: Infinity, queryFn: () => new Promise<AgentWork>((ok) => { load = () => ok(work()) }) }).subscribe(() => {})
   const done = now().answer(request, true)
   answer({ error: "на цей запит уже відповіли" }, 409)
-  await vi.waitFor(() => expect(said(toast.error)).toEqual(["Запит #7: не підтверджено, на цей запит уже відповіли"]))
+  await vi.waitFor(() => expect(said(toast.error)).toEqual(["Запит r7: не підтверджено, на цей запит уже відповіли"]))
   expect(now().answering.has(7)).toBe(true)
   load()
   await done
@@ -89,7 +89,7 @@ it("says why an answer was not taken, and asks how things stand before the butto
 it("does not know after a lost answer whether the request is confirmed", async () => {
   vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")))
   await now().answer(request, false)
-  expect(said(toast.error)[0]).toMatch(/^Запит #7: невідомо, чи відхилено/)
+  expect(said(toast.error)[0]).toMatch(/^Запит r7: невідомо, чи відхилено/)
 })
 
 it("undoes a change once", async () => {
@@ -98,6 +98,14 @@ it("undoes a change once", async () => {
   answer({ ok: true })
   expect(await done).toBeNull()
   expect([work().journal[0], said(toast.success), now().undoing.size]).toEqual([{ ...entry, undone: true, can_undo: false }, ["Зміну #5 скасовано"], 0])
+})
+
+it("tells what a chat has lost with it, closed or no longer saved again, and for longer", async () => {
+  const done = now().undo(entry)
+  answer({ ok: true, direct_off: 1, wake_off: 1 })
+  await done
+  expect(vi.mocked(toast.success).mock.calls).toEqual([["Зміну #5 скасовано. Дозвіл писати одразу знято, чатів: 1. Дозвіл будити застосунки знято, чатів: 1. "
+    + "Дозвіл сам не повернеться, його треба дати ще раз", { duration: 15_000 }]])
 })
 
 it("does not call a change in Telegram undone before the collector has undone it, and asks for its request at once", async () => {
@@ -114,12 +122,21 @@ it("does not call a change in Telegram undone before the collector has undone it
   stop()
 })
 
+it("asks what to do with scheduled messages when the change undone was the opening of a chat", async () => {
+  const asked = now().undo(entry), text = "відкладено агентом і ще не надіслано: 3"
+  answer({ error: text, scheduled: 3 }, 409)
+  expect([await asked, said(toast.error), now().undoing.size]).toEqual([{ text, deletes: false, scheduled: 3 }, [], 0])
+  const done = now().undo(entry, true, false)
+  answer({ ok: true })
+  expect([await done, sent[1]![1]]).toEqual([null, { sure: true, cancel: false }])
+})
+
 it("deletes stored data or opens a chat only after a yes", async () => {
   for (const [text, deletes] of [["агенти знову бачитимуть чат: Рада", false], ["це видалить частину збереженого: Файли", true]] as const) {
     sent.length = 0
     const asked = now().undo(entry)
     answer({ error: text, sure: true, ...(deletes && { deletes }) }, 409)
-    expect([await asked, said(toast.error), now().undoing.size]).toEqual([{ text, deletes }, [], 0])
+    expect([await asked, said(toast.error), now().undoing.size]).toEqual([{ text, deletes, scheduled: 0 }, [], 0])
   }
   const done = now().undo(entry, true)
   answer({ ok: true })

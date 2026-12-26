@@ -8,19 +8,25 @@ import logging
 import os
 import runpy
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
-from telethon import utils
+import asyncpg
+from telethon import errors, events, utils
+from telethon.tl.functions.messages import TranscribeAudioRequest
 from telethon.tl.functions.updates import GetStateRequest
-from telethon.tl.types import InputPeerChannel, InputPeerChat, InputPeerSelf, InputPeerUser, PeerChannel, PeerChat
+from telethon.tl.types import InputPeerChannel, InputPeerChat, InputPeerSelf, InputPeerUser, PeerChannel, PeerChat, UpdateTranscribedAudio
 
-from .. import config, settings
-from ..collect import FLOOD, LOST, NO_LOGIN_ALERT, Collector, NotYet, extend_backfill, make_client, person_name, without_login
-from ..common import raise_alert, set_state
+from .. import ahead, config, settings
+from ..collect import FLOOD, LOST, NO_LOGIN_ALERT, Collector, NotYet, extend_backfill, make_client, permit, person_name, without_login
+from ..common import get_state, raise_alert, set_state
 from ..config import SERVICE_CHATS, cfg
 from ..indexer import index_forever
 from ..internal import serve_internal
-from ..writes import Writer
+from ..lang import tr
+from ..mcp_server import local
+from ..recognizer import Bad, Later, Stop, run_recognizer
+from ..writes import Writer, open_peer
 from . import home, owner, store
 from .db import Pool
 
@@ -28,6 +34,7 @@ log = logging.getLogger("lite.reading")
 LIST = 40.0       # for the list of chats: 1700 of them take 4 s, and up to half a minute when it is read again and again
 LOOK = 3          # seconds between two looks at what was changed
 SETTLE = 1.0      # after taking the lock: Telegram may not know yet that the last owner is gone
+HEARS = 60        # for the words of a voice message; the programs of Telegram itself wait no longer
 LEAVE = 1.0       # to say goodbye to Telegram; an AI client waits for us no longer than two seconds
 
 
@@ -40,6 +47,7 @@ class Reader(Collector):
         self.listed = asyncio.Event()        # Telegram has answered, with the list of chats or with an error
         self.read = False                    # with the list
         self.known: dict[int, object] = {}   # as it was the last time
+        self.words: asyncio.Queue | None = None   # while some are waited for
 
     async def recall(self) -> None:
         said = json.loads(await self.pool.fetchval("SELECT value FROM state WHERE key = 'peers'") or "{}")
@@ -75,6 +83,50 @@ class Reader(Collector):
             raise NotYet
         return (self.all_peers or self.known).get(chat_id)
 
+    def register(self) -> None:
+        super().register()
+
+        @self.client.on(events.Raw(UpdateTranscribedAudio))
+        async def on_words(update):   # those of another program of the owner come here too
+            if self.words:
+                self.words.put_nowait(update)
+
+    async def transcribe(self, chat_id: int, msg_id: int) -> str:
+        """The words of a voice message, by Telegram itself: at once or in an update, which may come even before the answer.
+        Its refusals are told in the words of recognizer.py."""
+        waits = await get_state(self.pool, "hear:until")   # kept there: the program is started many times a day
+        if waits and time.time() < int(waits["value"]):
+            raise asks_to_wait(int(waits["value"]))
+        words = self.words = asyncio.Queue()
+        try:
+            request = TranscribeAudioRequest(await open_peer(self, chat_id, owner=True), msg_id)   # his order, also of what agents do not see
+            self.client._flood_waited_requests.pop(request.CONSTRUCTOR_ID, None)   # Telethon remembers it too, after the owner has asked anew
+            token = permit.set((request, "hear"))
+            try:
+                got = await self.client(request)
+            finally:
+                permit.reset(token)
+            async with asyncio.timeout(HEARS):
+                while got.pending:   # what is there so far
+                    if (update := await words.get()).transcription_id == got.transcription_id:
+                        got = update
+            return got.text
+        except errors.PremiumAccountRequiredError:
+            raise Stop(tr("Telegram does it only with Telegram Premium", "Telegram робить це лише з Telegram Premium")) from None
+        except FLOOD as e:
+            until = int(time.time()) + e.seconds + 1
+            with contextlib.suppress(asyncpg.PostgresError):   # a full disk: Telegram is not asked at once again for that
+                await set_state(self.pool, "hear:until", str(until))
+            raise asks_to_wait(until) from None
+        except errors.BadRequestError as e:   # too long, no sound in it
+            raise Bad(str(e)) from None
+        except (NotYet, OSError, errors.RPCError):   # OSError: no connection, no words in time, or the chat was closed a moment ago
+            raise Later() from None
+        except ValueError:
+            raise Bad(tr("the chat is not there any more", "чату вже немає")) from None
+        finally:
+            self.words = None
+
     async def beat(self) -> bool:
         """After a silence, the sleep of the computer for one, nothing that came meanwhile is in the archive yet."""
         if silent := await super().beat():
@@ -102,7 +154,7 @@ class Reader(Collector):
         """Between two passes over all the chats the history of those that need it is read further, without a pause.
         What an agent or a command has changed waits for seconds, not for the end of it."""
         until, history = time.monotonic() + seconds, self.caught_up
-        while time.monotonic() < until and not await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+        while time.monotonic() < until and not await self.to_look_again():
             if await self.beat():
                 return
             chat_id = next((c for c in await self.unfinished() if c in self.peers and c not in self.failing), None) if history else None
@@ -125,9 +177,19 @@ class Reader(Collector):
 
     async def cleanup(self) -> None:
         await super().cleanup()
-        await self.pool.execute("DELETE FROM audit WHERE at < now() - interval '90 days'")
+        # as in notify.send_audit()
+        await self.pool.execute("DELETE FROM audit WHERE at < now() - interval '90 days' AND NOT coalesce(ref, '') = ANY($1::text[])", [r["ref"] for r in await ahead.found(self.pool)])
         kept = {r["media_path"] for r in await self.pool.fetch("SELECT media_path FROM messages WHERE media_path IS NOT NULL")}
         await asyncio.to_thread(sweep, Path(cfg.media_dir), kept)
+
+
+def asks_to_wait(until: int) -> Later | Stop:
+    """Without Premium it does a few short ones a week, and then says when the next one may be asked for. The owner is told of
+    a long wait, a short one is just waited for."""
+    if (left := until - time.time()) <= 600:
+        return Later(left)
+    when = local(datetime.fromtimestamp(until, timezone.utc))
+    return Stop(tr(f"Telegram asks to wait until {when}", f"Telegram просить зачекати до {when}"))
 
 
 def peer_of(chat_id: int, key: int | None):
@@ -208,7 +270,7 @@ async def connected(pool: Pool, made: int, still) -> None:
             with owner.announced(await port, cfg.internal_token):
                 await asyncio.Event().wait()
         await _first_of(col.poll_loop(), col.media_loop(), serve_internal(col, me.id, 1, 1, port, writer), writer.run(), announce(),
-                        writer.until_disconnected(), _signed_in(made, still))
+                        writer.until_disconnected(), _signed_in(made, still), run_recognizer(store.Pools(pool), 30, col.transcribe))
     finally:
         try:
             await asyncio.wait_for(client.disconnect(), LEAVE)

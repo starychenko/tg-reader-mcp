@@ -8,6 +8,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useMenu } from "@/hooks/use-menu"
 import type { Decision } from "@/lib/api"
 import { calendarDay } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
 import { STATUS_NAME } from "./decisions"
 
@@ -20,9 +21,9 @@ export interface DecisionItemProps {
 }
 
 const STEPS: { to: Decision["status"]; name: string; icon: LucideIcon }[] = [
-  { to: "active", name: "Повернути в чинні", icon: Undo2Icon },
-  { to: "replaced", name: "Позначити заміненою", icon: ReplaceIcon },
-  { to: "cancelled", name: "Позначити скасованою", icon: BanIcon },
+  { to: "active", name: tr("Make active again", "Повернути в чинні"), icon: Undo2Icon },
+  { to: "replaced", name: tr("Mark as replaced", "Позначити заміненою"), icon: ReplaceIcon },
+  { to: "cancelled", name: tr("Mark as cancelled", "Позначити скасованою"), icon: BanIcon },
 ]
 
 export function DecisionMenu({ decision: d, busy, onEdit, onStatus }: DecisionItemProps) {
@@ -30,10 +31,13 @@ export function DecisionMenu({ decision: d, busy, onEdit, onStatus }: DecisionIt
   return (
     <DropdownMenu {...menu} open={menu.open && !busy}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" className="aria-disabled:opacity-50" aria-disabled={busy} aria-label={`Дії з домовленістю: ${d.topic}`}>{busy ? <Spinner /> : <EllipsisIcon />}</Button>
+        <Button variant="ghost" size="icon-sm" className="aria-disabled:opacity-50" aria-disabled={busy}
+          aria-label={tr(`Actions for the decision: ${d.topic}`, `Дії з домовленістю: ${d.topic}`)}>
+          {busy ? <Spinner /> : <EllipsisIcon />}
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        <DropdownMenuItem onSelect={onEdit}><PencilIcon /> Змінити</DropdownMenuItem>
+        <DropdownMenuItem onSelect={onEdit}><PencilIcon /> {tr("Edit", "Змінити")}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {STEPS.filter((s) => s.to !== d.status).map(({ to, name, icon: Icon }) => <DropdownMenuItem key={to} onSelect={() => onStatus(to)}><Icon /> {name}</DropdownMenuItem>)}
       </DropdownMenuContent>
@@ -55,11 +59,11 @@ export function DecisionRow(props: DecisionItemProps) {
         {d.note && <p className="max-w-[90ch] border-l-2 pl-3 text-sm wrap-anywhere whitespace-pre-wrap text-muted-foreground">{d.note}</p>}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground empty:hidden">
           {d.who && <span className="wrap-anywhere">{d.who}</span>}
-          {d.chat && <span className="wrap-anywhere">чат "{d.chat}"</span>}
+          {d.chat && <span className="wrap-anywhere">{tr(`chat "${d.chat}"`, `чат "${d.chat}"`)}</span>}
           {d.link && (
-            <a href={d.link} target="_blank" rel="noreferrer" aria-label={`Відкрити в Telegram: ${d.topic}`}
+            <a href={d.link} target="_blank" rel="noreferrer" aria-label={tr(`Open in Telegram: ${d.topic}`, `Відкрити в Telegram: ${d.topic}`)}
               className="touch-target inline-flex items-center gap-1 rounded-sm font-medium text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring">
-              Відкрити в Telegram<ExternalLinkIcon aria-hidden className="size-3" />
+              {tr("Open in Telegram", "Відкрити в Telegram")}<ExternalLinkIcon aria-hidden className="size-3" />
             </a>
           )}
         </div>

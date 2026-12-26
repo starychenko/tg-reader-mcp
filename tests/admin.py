@@ -8,6 +8,7 @@ import json
 import io
 import logging
 import os
+import re
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
@@ -37,7 +38,7 @@ import asyncpg  # noqa: E402
 import httpx  # noqa: E402
 from aiohttp import web  # noqa: E402
 
-from reader import admin, common, confirm, journal, permits, schema, settings  # noqa: E402
+from reader import admin, common, confirm, journal, outgoing, permits, schema, settings, sight  # noqa: E402
 from reader.config import cfg  # noqa: E402
 
 ORIGIN, ME = "https://panel.test", {"Remote-Email": "Owner@Example.com"}
@@ -77,6 +78,17 @@ async def main() -> None:
             continue
         raise AssertionError("allowed: " + q)
     await con.close()
+
+    # the gateway stands in the same network, and whoever takes it over knows whom to name: its address is let nowhere
+    for at, code in (("127.0.0.1", 403), ("10.203.14.10", 200)):
+        runner = web.AppRunner(admin.build_app({"owner@example.com"}, ORIGIN, CONNECTOR, TOKEN, gateway=at))
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 8099).start()
+        async with httpx.AsyncClient(base_url="http://127.0.0.1:8099", headers=ME) as c:
+            for path in ("/", "/api/status", "/api/accounts"):
+                assert (await c.get(path)).status_code == code, (at, path)
+            assert (await c.get("/healthz")).status_code == 200
+        await runner.cleanup()
 
     runner = web.AppRunner(admin.build_app({"owner@example.com"}, ORIGIN, CONNECTOR, TOKEN))
     await runner.setup()
@@ -119,6 +131,12 @@ async def main() -> None:
                 raise AssertionError("started without " + gone)
             if folder == WEB:
                 (WEB / "gone").rename(WEB / gone)
+        # the page is told the language of the server, here Ukrainian (tests/english.py has the other one)
+        page = (WEB / "index.html").read_bytes()
+        for lang in (b"uk", b"en"):
+            (WEB / "index.html").write_bytes(b'<!doctype html>\n<html lang="%s">\n' % lang + page)
+            assert admin.load_pages(WEB)["/"][0] == b'<!doctype html>\n<html lang="uk">\n' + page, lang
+        (WEB / "index.html").write_bytes(page)
         got = (await c.get("/api/status", headers=ME)).json()
         assert got["messages"] == 3 and got["problems"] == []
         await common.set_state(pool, "media:skipped", '["-1001", "-1002"]')
@@ -398,7 +416,7 @@ async def main() -> None:
         # the longest list the page allows, in letters of two bytes; more than that is refused in words
         words = [f"{i:02}" + "ї" * 58 for i in range(40)]
         assert (await conf("/api/settings", {"values": {"urgent_words": words}})).status_code == 200 and await value("urgent_words") == words
-        r = await conf("/api/settings", {"values": {"urgent_words": ["ї" * 9000]}})
+        r = await conf("/api/settings", {"values": {"urgent_words": ["ї" * 35000]}})
         assert r.status_code == 413 and "забагато" in r.json()["error"], r.text
         await pool.execute("DELETE FROM user_settings WHERE key = 'urgent_words'")
         # a chosen folder that is gone from Telegram, or written in another case, does not hold up the others
@@ -462,6 +480,9 @@ async def main() -> None:
         await agent_page(c, pool)
         await decisions_page(c, pool)
         await writing(c, pool)
+        await sight_page(c, pool)
+        await hidden_and_shown(c, pool)
+        await left_to_be_sent(c, pool)
     await runner.cleanup()
     print("admin checks passed")
 
@@ -537,6 +558,29 @@ async def agent_page(c, pool) -> None:
     no = await ask("purge", await purge(FRIEND), FRIEND)
     assert (await post(f"/api/requests/{no}", {"approve": False})).json()["status"] == "declined"
 
+    # the file that would go: he may look at it while he decides, and not when the request is over or says something else of it
+    csv = "назва;ціна\n".encode()
+    held = await outgoing.keep(pool, csv)
+    to = {"chat_id": FRIEND, "title": await pool.fetchval("SELECT title FROM dialogs WHERE id = $1", FRIEND), "which": "", "account": own, "text": ""}
+    asks = [await ask("send", {**to, "text": str(i), **outgoing.about('ціни "2".csv', held, False), **more}, FRIEND) for i, more in enumerate(({}, {}, {"size": 5}, {"head": 5}))]
+    files = {x["id"]: x["file"] for x in (await page())["requests"]}
+    assert [files[n] for n in asks] == [{"name": 'ціни "2".csv', "size": "20 байт"}] * 2 + [{"name": 'ціни "2".csv', "size": "5 байт"}, None] and files[no] is None, files
+    r = await c.get(f"/api/requests/{asks[0]}/file", headers=ME)
+    assert (r.status_code, r.content, r.headers["content-type"]) == (200, csv, "application/octet-stream") and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''%D1%86%D1%96%D0%BD%D0%B8%20%222%22.csv", r.headers
+    assert (await c.get(f"/api/requests/{asks[0]}/file")).status_code == 403
+    await post(f"/api/requests/{asks[1]}", {"approve": True})
+    for n in (*asks[1:], no, 999999):
+        r = await c.get(f"/api/requests/{n}/file", headers=ME)
+        assert r.status_code == 404 and "файлу немає" in r.json()["error"], (n, r.text)
+    for n in asks:
+        await post(f"/api/requests/{n}", {"approve": False})
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 1, "the one he has allowed is on its way"
+    await pool.execute("UPDATE requests SET status = 'done' WHERE id = $1", asks[1])
+    n = await ask("send", {**to, "text": "ще", **outgoing.about("a.csv", held, False)}, FRIEND)
+    await post(f"/api/requests/{n}", {"approve": False})
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 0
+
     # the journal: the click on the page and the change of an agent alike
     await pool.execute("DELETE FROM audit; DELETE FROM purge_requests")
     assert (await post(f"/api/chats/{FRIEND}", {"save": True})).status_code == 200
@@ -559,7 +603,7 @@ async def agent_page(c, pool) -> None:
         r = await post(f"/api/journal/{n}/undo", body)
         assert r.status_code == status, (part, r.text)
         return r.json()
-    assert await undo('"Рідко"') == {"ok": True}
+    assert await undo('"Рідко"') == {"ok": True, "direct_off": 0, "wake_off": 0}
     assert await pool.fetchval("SELECT count(*) FROM chat_rules WHERE chat_id = $1", RARE) == 0
     assert "вже" in (await undo('"Рідко"', 409))["error"]
     await undo('"Друг"')
@@ -673,6 +717,329 @@ async def writing(c, pool) -> None:
     said = [r[0].split(": ")[-1] for r in await pool.fetch("SELECT text FROM audit WHERE text LIKE '%агент пише%' ORDER BY id")]
     assert said == ["агент пише сюди одразу"] * 2 + ["агент пише сюди лише з підтвердженням"], said
     await pool.execute("DELETE FROM audit; DELETE FROM owner_settings")
+
+
+async def sight_page(c, pool) -> None:
+    """What agents see: all the chats but the closed ones, or only those the owner has chosen, one by one and by folders."""
+    group, both, home, left = -1001234567890, 7001, 7002, 7003
+
+    async def post(path, body, **headers):
+        return await c.post(path, json=body, headers={**ME, "Origin": ORIGIN, **headers})
+
+    async def page() -> tuple[dict, dict]:
+        r = (await c.get("/api/chats", headers=ME)).json()
+        return r["sight"], {int(x["id"]): x for x in r["chats"]}
+
+    async def seen() -> set[int]:
+        """Of these chats; the page and the views of the agent say the same."""
+        shown = {cid for cid, x in (await page())[1].items() if x["sees"] and not x["gone"]}
+        assert shown == {r["id"] for r in await pool.fetch("SELECT id FROM v_dialogs")}
+        return shown & {group, both, home, left}
+
+    async def said() -> list[str]:
+        out = [r["text"] for r in await pool.fetch("SELECT text FROM audit WHERE made_by = 'owner' ORDER BY id")]
+        await pool.execute("DELETE FROM audit")
+        assert all(t.startswith("адмінка, ") for t in out), out
+        return [re.sub('^адмінка, (акаунт "[^"]+", )?', "", t) for t in out]
+    for cid, title, kind, folders, ago in ((group, "Відділ", "supergroup", ["Робота"], 1), (both, "Іван", "user", ["Робота", "Дім"], 2), (home, "Мама", "user", ["Дім"], 3)):
+        await pool.execute("INSERT INTO dialogs (id, title, kind, folders, last_date) VALUES ($1, $2, $3, $4, now() - make_interval(hours => $5))", cid, title, kind, folders, ago)
+    await pool.execute("DELETE FROM audit")
+    await common.set_state(pool, "folders", '["Робота", "Дім"]')
+    sight_now, there = await page()
+    assert sight_now == {"only": False, "folders": [], "all": ["Робота", "Дім"]} and await seen() == {group, both, home}
+    assert [(there[x]["sees"], there[x]["chosen"], there[x]["by_folder"]) for x in (group, home)] == [(True, False, None)] * 2, there
+    for path, bad in (("/api/sight", ({}, {"only": 1}, [])), ("/api/sight/folder", ({}, {"name": "Робота"}, {"name": 5, "on": True}, {"name": " ", "on": True}, {"name": "Робота", "on": "так"}, [])),
+                      ("/api/sight/chats", ({}, {"on": True}, {"ids": [str(group)], "on": "так"}, {"ids": [], "on": True}, {"ids": str(group), "on": True}, {"ids": [group], "on": True}, {"ids": ["1e3"], "on": True}, []))):
+        for body in bad:
+            assert (await post(path, body)).status_code == 400, (path, body)
+        assert (await post(path, {"only": True, "name": "Робота", "on": True}, Origin="https://evil.test")).status_code == 403
+    for cid in (777000, 424242):
+        assert (await post("/api/sight/chats", {"ids": [str(cid)], "on": True})).status_code == 404
+    r = await post("/api/sight/folder", {"name": "Нема", "on": True})
+    assert r.status_code == 409 and "немає" in r.json()["error"] and not await said()
+
+    # what a folder is about to show, before it does: the latest first, and what an agent has moved there is marked
+    async def opens(**params):
+        r = await c.get("/api/sight/opens", params=params, headers=ME)
+        assert r.status_code == 200 and r.json()["by_agent"] == sum(x["by_agent"] for x in r.json()["chats"]), r.text
+        return r.json()["n"], [(x["id"], x["title"], x["by_agent"]) for x in r.json()["chats"]]
+    assert await opens() == (0, []) and await opens(folder="робота") == (2, [(str(group), "Відділ", False), (str(both), "Іван", False)])
+    for what, was, became, by in (({"what": "folder", "folder": "Робота"}, {"in": False}, {"in": True}, True), ({"what": "folder", "folder": "Дім"}, {"in": False}, {"in": True}, False),
+                                  ({"what": "folder", "folder": "Робота"}, {"in": True}, {"in": False}, False), ({"what": "archived"}, {"archived": True}, {"archived": False}, True),
+                                  ({"what": "archived"}, {"archived": False}, {"archived": True}, False), ({"what": "muted"}, {"until": "2038-01-19T00:00:00+00:00"}, {"until": "on"}, True),
+                                  ({"what": "muted"}, {"until": None}, {"until": "2038-01-19T00:00:00+00:00"}, False),
+                                  # for an hour: then its sound is on, and it was not before. A chat with its sound on comes back as it was
+                                  ({"what": "muted"}, {"until": "2038-01-19T03:14:07+00:00"}, {"until": "2026-01-01T10:00:00+00:00"}, True),
+                                  ({"what": "muted"}, {"until": None}, {"until": "2026-01-01T10:00:00+00:00"}, True),
+                                  ({"what": "muted"}, {"until": "on"}, {"until": "2026-01-01T10:00:00+00:00"}, False)):
+        n = await journal.write(pool, "Telegram, ...", "telegram", json.dumps({**what, "chat": both}), was, became, account_id=1, chat_id=both, by_collector=True)
+        chats = [(str(group), "Відділ", False), (str(both), "Іван", by)]
+        assert (await opens(folder="Робота"))[1] == (chats[::-1] if by else chats), (what, became)   # what an agent has moved comes first
+        await pool.execute("UPDATE audit SET undone_at = now() WHERE id = $1", n)
+        assert not any(x[2] for x in (await opens(folder="Робота"))[1])
+    # one that only the collector could have made: anybody else may write what cannot be read here
+    await journal.write(pool, "Telegram, ...", "telegram", "[]", None, {}, account_id=1)
+    assert not any(x[2] for x in (await opens(folder="Робота"))[1])
+    # of many chats the latest are named, and all that an agent has moved, however old and many
+    many = [8000 + i for i in range(30)]
+    await pool.executemany("INSERT INTO dialogs (id, title, kind, folders, last_date) VALUES ($1::bigint, 'Чат ' || $1::bigint, 'user', '{Робота}', now() - make_interval(days => $1::int - 7999))", [(i,) for i in many])
+    moved = {"what": "folder", "folder": "Робота"}
+    await journal.write(pool, "Telegram, ...", "telegram", json.dumps({**moved, "chat": many[-1]}), {"in": False}, {"in": True}, account_id=1, by_collector=True)
+    n, chats = await opens(folder="Робота")
+    assert n == 32 and [int(x[0]) for x in chats] == [many[-1], group, both, *many[:17]] and [x[2] for x in chats] == [True] + [False] * 19, chats
+    for i in many[5:-1]:
+        await journal.write(pool, "Telegram, ...", "telegram", json.dumps({**moved, "chat": i}), {"in": False}, {"in": True}, account_id=1, by_collector=True)
+    n, chats = await opens(folder="Робота")
+    assert n == 32 and [int(x[0]) for x in chats] == many[5:] and all(x[2] for x in chats), chats
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", many)
+    await pool.execute("DELETE FROM audit")
+
+    # chosen while all are seen: nothing changes yet. Twice the same is one change
+    for _ in range(2):
+        assert (await post("/api/sight/folder", {"name": "робота", "on": True})).status_code == 200
+        assert (await post("/api/sight/chats", {"ids": [str(home)], "on": True})).status_code == 200
+    assert await said() == ['папка "Робота": додано до вибраних для агентів', 'чат "Мама": додано до вибраних для агентів']
+    assert await seen() == {group, both, home} and await opens(folder="Дім") == (0, [])   # these are chosen already
+    assert await opens() == (3, [(str(group), "Відділ", False), (str(both), "Іван", False), (str(home), "Мама", False)])
+    await pool.execute("INSERT INTO dialogs (id, title, kind) VALUES ($1, 'Тут був', 'user')", left)
+    for _ in range(2):
+        assert (await post("/api/sight", {"only": True})).status_code == 200
+    assert await said() == ["агенти бачать лише вибрані чати"] and await seen() == {group, both, home}
+    sight_now, there = await page()
+    assert sight_now == {"only": True, "folders": [{"name": "Робота", "found": True, "n": 2}], "all": ["Робота", "Дім"]}, sight_now
+    assert [(there[x]["sees"], there[x]["chosen"], there[x]["by_folder"]) for x in (group, home, left)] == [(True, False, "Робота"), (True, True, None), (False, False, None)], there
+
+    # agents write at once only where they see, and the owner is not asked for a hidden chat
+    r = await post(f"/api/chats/{left}/direct", {"on": True})
+    assert r.status_code == 409 and "не бачать" in r.json()["error"] and not await said()
+    assert (await post(f"/api/chats/{home}/direct", {"on": True})).status_code == 200 and (await page())[1][home]["direct"]
+    assert (await post("/api/sight/chats", {"ids": [str(home)], "on": False})).json() == {"ok": True, "direct_off": 1, "wake_off": 0, "cancelled": 0} and not (await page())[1][home]["direct"]
+    assert (await said())[1] == 'чат "Мама": прибрано з вибраних для агентів' and await seen() == {group, both}
+
+    # closed is above it: it is not among what the folder shows, and is not chosen before it is opened
+    assert (await post(f"/api/chats/{both}/close", {"closed": True})).status_code == 200
+    assert await seen() == {group} and (await page())[0]["folders"][0]["n"] == 1 and await opens(folder="Робота") == (0, [])
+    r = await post("/api/sight/chats", {"ids": [str(both)], "on": True})
+    assert r.status_code == 409 and "спершу відкрий" in r.json()["error"]
+    await said()
+    r = await post("/api/sight/chats", {"ids": [str(home), str(both)], "on": True})   # one that cannot be shown holds back the others, and is named
+    assert (r.status_code, r.json()) == (409, {"error": '"Іван": закрито для агента, спершу відкрий його'}) and not await said() and await seen() == {group}
+    assert (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200 and await seen() == {group, both}
+
+    # a chat the owner has left can be taken off, not put on; so can a folder that is not in Telegram any more
+    assert (await post("/api/sight/chats", {"ids": [str(left)], "on": True})).status_code == 200
+    await pool.execute("DELETE FROM dialogs WHERE id = $1", left)
+    one = (await page())[1][left]
+    assert (one["title"], one["gone"], one["chosen"]) == ("Тут був", True, True), one
+    r = await post("/api/sight/chats", {"ids": [str(left)], "on": True})
+    assert r.status_code == 409 and (await post("/api/sight/chats", {"ids": [str(left)], "on": False})).status_code == 200 and left not in (await page())[1]
+    await common.set_state(pool, "folders", '["Дім"]')
+    assert (await page())[0]["folders"] == [{"name": "Робота", "found": False, "n": 2}]
+    assert (await post("/api/sight/folder", {"name": "РОБОТА", "on": False})).status_code == 200 and (await page())[0]["folders"] == [] and await seen() == set()
+
+    # a group and the supergroup it became are chosen as one, and one that has grown since is still chosen
+    old = -7004
+    await pool.execute("INSERT INTO state (key, value) VALUES ($1, $2)", f"migrated:{old}", str(group))
+    assert (await post("/api/sight/chats", {"ids": [str(group)], "on": True})).status_code == 200
+    assert {r[0] for r in await pool.fetch("SELECT chat_id FROM chosen_chats")} == {old, group}
+    await pool.execute("DELETE FROM chosen_chats WHERE chat_id = $1", group)
+    one = (await page())[1][group]
+    assert one["sees"] and one["chosen"] and await seen() == {group}
+    assert (await post("/api/sight/chats", {"ids": [str(group)], "on": False})).status_code == 200 and not await pool.fetchval("SELECT count(*) FROM chosen_chats")
+    await said()
+
+    # the mode is for all the accounts, the list of each is its own: the chat with one person has the same id in both
+    await pool.execute("INSERT INTO acc_2.dialogs (id, title, kind) VALUES ($1, 'Іван', 'user') ON CONFLICT DO NOTHING", both)
+    assert (await post("/api/sight/chats?account=2", {"ids": [str(both)], "on": True})).status_code == 200
+    two = (await c.get("/api/chats?account=2", headers=ME)).json()
+    assert two["sight"]["only"] and [x["sees"] for x in two["chats"] if x["id"] == str(both)] == [True] and not (await page())[1][both]["sees"]
+    assert (await said())[0].endswith('чат "Іван": додано до вибраних для агентів')
+    assert (await post("/api/sight?account=2", {"only": False})).status_code == 200
+    assert await said() == ["агенти бачать усі чати, крім закритих"] and not (await page())[0]["only"] and await seen() == {group, both, home}
+    await pool.execute("DELETE FROM acc_2.chosen_chats; DELETE FROM state WHERE key = 'folders' OR key LIKE 'migrated:%'")
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", [group, both, home])
+
+
+async def hidden_and_shown(c, pool) -> None:
+    """To write at once is for as long as the owner lets agents see the chat: hidden by him and shown again, it is only to be read."""
+    old, new, ivan, home, closed = -7104, -1007104710471, 7101, 7102, 7103
+
+    async def post(path: str, off: int | None = None, **body) -> None:
+        r = await c.post("/api/" + path, json=body, headers={**ME, "Origin": ORIGIN})
+        assert r.status_code == 200 and (off is None or r.json() == {"ok": True, "direct_off": off, "wake_off": 0, "cancelled": 0}), (path, body, r.text)
+
+    async def direct(acc: int = 1) -> set[int]:
+        """Where agents write at once now; nothing is left in the table but that and what is closed."""
+        rows = {r[0] for r in await pool.fetch(f"SELECT chat_id FROM acc_{acc}.direct_chats")}
+        if acc == 1:
+            assert {i for i in rows if await permits.direct(pool, i)} == rows - {closed}, rows
+        return rows - {closed}
+
+    async def allow(*chats: int) -> None:
+        for i in chats:
+            await post(f"chats/{i}/direct", on=True)
+        assert await direct() == set(chats)
+    for acc in ("acc_1", "acc_2"):
+        await pool.executemany(f"INSERT INTO {acc}.dialogs (id, title, kind, folders) VALUES ($1, $2, 'user', $3)", [
+            (old, "Відділ", []), (new, "Відділ", []), (ivan, "Іван", []), (home, "Мама", ["Дім"]), (closed, "Сейф", ["Дім"])])
+        await pool.execute(f"INSERT INTO {acc}.state (key, value) VALUES ($1, $2), ('folders', '[\"Дім\"]') ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", f"migrated:{old}", str(new))
+        await pool.execute(f"INSERT INTO {acc}.direct_chats (chat_id) VALUES ($1)", closed)
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", closed)
+
+    # while all the chats are seen, what is chosen changes nothing. The mode is of all the accounts, and what is chosen in each its own
+    await allow(old, new, ivan, home)
+    await pool.executemany("INSERT INTO acc_2.direct_chats (chat_id) VALUES ($1)", [(ivan,), (home,)])
+    await post("sight/chats", 0, ids=[str(ivan)], on=True)
+    await post("sight/chats", 0, ids=[str(home)], on=True)
+    await post("sight/chats", 0, ids=[str(home)], on=False)
+    await post("sight/folder?account=2", 0, name="Дім", on=True)
+    assert len(await direct()) == 4
+    await post("sight", 3, only=True)   # the group is one chat under both its ids; the third is Іван of the second account
+    assert await direct() == {ivan} and await direct(2) == {home}
+    await post("sight", 0, only=True)
+    await post("sight", 0, only=False)
+    assert await direct() == {ivan} and await direct(2) == {home}
+    await post("sight", 0, only=True)
+
+    # closed: one chat, whichever account wrote there at once. It is asked anew when the chat is open again
+    await pool.execute("INSERT INTO acc_2.direct_chats (chat_id) VALUES ($1)", ivan)
+    await post(f"chats/{ivan}/close", 1, closed=True)
+    await post(f"chats/{ivan}/close", 0, closed=True)
+    await post(f"chats/{ivan}/close", 0, closed=False)
+    assert await direct() == set() and await direct(2) == {home}
+    await post(f"chats/{home}/close", 1, closed=True)
+    await post(f"chats/{home}/close", 0, closed=False)
+    await pool.execute("INSERT INTO acc_2.direct_chats (chat_id) VALUES ($1)", home)
+    await allow(ivan)
+
+    # a chat off and on, a folder off and on, both ids of a group
+    await post("sight/chats", 1, ids=[str(ivan)], on=False)
+    await post("sight/chats", 0, ids=[str(ivan)], on=True)
+    assert await direct() == set()
+    await post("sight/folder", 0, name="Дім", on=True)
+    await post("sight/chats", 0, ids=[str(home)], on=True)
+    await post("sight/chats", 0, ids=[str(new)], on=True)
+    await allow(ivan, home, old, new)
+    await post("sight/folder", 0, name="Дім", on=False)   # it is seen all the same, chosen by itself
+    await post("sight/chats", 1, ids=[str(old)], on=False)
+    await post("sight/chats", 0, ids=[str(old)], on=True)
+    assert await direct() == {ivan, home}
+    await post("sight/folder", 0, name="Дім", on=True)
+    await post("sight/chats", 0, ids=[str(home)], on=False)   # the same, by the folder
+    await post("sight/folder", 1, name="дім", on=False)
+    await post("sight/folder", 0, name="Дім", on=True)
+    assert await direct() == {ivan}
+
+    # out of the folder in Telegram and back again: the owner has moved it, and it is as it was. Shown by another word of his, it is not
+    await allow(ivan, home)
+    for back, at_once in ((lambda: pool.execute("UPDATE dialogs SET folders = '{Дім}' WHERE id = $1", home), True), (lambda: post("sight/chats", 1, ids=[str(home)], on=True), False)):
+        await pool.execute("UPDATE dialogs SET folders = '{}' WHERE id = $1", home)
+        assert not await permits.direct(pool, home) and not {int(x["id"]) for x in (await c.get("/api/chats", headers=ME)).json()["chats"] if x["direct"]} & {home}
+        await back()
+        assert (await sight.now(pool)).sees(home) and await permits.direct(pool, home) == at_once
+    assert await direct() == {ivan} and await pool.fetchval("SELECT count(*) FROM direct_chats") == 2   # what is closed waits for the day it is opened
+    await post(f"chats/{closed}/close", closed=False)
+    await post("sight", 0, only=False)
+    assert await direct() == {ivan} and not await permits.direct(pool, closed)
+    for acc in ("acc_1", "acc_2"):
+        await pool.execute(f"DELETE FROM {acc}.chosen_chats; DELETE FROM {acc}.chosen_folders; DELETE FROM {acc}.direct_chats; "
+                           f"DELETE FROM {acc}.state WHERE key = 'folders' OR key LIKE 'migrated:%'")
+        await pool.execute(f"DELETE FROM {acc}.dialogs WHERE id = ANY($1::bigint[])", [old, new, ivan, home, closed])
+    await pool.execute("DELETE FROM audit")
+
+
+async def left_to_be_sent(c, pool) -> None:
+    """What agents have scheduled goes on waiting in Telegram when the owner takes something from them: nothing is taken before he has said what
+    to do with that, and then it is, together with that."""
+    group, both, home = -1001234567890, 7001, 7002
+
+    async def post(path, body):
+        return await c.post(path, json=body, headers={**ME, "Origin": ORIGIN})
+    for acc, cid, title, folder in ((1, group, "Відділ", "Робота"), (1, both, "Іван", "Дім"), (1, home, "Мама", "Дім"), (2, both, "Іван", "")):
+        await pool.execute(f"INSERT INTO acc_{acc}.dialogs (id, title, kind, folders) VALUES ($1, $2, 'user', $3) ON CONFLICT (id) DO UPDATE SET folders = EXCLUDED.folders", cid, title, [folder])
+    await common.set_state(pool, "folders", '["Робота", "Дім"]')
+    await pool.execute("DELETE FROM audit; DELETE FROM requests")
+    entries = {}
+    for acc, cid, n, days, undone in ((1, both, 5, 200, False), (1, both, 6, 1, False), (1, group, 5, 1, False), (2, both, 5, 1, False), (1, both, 7, 1, True), (1, both, 8, -1, False)):
+        entries[acc, cid, n] = await journal.write(pool, f"відкладено [s{n}]", "telegram", json.dumps({"chat": cid, "msg": n, "what": "scheduled"}), None,
+                                                   {"said": "", "at": (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()}, account_id=acc, chat_id=cid, by_collector=True)
+        if undone:
+            await pool.execute("UPDATE audit SET undone_at = now() WHERE id = $1", entries[acc, cid, n])
+    state = lambda: pool.fetch("SELECT 'level' AS a, value AS b FROM owner_settings UNION ALL SELECT 'direct', chat_id::text FROM direct_chats UNION ALL SELECT 'closed', chat_id::text FROM closed_chats "  # noqa: E731
+                               "UNION ALL SELECT 'only', '' FROM chosen_only UNION ALL SELECT 'chosen', chat_id::text FROM chosen_chats UNION ALL SELECT 'folder', name FROM chosen_folders ORDER BY 1, 2")
+    both_here = [(1, both, 5), (1, both, 6)]
+    for path, body, back, gone in (
+            ("/api/writes", {"level": "self"}, {"level": "send"}, [*both_here, (1, group, 5)]), ("/api/writes", {"level": "off"}, {"level": "send"}, [*both_here, (1, group, 5)]),
+            (f"/api/chats/{both}/direct", {"on": False}, {"on": True}, both_here), (f"/api/chats/{both}/close", {"closed": True}, {"closed": False}, [*both_here, (2, both, 5)]),
+            ("/api/sight", {"only": True}, {"only": False}, [(2, both, 5)]), ("/api/sight/chats", {"ids": [str(both)], "on": False}, {"ids": [str(both)], "on": True}, both_here),
+            ("/api/sight/folder", {"name": "Робота", "on": False}, {"name": "Робота", "on": True}, [(1, group, 5)])):
+        await permits.set_level(pool, "send")
+        await permits.allow(pool, both, "Іван", True)
+        await pool.execute("DELETE FROM chosen_only; DELETE FROM chosen_chats; DELETE FROM chosen_folders")
+        await pool.execute("INSERT INTO chosen_chats (chat_id, title) VALUES ($1, 'Іван')", both)
+        await pool.execute("INSERT INTO chosen_folders (name) VALUES ('Робота')")
+        if path.startswith("/api/sight/"):
+            await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+        before, told = await state(), await pool.fetchval("SELECT count(*) FROM audit")
+        for wrong in ("так", 1, []):
+            assert (await post(path, {**body, "cancel": wrong})).status_code == 400, path
+        r = await post(path, body)
+        assert r.status_code == 409 and r.json() == {"error": f"відкладено агентом і ще не надіслано: {len(gone)}", "scheduled": len(gone)}, (path, r.text)
+        assert await state() == before and await pool.fetchval("SELECT count(*) FROM audit") == told and not await pool.fetchval("SELECT count(*) FROM requests"), path
+        if path == "/api/sight":   # known before the question about the mode is asked, in each account its own
+            assert [(await c.get(f"/api/sight/opens?account={a}", headers=ME)).json()["scheduled"] for a in (1, 2)] == [0, 1]
+            assert (await c.get("/api/sight/opens?folder=Робота", headers=ME)).json()["scheduled"] == 0
+        r = await post(path, {**body, "cancel": False})
+        assert (r.status_code, r.json()["cancelled"]) == (200, 0) and await state() != before and not await pool.fetchval("SELECT count(*) FROM requests"), (path, r.text)
+        assert (await post(path, back)).json()["cancelled"] == 0, path
+        await permits.allow(pool, both, "Іван", True)
+        r = await post(path, {**body, "cancel": True})
+        # what the chat has lost with being hidden is told next to that
+        assert (r.status_code, r.json()["cancelled"], r.json().get("direct_off")) == (200, len(gone), {"close": 1, "chats": 1, "sight": 0, "folder": 0}.get(path.rsplit("/", 1)[1])), (path, r.text)
+        asked = await pool.fetch("SELECT account_id, chat_id, payload, status, decided_by FROM requests WHERE kind = 'undo' ORDER BY account_id, id")
+        assert sorted((x["account_id"], x["chat_id"], json.loads(x["payload"])["change"]) for x in asked) == sorted((a, cid, entries[a, cid, n]) for a, cid, n in gone), path
+        assert all(json.loads(x["payload"])["scheduled"] is True and (x["status"], x["decided_by"]) == ("approved", "panel") for x in asked)
+        await post(path, back)
+        await pool.execute("DELETE FROM requests")
+    # many chats hidden at once: asked of all of them together, and before that none is hidden
+    await pool.execute("DELETE FROM chosen_chats; DELETE FROM chosen_folders; DELETE FROM direct_chats; INSERT INTO chosen_only (one) VALUES (true) ON CONFLICT DO NOTHING")
+    many = {"ids": [str(both), str(home), str(group)], "on": True}
+    assert (await post("/api/sight/chats", many)).json() == {"ok": True, "direct_off": 0, "wake_off": 0, "cancelled": 0}
+    await permits.allow(pool, both, "Іван", True)
+    await permits.allow(pool, home, "Мама", True)
+    before, told = await state(), await pool.fetchval("SELECT max(id) FROM audit")
+    r = await post("/api/sight/chats", {**many, "on": False})
+    assert (r.status_code, r.json()["scheduled"]) == (409, 3) and await state() == before and await pool.fetchval("SELECT max(id) FROM audit") == told, r.text
+    r = await post("/api/sight/chats", {**many, "on": False, "cancel": True})
+    assert r.json() == {"ok": True, "direct_off": 2, "wake_off": 0, "cancelled": 3} and not [x for x in await state() if x["a"] in ("chosen", "direct")], r.text
+    assert [x["text"].split(", ")[-1] for x in await pool.fetch("SELECT text FROM audit WHERE id > $1 ORDER BY id", told)] == [f'чат "{t}": прибрано з вибраних для агентів' for t in ("Іван", "Мама", "Відділ")]
+    await pool.execute("DELETE FROM requests; DELETE FROM chosen_only")
+    # an undone opening closes the chat
+    for cancel, asked in ((False, 0), (True, 3)):
+        assert (await post(f"/api/chats/{both}/close", {"closed": True, "cancel": False})).status_code == (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
+        await permits.allow(pool, both, "Іван", True)   # so there is something to be lost with it
+        path, before = f"/api/journal/{await pool.fetchval('SELECT max(id) FROM audit')}/undo", await state()
+        assert (await post(path, {"cancel": "так"})).status_code == 400
+        r = await post(path, {"sure": True})
+        assert (r.status_code, r.json()["scheduled"]) == (409, 3) and await state() == before, r.text
+        r = await post(path, {"cancel": cancel})
+        assert r.json() == {"ok": True, "direct_off": 1, "wake_off": 0} and await state() != before and await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == asked, r.text
+        assert (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
+    await pool.execute("DELETE FROM requests")
+    # a new way in has to be put here: into the checks above, if it takes something from agents
+    ways = {r.resource.canonical for r in admin.build_app(set(), ORIGIN).router.routes() if r.method not in ("GET", "HEAD")}
+    assert ways - {"/api/chats/{id}", "/api/chats/{id}/purge", "/api/people", "/api/groups", "/api/groups/{id}", "/api/groups/{id}/{step}", "/api/requests/{id}", "/api/decisions/{id}",
+                   "/api/settings", "/api/keys", "/api/accounts/{id}", "/api/connect/{step}", "/api/apps/ask", "/api/apps/answer",
+                   "/api/apps/{id}/revoke", "/api/chats/{id}/wake"} == \
+        {"/api/writes", "/api/chats/{id}/direct", "/api/chats/{id}/close", "/api/sight/chats", "/api/sight", "/api/sight/folder", "/api/journal/{id}/undo"}, ways
+    # nothing there: nothing to ask of. And his click in the journal is the same cancellation
+    assert (await post(f"/api/chats/{home}/close", {"closed": True})).status_code == 200 == (await post(f"/api/chats/{home}/close", {"closed": False})).status_code
+    n = entries[1, both, 5]
+    assert (await post(f"/api/journal/{n}/undo", {})).json() == {"ok": True, "pending": True}
+    assert json.loads(await pool.fetchval("SELECT payload FROM requests")) == {"change": n, "scheduled": True, "text": "відкладено [s5]"}
+    await pool.execute("DELETE FROM audit; DELETE FROM requests; DELETE FROM owner_settings; DELETE FROM direct_chats; DELETE FROM chosen_only; DELETE FROM chosen_chats; "
+                       "DELETE FROM chosen_folders; DELETE FROM state WHERE key = 'folders'; DELETE FROM acc_2.dialogs WHERE id = 7001")
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", [group, both, home])
 
 
 async def decisions_page(c, pool) -> None:
@@ -1016,7 +1383,7 @@ async def connect(c, pool) -> None:
     for body in ([], {}, {"id": 5}, {"id": "abc"}, {"id": "abc", "value": 5}, {"id": "abc", "value": ""}):
         assert (await post("password", body)).status_code == 400, body
     assert (await post("password", {"id": "abc", "value": "x" * 5000})).status_code == 400
-    assert (await post("password", {"id": "abc", "value": "x" * 20000})).status_code == 413
+    assert (await post("password", {"id": "abc", "value": "x" * 70000})).status_code == 413
     assert not seen
 
     # its refusals are for the person, its troubles are not

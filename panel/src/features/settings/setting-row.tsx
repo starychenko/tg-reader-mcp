@@ -4,9 +4,12 @@ import { useState } from "react"
 import { FieldError } from "@/components/ui/field"
 import { Label } from "@/components/ui/label"
 import type { Setting } from "@/lib/api"
+import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
 import { isChanged, rawOf, read, type Raw } from "./draft"
 import { controlId, SettingControl } from "./setting-control"
+
+const CHANGED = tr("Changed", "Змінено")
 
 export function SettingRow({ setting: s, raw: typed, tried, folders, onChange, onLeave }: {
   setting: Setting
@@ -21,7 +24,7 @@ export function SettingRow({ setting: s, raw: typed, tried, folders, onChange, o
   const [inside, setInside] = useState(false)
   const id = controlId(s.key), raw = typed ?? rawOf(s), now = read(s, raw), changed = isChanged(s, typed)
   const error = "error" in now && (tried || !inside) ? now.error : ""
-  const help = [s.help, s.kind === "int" && `Від ${s.min} до ${s.max}.`].filter(Boolean).join(" ")
+  const help = [s.help, s.kind === "int" && tr(`From ${s.min} to ${s.max}.`, `Від ${s.min} до ${s.max}.`)].filter(Boolean).join(" ")
   const several = s.kind === "folders" || s.kind === "level"   // one name for a group of controls
   const below = several || s.kind === "words"   // long: under its name, not beside it
   const none = s.key === "folders" && Array.isArray(raw) && !raw.length
@@ -33,7 +36,7 @@ export function SettingRow({ setting: s, raw: typed, tried, folders, onChange, o
         <div className="flex items-center gap-2">
           {several ? <span id={`${id}-label`} className="text-sm leading-snug font-medium">{s.label}</span>
             : <Label htmlFor={id} className="leading-snug">{s.label}</Label>}
-          {changed && <span className="size-1.5 shrink-0 rounded-full bg-primary" title="Змінено"><span className="sr-only">Змінено</span></span>}
+          {changed && <span className="size-1.5 shrink-0 rounded-full bg-primary" title={CHANGED}><span className="sr-only">{CHANGED}</span></span>}
         </div>
         {help && <p id={`${id}-help`} className="max-w-prose text-sm text-muted-foreground">{help}</p>}
       </div>
@@ -42,7 +45,9 @@ export function SettingRow({ setting: s, raw: typed, tried, folders, onChange, o
         {error && <FieldError id={`${id}-error`}>{error}</FieldError>}
         {none && (
           <p role="status" className="flex gap-2 text-sm text-warning">
-            <InfoIcon aria-hidden className="mt-0.5 size-4 shrink-0" />Жодної папки: зберігатимуться лише чати, які ти ввімкнеш по одному на сторінці "Чати".
+            <InfoIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
+            {tr('No folder: only the chats that you turn on one by one on the Chats page will be saved.',
+              'Жодної папки: зберігатимуться лише чати, які ти ввімкнеш по одному на сторінці "Чати".')}
           </p>
         )}
       </div>

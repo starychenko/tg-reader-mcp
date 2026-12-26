@@ -13,6 +13,7 @@ import { Textarea } from "@/components/ui/textarea"
 import { useShown } from "@/hooks/use-shown"
 import { answered, api, errorText, type PeopleGroup, type Person } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
+import { tr } from "@/lib/lang"
 import { GroupPicker } from "./group-picker"
 import { tidy, withTyped } from "./groups"
 import { changeOf, formOf, LIMIT, type PersonForm } from "./people"
@@ -46,13 +47,16 @@ export function PersonDialog({ account, person, groups, open, onClose, onSaved, 
   async function save(e: FormEvent) {
     e.preventDefault()
     if (!form.name.trim()) {
-      setError({ text: "Впиши імʼя", of: "name" })
+      setError({ text: tr("Enter a name", "Впиши імʼя"), of: "name" })
       name.current?.focus()
       return
     }
     const chosen = withTyped(groups, form.groups, typed)
     if (!chosen) {
-      setError({ text: `Групи "${tidy(typed)}" ще немає: створи її кнопкою нижче або очисти поле`, of: "groups" })
+      setError({
+        text: tr(`There is no group "${tidy(typed)}" yet: create it with the button below or clear the field`,
+          `Групи "${tidy(typed)}" ще немає: створи її кнопкою нижче або очисти поле`), of: "groups",
+      })
       typing.current?.focus()
       return
     }
@@ -60,13 +64,13 @@ export function PersonDialog({ account, person, groups, open, onClose, onSaved, 
     setError(null)
     try {
       await api.savePerson(account, changeOf(person, { ...form, groups: chosen }))
-      toast.success(`${form.name.trim()}: збережено`)
+      toast.success(tr(`${form.name.trim()}: saved`, `${form.name.trim()}: збережено`))
       onClose()
       await client.invalidateQueries({ queryKey: ["people"] })
       onSaved()
     } catch (err) {
-      if (shown.current) setError({ text: `Не вийшло: ${errorText(err)}` })
-      else failedAway(form.name.trim(), "збережено", errorText(err), answered(err))
+      if (shown.current) setError({ text: tr(`It did not work: ${errorText(err)}`, `Не вийшло: ${errorText(err)}`) })
+      else failedAway(form.name.trim(), tr("saved", "збережено"), errorText(err), answered(err))
       void client.invalidateQueries({ queryKey: ["people"] })   // without an answer it may be saved too
     }
     setSaving(false)
@@ -78,35 +82,38 @@ export function PersonDialog({ account, person, groups, open, onClose, onSaved, 
         onEscapeKeyDown={(e) => { if (typed) { e.preventDefault(); type("") } }}>
         <form onSubmit={save} noValidate className="grid gap-5 max-md:gap-4">
           <DialogHeader className="text-left">
-            <DialogTitle>{person.id == null ? "Підписати людину" : "Змінити"}</DialogTitle>
-            <DialogDescription>{person.username ? `@${person.username}. ` : ""}За цими даними агент знає, хто пише.</DialogDescription>
+            <DialogTitle>{person.id == null ? tr("Add a person", "Підписати людину") : tr("Edit", "Змінити")}</DialogTitle>
+            <DialogDescription>{person.username ? `@${person.username}. ` : ""}{tr("This tells the agent who is writing.", "За цими даними агент знає, хто пише.")}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
             <Field data-invalid={error?.of === "name"} className="gap-2">
-              <FieldLabel htmlFor="person-name">Імʼя</FieldLabel>
+              <FieldLabel htmlFor="person-name">{tr("Name", "Імʼя")}</FieldLabel>
               <Input id="person-name" ref={name} value={form.name} onChange={(e) => set({ name: e.target.value })} maxLength={LIMIT.name} autoComplete="off"
                 required aria-invalid={error?.of === "name"} aria-describedby={error?.of === "name" ? "person-error" : undefined} />
               {error?.of === "name" && <FieldError id="person-error">{error.text}</FieldError>}
             </Field>
             <Field className="gap-2">
-              <FieldLabel htmlFor="person-role">Роль</FieldLabel>
-              <Input id="person-role" value={form.role} onChange={(e) => set({ role: e.target.value })} maxLength={LIMIT.role} autoComplete="off" placeholder="наприклад, керівник закупівель" />
+              <FieldLabel htmlFor="person-role">{tr("Role", "Роль")}</FieldLabel>
+              <Input id="person-role" value={form.role} onChange={(e) => set({ role: e.target.value })} maxLength={LIMIT.role} autoComplete="off"
+                placeholder={tr("for example, head of purchasing", "наприклад, керівник закупівель")} />
             </Field>
             <GroupPicker {...{ groups, typed }} chosen={form.groups} input={typing} error={error?.of === "groups" ? error.text : undefined}
               onChange={(groups) => set({ groups })} onTyped={type} />
             <Field className="gap-2">
-              <FieldLabel htmlFor="person-note">Нотатка</FieldLabel>
+              <FieldLabel htmlFor="person-note">{tr("Note", "Нотатка")}</FieldLabel>
               <Textarea id="person-note" value={form.note} onChange={(e) => set({ note: e.target.value })} maxLength={LIMIT.note} rows={3} />
             </Field>
             <div className="grid gap-3 touch:gap-0">
-              <Flag id="person-team" checked={form.team} onChange={(team) => set({ team })}>З моєї команди</Flag>
-              <Flag id="person-alert" checked={form.alert} onChange={(alert) => set({ alert })}>Терміново сповіщати про повідомлення</Flag>
+              <Flag id="person-team" checked={form.team} onChange={(team) => set({ team })}>{tr("On my team", "З моєї команди")}</Flag>
+              <Flag id="person-alert" checked={form.alert} onChange={(alert) => set({ alert })}>
+                {tr("Urgent alerts about their messages", "Терміново сповіщати про повідомлення")}
+              </Flag>
             </div>
           </div>
           {error && !error.of && <FieldError>{error.text}</FieldError>}
           <DialogFooter className="max-md:flex-row max-md:*:flex-1">
-            <Button type="button" variant="outline" onClick={onClose}>Скасувати</Button>
-            <BusyButton type="submit" busy={saving}>{saving && <Spinner />} Зберегти</BusyButton>
+            <Button type="button" variant="outline" onClick={onClose}>{tr("Cancel", "Скасувати")}</Button>
+            <BusyButton type="submit" busy={saving}>{saving && <Spinner />} {tr("Save", "Зберегти")}</BusyButton>
           </DialogFooter>
         </form>
       </DialogContent>

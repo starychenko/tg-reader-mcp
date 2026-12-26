@@ -20,7 +20,7 @@ assert "Yevhenii Starychenko" in (_top / "NOTICE").read_text(encoding="utf-8")
 # read-only guard: every request class Telethon knows, only the exact list passes
 import inspect
 import telethon.tl.functions as F
-from reader.collect import ALLOWED, LOGIN_REQUESTS, QUIET, WRITES, request_name
+from reader.collect import ALLOWED, HEAR, LOGIN_REQUESTS, QUIET, WRITES, request_name
 from telethon.tl.tlobject import TLRequest
 
 known = set()
@@ -55,9 +55,11 @@ from reader.connector import LoginClient
 assert LoginClient.allowed == LOGIN_REQUESTS | {
     "auth.ExportLoginTokenRequest", "auth.ImportLoginTokenRequest", "auth.LogOutRequest", "updates.GetStateRequest",
     "updates.GetDifferenceRequest", "users.GetUsersRequest", "help.GetConfigRequest"} <= known
-assert ReadOnlyClient.allowed is ALLOWED and len(ALLOWED) == 27 and len(LOGIN_REQUESTS) == 5
+assert ReadOnlyClient.allowed is ALLOWED and len(ALLOWED) == 28 and len(LOGIN_REQUESTS) == 5
 # what changes something is a list of its own, passes only by a permit (tests/collector.py: write_guard), and not at all in the connector
-assert WRITES <= known and len(WRITES) == 13 and len(QUIET) == 4 and not WRITES & ALLOWED and ReadOnlyClient.writes and not LoginClient.writes
+assert WRITES <= known and len(WRITES) == 16 and len(QUIET) == 4 and not WRITES & ALLOWED and ReadOnlyClient.writes and not LoginClient.writes
+# to turn a voice message into text is neither: it passes by a permit of its own, that of reader/lite/reading.py
+assert HEAR in known and HEAR not in ALLOWED | WRITES | LOGIN_REQUESTS
 cfg.tg_api_id, cfg.tg_api_hash = 12345, "0" * 32   # from .env; data/session.api is not needed
 async def refused_by_login_client():
     c = make_client(cls=LoginClient, flood_sleep=0)
@@ -148,6 +150,8 @@ assert "5555" not in mask("карта 5555-5555-5555-4444")
 TOK = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw4"
 assert TOKEN_RE.sub("<hidden>", f"POST https://api.telegram.org/bot{TOK}/sendMessage") == \
     "POST https://api.telegram.org/<hidden>/sendMessage"
+assert TOKEN_RE.sub("<hidden>", f"refresh_token=tgr_{'aB3-_' * 8}abc&x tga_{'aB3-_' * 8}abc") == "refresh_token=<hidden>&x <hidden>"
+assert TOKEN_RE.sub("<hidden>", f'"secret": "whsec_{"aB3+/" * 8}abc=", x') == '"secret": "<hidden>", x'
 import logging
 try:
     raise RuntimeError(f"url https://api.telegram.org/bot{TOK}/x")
@@ -259,14 +263,14 @@ for label in ("пароль", "пароль від", "pin", "pass", "api key", "
               "password for a b c d e f g", "password changed to", "login code for x", "otp is", "your otp", "4821 is your", "4821 is your x"):
     for space in " \t\n\u00a0":
         for end in ("x", "."):
-            t0 = time.perf_counter()
+            t0 = time.process_time()
             mask(label + space * 4000 + end)
-            assert time.perf_counter() - t0 < 0.5, (label, space, end, time.perf_counter() - t0)
+            assert time.process_time() - t0 < 0.5, (label, space, end, time.process_time() - t0)
 # nor does one long word of nothing but labels: it is not read to its end from each of them
 for raw in ("пін:" * 7500, "token=abc1&pin=1&" * 1700, "pass:" * 6000, "password for " * 2500 + "pin:x"):
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     assert mask(raw).count("[приховано]") == 1, mask(raw)[:200]
-    assert time.perf_counter() - t0 < 0.5, (raw[:20], time.perf_counter() - t0)
+    assert time.process_time() - t0 < 0.5, (raw[:20], time.process_time() - t0)
 # nor does a text made of nothing but the first letters of tokens. A token is hidden after them too, however long it is,
 # and with "-eyJ" at the very end of its own first part: {"alg":"HS256","kid":"a>{"}
 for raw in ("eyJ-" * 7500, "eyJabcdefgh-" * 2500, "eyJabcdefgh.eyJ" + "-eyJ" * 7000):
@@ -385,6 +389,33 @@ for _a, _b in (("зїзд", "з'їзд"), ("зясувати", "з'ясуват�
                ("бурян", "бур'ян"), ("подвіря", "подвір'я"), ("юрєв", "юр'єв"), ("адютант", "ад'ютант"), ("здоровя", "здоров'я"),
                ("арєргард", "ар'єргард")):
     assert _hit(_a, _b) and _hit(_b, _a), (_a, _b, parse_query(_a)[1])
+# English: another form of the word, the word as it is inside longer ones too, but not other words of its root
+for _q, _text in (("meeting", "we met"), ("met", "the meeting"), ("company", "Companies_2026.xlsx"), ("companies", "the company"),
+                  ("invoices", "invoice 5"), ("invoice", "invoicing"), ("paid", "who pays"), ("orders", "ordered"), ("prices", "price"),
+                  ("price", "pricing"), ("shipped", "shipping"), ("cancelled", "cancel"), ("movies", "movie"), ("boxes", "box"),
+                  ("lenses", "lens"), ("cases", "case"), ("agreed", "agree"), ("studies", "studied"), ("people", "one person"),
+                  ("children", "child"), ("using", "used"), ("try", "tried"), ("photos", "photo"), ("status", "statuses"),
+                  ("ship", "shipment"), ("adding", "we add"), ("fees", "a fee"), ("bees", "a bee"), ("LEGO", "Legos"),
+                  ("airpods", "AirPod"), ("deliver", "delivery"), ("звіт meetings", "meeting, звіти")):
+    assert _hit(_q, _text), (_q, _text, parse_query(_q)[1])
+    for _word in _re.findall("[a-z]{3,}", _q.lower()):   # whatever was found before the forms
+        assert _hit(_word, f"x{_word}x"), (_word, parse_query(_word)[1])
+for _q, _text in (("LEGO", "legal"), ("meeting", "metal"), ("company", "companion"), ("supply", "supplier"), ("delivery", "delivered"),
+                  ("news", "new"), ("goods", "good"), ("cars", "care"), ("rats", "rate"), ("planned", "plane"), ("filled", "file"),
+                  ("called", "cal"), ('"meeting"', "we met"), ("meetings", "we met"), ("paid", "repay"), ("e-mails", "e-mail"),
+                  ("adding", "an ad, ads"), ("inning", "in"), ("fees", "a feed"), ("bees", "being"), ("seeing", "a seed"), ("wedding", "Wed 5 June"),
+                  ("herring", "her"), ("canned", "I can"), ("willing", "I will"), ("canvas", "Canva"), ("mars", "5 Mar"), ("leads", "LED"),
+                  ("LED", "a lead"), ("sitting", "Sat 10:00")):
+    assert not _hit(_q, _text), (_q, _text, parse_query(_q)[1])
+assert parse_query("ab" * 20 + "ing")[1] == [["ab" * 20 + "ing"]]   # no word: the forms of 40,000 letters took the database minutes
+# 30 words, however they are grouped; one more is refused with their number, and none is left out in silence
+for _sep in (" ", " | "):
+    assert sum(map(len, parse_query(_sep.join(f"слово{i}" for i in range(30)))[1])) == 30
+    try:
+        parse_query(_sep.join(f"слово{i}" for i in range(31)))
+        raise AssertionError(_sep)
+    except ValueError as e:
+        assert "Слів у запиті: 31, можна до 30: зроби два пошуки" in str(e), e
 # punctuation around a word is not a part of it, inside it is; "|" splits without spaces too, but not in quotes
 for _q in ("ціна, строк", "ціна,строк", "(ціна) строк?", "ціна; строк.", "«ціна»: строк!", "ціна , строк ..."):
     assert parse_query(_q)[0] == ["ціна і строк"] and _hit(_q, "ціна і строк"), (_q, parse_query(_q))
@@ -1410,13 +1441,20 @@ assert cfg.text_retention_days >= cfg.retention_days
 from reader import admin, collect
 assert [admin.plan(f, s) for f, s in ((True, True), (True, False), (False, True), (False, False))] == \
     [None, "exclude", "include", None]
-from reader import mcp_server, scope, writes
+from reader import mcp_server, scope, sight
 from reader.config import SERVICE_CHATS
 assert cfg.regular_days == 8 and {777000, 42777, 489000, 93372553} == SERVICE_CHATS   # login codes, bot tokens
-assert all(m.SERVICE_CHATS is SERVICE_CHATS for m in (admin, collect, mcp_server, scope, writes))
+assert all(m.SERVICE_CHATS is SERVICE_CHATS for m in (admin, collect, mcp_server, scope, sight))
 assert admin.hint(cfg, "user", False, 8, None, None, False) == "add" and admin.hint(cfg, "user", False, 7, None, None, False) is None
 assert admin.hint(cfg, "user", False, 20, "exclude", None, False) is None and admin.hint(cfg, "supergroup", False, 20, None, None, False) is None
 assert admin.hint(cfg, "user", True, 1, "include", "за проханням", False) is None
+
+# the tokens of .env.example are known to everybody: nothing works by them
+from reader.config import _token
+for _v, _is in (("generate-with-openssl-rand-hex-24", ""), ("", ""), ("0f" * 24, "0f" * 24)):
+    os.environ["CHECKED_TOKEN"] = _v
+    assert _token("CHECKED_TOKEN") == _is, _v
+del os.environ["CHECKED_TOKEN"]
 
 # settings of the panel: every one exists in the config and its starting value passes its own check
 from reader import notify, settings

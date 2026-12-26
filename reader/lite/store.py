@@ -9,9 +9,10 @@ from pathlib import Path
 from .. import groups, schema
 from ..accounts import Account
 from .db import Connection, Pool
+from .translate import translate
 
 log = logging.getLogger("lite.store")
-VERSION = 4          # of schema.sql: PRAGMA user_version
+VERSION = 7          # of schema.sql: PRAGMA user_version
 # what a file of an earlier version needs before schema.sql, which makes only the tables that are missing. A new file gets none of it
 CHANGES = {2: """
 ALTER TABLE messages ADD COLUMN quote TEXT;
@@ -31,7 +32,15 @@ ALTER TABLE audit ADD COLUMN undone_by TEXT;
 ALTER TABLE audit ADD COLUMN by_collector INTEGER NOT NULL DEFAULT 0;
 """, 4: """
 DROP TABLE IF EXISTS writable_chats;
-"""}   # 4: there the owner confirmed each message, and direct_chats asks for a yes of its own
+""", 7: """
+DROP TABLE IF EXISTS recognition;
+"""}   # 4: there the owner confirmed each message, and direct_chats asks for a yes of its own. 5 and 6 are but new tables. 7: nothing was ever in it
+# chosen_now of schema/account.sql. {at}: where the tables are, for the agent's sql (sql.py), whose guard would take a WITH for a view of its own
+_OWN = """(SELECT chat_id AS id FROM {at}chosen_chats UNION SELECT d.id FROM {at}dialogs d
+    WHERE EXISTS (SELECT 1 FROM json_each(d.folders) f JOIN {at}chosen_folders c ON lower(c.name) = lower(f.value))) o"""
+CHOSEN = f"""SELECT 1 AS acc, o.id FROM {_OWN} UNION
+    SELECT 1, CAST(s.value AS INTEGER) FROM {{at}}state s JOIN {_OWN} ON s.key = 'migrated:' || o.id UNION
+    SELECT 1, CAST(substr(s.key, 10) AS INTEGER) FROM {{at}}state s JOIN {_OWN} ON s.key LIKE 'migrated:%' AND s.value = CAST(o.id AS TEXT)"""
 _AT = "INSERT INTO state (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()"
 
 
@@ -87,9 +96,14 @@ async def _indexer_alive(con: Connection) -> str:
     return await con.execute(_AT, "indexer:heartbeat", str(int(time.time())))
 
 
+async def _recognizer_report(con: Connection, report: str) -> str:
+    return await con.execute(_AT, "recognizer", report)
+
+
 SPECIAL = {"WITH was AS (SELECT updated_at": _beat, "WITH due AS (INSERT INTO state": _retry_failed,
            "WITH u AS (UPDATE chats": _read_further, "FROM unnest($1::bigint[], $2::bigint[]) AS o": _evicted,
-           "SELECT request_rules_refresh()": _rules_changed, "SELECT indexer_heartbeat()": _indexer_alive}
+           "SELECT request_rules_refresh()": _rules_changed, "SELECT indexer_heartbeat()": _indexer_alive,
+           "SELECT recognizer_report($1)": _recognizer_report}
 
 
 def _upgrade(con: sqlite3.Connection) -> int:
@@ -99,7 +113,8 @@ def _upgrade(con: sqlite3.Connection) -> int:
         version = con.execute("PRAGMA user_version").fetchone()[0]
         if version < VERSION:
             script = [sql for v, sql in sorted(CHANGES.items()) if 0 < version < v]
-            script.append(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8").replace("{service}", schema.SERVICE))
+            tables = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8").replace("{chosen_now}", CHOSEN.replace("{at}", ""))
+            script.append(schema.placed(tables, lambda q: translate(q).sql))
             statement = ""   # not executescript(): it ends the transaction first
             for line in "\n".join(script).splitlines(keepends=True):
                 statement += line
@@ -111,6 +126,9 @@ def _upgrade(con: sqlite3.Connection) -> int:
                 con.executemany("INSERT INTO people_groups (key, name) VALUES (?, ?)", names.items())
                 con.executemany("INSERT INTO people_group_members (group_id, directory_id) SELECT (SELECT id FROM people_groups WHERE key = ?), ?",
                                 members)
+            if version:   # the copies of that version have yet to see it and end: owner.older()
+                con.execute("INSERT INTO state (key, value) VALUES ('upgraded', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, "
+                            "updated_at = excluded.updated_at", (str(version),))
             con.execute(f"PRAGMA user_version = {VERSION}")
         con.execute("COMMIT")
     except BaseException:

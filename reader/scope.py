@@ -14,9 +14,10 @@ from contextvars import ContextVar
 import asyncpg
 import httpx
 
+from . import schema
 from .accounts import Account, Pools, Tables
 from .config import SERVICE_CHATS, cfg
-from .lang import OPENING, tr
+from .lang import CHOOSING, OPENING, tr
 
 BROKEN_OFF = tr("the connection broke in the middle, and whether it was done is not known: look first, then repeat it",
                 "звʼязок обірвався посередині, і чи зроблено, невідомо: спершу подивись, потім повторюй")
@@ -31,6 +32,10 @@ SERVICE_CLOSED = tr("Telegram's own chats (sign-in codes, tokens of bots) are no
                     "службові чати Telegram (коди входу, токени ботів) недоступні")
 OWNER_CLOSED = tr(f"the owner has closed this chat to the agent; only the owner can open it, {OPENING}",
                   f"власник закрив цей чат для агента; відкрити може лише він, {OPENING}")
+# said of any other chat while the mode is on, there is one or not: which of them there are is not told
+NOT_CHOSEN = tr(f"the owner lets agents see only chosen chats, and this is not one of them; only the owner adds a chat, {CHOOSING}",
+                f"власник дає агентам бачити лише вибрані чати, і цей не з них; додати чат може лише він, {CHOOSING}")
+NO_SEARCH = tr("the owner lets agents see only chosen chats, so all of Telegram is not searched", "власник дає агентам бачити лише вибрані чати, тож пошуку по всьому Telegram немає")
 PAGING = ("older_than", "offset", "before_msg_id")
 
 current: ContextVar[Account | None] = ContextVar("account", default=None)
@@ -78,12 +83,27 @@ async def user_db() -> Tables:
     return await pools.user(user_id())
 
 
+async def only_chosen() -> bool:
+    """Whether agents see only the chats the owner has chosen."""
+    return bool(await (await user_db()).fetchval("SELECT 1 FROM chosen_only"))
+
+
+async def some_only() -> str:
+    """After an answer that may be taken for the whole: that it is not."""
+    return tr(" The owner lets agents see only the chats they have chosen.", " Власник дає агентам бачити лише вибрані чати.") if await only_chosen() else ""
+
+
 async def refuse_closed(chat_id: int) -> None:
-    """Whatever the tool, a chat closed to the agent is refused before anything of it is read or asked for."""
+    """Whatever the tool, a chat hidden from the agent is refused before anything of it is read or asked for. While no account is
+    chosen yet, one chosen in any of them passes: resolve_chat() asks again in its own."""
     if chat_id in SERVICE_CHATS:
         raise ValueError(SERVICE_CLOSED)
-    if await (await user_db()).fetchval("SELECT 1 FROM closed_chats WHERE chat_id = $1", chat_id):
+    r = await (await (db() if current.get() else user_db())).fetchrow(
+        f"SELECT EXISTS (SELECT 1 FROM closed_chats WHERE chat_id = $1::bigint) AS closed, {schema.visible('$1::bigint')} AS seen", chat_id)
+    if r["closed"]:
         raise ValueError(OWNER_CLOSED)
+    if not r["seen"]:
+        raise ValueError(NOT_CHOSEN)
 
 
 @contextmanager
@@ -118,7 +138,7 @@ def account_tip() -> str:
 
 def explain(e: Exception) -> str:
     if isinstance(e, asyncpg.PostgresError):
-        return f"{type(e).__name__}: {e}"
+        return "\n".join(filter(None, (f"{type(e).__name__}: {e}", *getattr(e, "__notes__", ()))))
     if isinstance(e, httpx.HTTPError):
         return tr(f"Telegram is not available now ({type(e).__name__}), try later",
                   f"Telegram зараз недоступний ({type(e).__name__}), спробуй пізніше")
@@ -159,22 +179,23 @@ def as_shown(expr: str) -> str:
 
 
 async def _holds(a: Account, chat: str) -> asyncpg.Record:
-    """Whether the account has the chat: exact, saved, both (exact and saved); all NULL when it has not."""
-    source, exact = "dialogs", "true"
+    """Whether the account has the chat: exact, saved, both (exact and saved); all NULL when it has not, or when agents do not see it
+    there. A closed one counts: it is refused by that name."""
+    source, exact, seen = "dialogs", "true", f"({schema.visible('d.id')} OR d.id IN (SELECT chat_id FROM closed_chats))"
     if re.fullmatch(r"-?\d+", chat):
         source, where, args = "(SELECT id FROM dialogs UNION SELECT id FROM chats WHERE enabled)", "id = $1", [int(chat)]
     elif chat.startswith("@"):
         where, args = "lower(username) = lower($1)", [chat[1:]]
     else:   # by name, as resolve_chat finds it
         like = chat.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        source = "v_dialogs"   # without the closed ones
+        source, seen = "v_dialogs", "true"   # without the hidden ones
         exact = f"lower({as_shown('title')}) = lower({as_shown('$1')})"
         where, args = f"{as_shown('title')} ILIKE '%' || {as_shown('$2')} || '%'", [chat, like]
     try:
         r = await (await pools.get(a)).fetchrow(
             f"SELECT bool_or(exact) AS exact, bool_or(saved) AS saved, bool_or(exact AND saved) AS both, min(id) AS id FROM ("
             f"SELECT id, {exact} AS exact, EXISTS (SELECT 1 FROM open_chats c WHERE c.id = d.id) AS saved "
-            f"FROM {source} d WHERE {where}) x", *args)
+            f"FROM {source} d WHERE {where} AND {seen}) x", *args)
     except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError) as e:   # OSError: TimeoutError too
         if isinstance(e, asyncpg.DataError):   # a number too long for an id: the argument, not the database
             raise
@@ -207,8 +228,10 @@ async def pick(account: str | int | None, chat: str | int | None, strict: bool =
     exact = any(r["exact"] for _, r in found)   # an exact title wins over a part of one, as inside one account
     hit = [(a, r["both"] if exact else r["saved"]) for a, r in found if (r["exact"] if exact else r["exact"] is not None)]
     if not hit:
-        raise Unknown(tr(f'chat "{chat}" is not in any of the accounts; see list_chats',
-                         f'чат "{chat}" не знайдено в жодному акаунті; дивись list_chats'))
+        if chat.startswith("@") and await only_chosen():
+            raise Unknown(NOT_CHOSEN)
+        raise Unknown(tr(f'chat "{chat}" is not in any of the accounts; see list_chats.',
+                         f'чат "{chat}" не знайдено в жодному акаунті; дивись list_chats.') + await some_only())
     if len(hit) > 1 and not strict:
         hit = [x for x in hit if x[1]] or hit
     if len(hit) > 1:

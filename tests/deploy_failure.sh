@@ -80,14 +80,14 @@ whole() {   # name, wanted exit code, commands run in the server's folder before
     # the repository: every file says "new"; what must not travel is there too
     (cd "$T/repo" && mkdir -p reader mcp tests schema panel/src panel/node_modules/x panel/dist/assets \
         && for f in reader/admin.py mcp/m tests/check.py schema/s panel/src/app.tsx panel/node_modules/x/i.js \
-                    panel/dist/index.html Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore LICENSE NOTICE; do
+                    panel/dist/index.html Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore LICENSE NOTICE pyproject.toml; do
                echo new > "$f"; done; sed "s|/tmp/|$T/tmp/|g" "$HERE/deploy.sh" > deploy.sh)
     # the server: the old version, the owner's files
     (cd "$T/server" && mkdir -p reader/web mcp panel/src data secrets \
         && for f in reader/admin.py reader/web/app.js mcp/m panel/src/old.tsx docker-compose.yml data/session \
                     secrets/master.key secrets/master.pub; do echo old > "$f"; done
      for v in POSTGRES_PASSWORD MCP_DB_PASSWORD INDEXER_DB_PASSWORD AGENT_RO_PASSWORD ADMIN_DB_PASSWORD RECOGNIZER_DB_PASSWORD \
-              CONNECTOR_DB_PASSWORD CONNECTOR_TOKEN MCP_TOKEN INTERNAL_TOKEN TG_API_ID TG_API_HASH; do
+              CONNECTOR_DB_PASSWORD COURIER_DB_PASSWORD CONNECTOR_TOKEN MCP_TOKEN INTERNAL_TOKEN TG_API_ID TG_API_HASH; do
          echo "$v=$SECRET"; done > .env
      eval "$setup")
     before="$(files)"; env_before="$(cat "$T/server/.env")"
@@ -110,6 +110,8 @@ ran() { grep -qx -- "docker $1" "$LOG"; }            # this very command
 called() { grep -q -- "$1" "$LOG"; }                 # a command with these words
 says() { grep -q -- "$1" "$T/err"; }
 new_code() {   # the new version is in place, nothing of the old one or of the panel's build is left, the owner's files are
+    local f   # and all that the image is made of has travelled: without one of them it is not built there
+    for f in $(awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) print $i }' "$HERE/Dockerfile"); do [ -e "$T/server/${f%%/*}" ] || return 1; done
     [ "$(cd "$T/server" && find reader mcp tests schema panel data -type f | sort | tr '\n' ' ')" \
       = "data/session mcp/m panel/src/app.tsx reader/admin.py schema/s tests/check.py " ] \
         && [ "$(cat "$T/server/docker-compose.yml" "$T/server/reader/admin.py" "$T/server/data/session" | tr '\n' ' ')" = "new new old " ]
@@ -152,7 +154,7 @@ COMPOSE=2.20.3 deploy "Docker Compose is too old" 1 '' untouched 'says "Docker C
 deploy "passwords: example and missing ones" 0 \
     'sed -i "s/^MCP_DB_PASSWORD=.*/MCP_DB_PASSWORD=changeMeLettersDigitsOnly/; s/^CONNECTOR_TOKEN=.*/CONNECTOR_TOKEN=short/; /^AGENT_RO/d
              s/^INTERNAL_TOKEN=.*/INTERNAL_TOKEN=generate-with-openssl-rand-hex-32/" .env' \
-    '[ "$(grep -c "=$(openssl)$" "$T/server/.env")" = 4 ]' '[ "$(grep -c "=$SECRET$" "$T/server/.env")" = 8 ]' \
+    '[ "$(grep -c "=$(openssl)$" "$T/server/.env")" = 4 ]' '[ "$(grep -c "=$SECRET$" "$T/server/.env")" = 9 ]' \
     '[ "$(grep -c "^MCP_DB_PASSWORD=" "$T/server/.env")" = 1 ]'
 
 for token in generate-with-openssl-rand-hex-32 '"generate-with-openssl-rand-hex-32"' '' '""'; do

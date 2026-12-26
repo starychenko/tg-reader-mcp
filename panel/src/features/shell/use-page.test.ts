@@ -8,8 +8,8 @@ it("reads the page from the address", () => {
 
 it("names the page, and the account when there are several", () => {
   expect((["chats", "people", "accounts", "settings"] as const).map((p) => titleOf(p)))
-    .toEqual(["Чати - Telegram МСП", "Люди - Telegram МСП", "Акаунти - Telegram МСП", "Налаштування - Telegram МСП"])
-  expect(titleOf("people", "Магазин")).toBe("Люди - Магазин - Telegram МСП")
+    .toEqual(["Чати", "Люди", "Акаунти", "Налаштування"].map((name) => `${name} - Неофіційний Telegram MCP`))
+  expect(titleOf("people", "Магазин")).toBe("Люди - Магазин - Неофіційний Telegram MCP")
 })
 
 /** A tab: its history with the place in it, as the browser keeps them. */

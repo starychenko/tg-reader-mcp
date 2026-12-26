@@ -32,7 +32,7 @@ const settings: Settings = {
   groups: [{ id: "a", title: "", shared: true, items: [
     number("poll", 60), number("days", 90), { key: "round", kind: "bool", value: false, ...more },
     { key: "model", kind: "choice", value: "a", options: { a: "А", b: "Б" }, ...more }, { key: "work", kind: "folders", value: ["Робота", "Склад"], ...more },
-  ] }],
+  ] }, { id: "writes", title: "", shared: false, items: [{ key: "writes", kind: "level", value: "send", ...more }] }],
   folders: [], used: {}, keys: [],
 }
 let client: QueryClient, sent: unknown[], answer: (status?: number, data?: object) => void, lose: () => void
@@ -134,11 +134,28 @@ it("waits for the answer of the owner to know what a value put back means", asyn
   ;(await ask()).disagree()
   expect(now().draft).toEqual({ days: "30" })
   const yes = await ask()
-  yes.agree(); yes.disagree()   // the window closes after a yes too
+  yes.agree(true); yes.disagree()   // the window closes after a yes too
   await saved()
   expect([now().draft, now().refused?.open]).toEqual([{ poll: "60", round: false }, false])
   now().change("round", true)
   expect(now().changes.values).toEqual({ poll: 60 })
+})
+
+it("asks about the messages the agent has scheduled, and forgets the settings that were saved before the question", async () => {
+  now().change("round", true); now().change("writes", "off"); now().save()
+  answer()
+  await vi.waitFor(() => expect(sent).toHaveLength(2))
+  await answered(409, { error: "відкладено агентом і ще не надіслано: 3", scheduled: 3 })
+  expect(now().refused).toMatchObject({ open: true, question: { title: "Заборонити агенту повідомлення?", tick: "Скасувати ці повідомлення" } })
+  expect(now().refused!.question.text).toMatch(/^Агенти відклали повідомлення, ще не надіслано: 3\. /)
+  now().disagree()
+  load({ round: true })   // the server had saved it
+  expect(now().draft).toEqual({ writes: "off" })
+  now().save()
+  await answered(409, { error: "", scheduled: 3 })
+  now().agree(false); now().disagree()
+  await saved()
+  expect([sent.at(-1), now().changes.n]).toEqual([{ level: "off", cancel: false }, 0])
 })
 
 it("learns from the next load, not from a lost answer, what a value put back means", async () => {

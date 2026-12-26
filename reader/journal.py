@@ -8,7 +8,7 @@ import json
 
 import asyncpg
 
-from . import chats, groups, settings
+from . import chats, groups, schema, settings
 from .lang import tr
 from .permits import plain
 
@@ -110,6 +110,9 @@ async def _put_closed(con, ref: str, to: dict | None) -> None:
     await (chats.close if to else chats.reopen)(con, json.loads(ref))
 
 
+# SQL: an agent may see this entry of audit a. The account of a decision is known by its number too: older entries do not have it
+SEEN = "(a.chat_id IS NULL OR " + schema.visible(
+    "a.chat_id", "coalesce(a.account_id, (SELECT d.account_id FROM decisions d WHERE a.kind = 'decision' AND CAST(d.id AS text) = a.ref))") + ")"
 KINDS = {"rule": (_rule, _put_rule), "person": (_person, _put_person), "group": (_groups, _put_groups),
          "decision": (_decision, _put_decision), "setting": (_setting, _put_setting), "close": (_closed, _put_closed)}
 
@@ -130,8 +133,8 @@ def _changed(was, became) -> tuple:
 async def record(con, text: str, kind: str, ref, was, *, account_id: int | None = None, chat_id: int | None = None,
                  owner: bool = False) -> int:
     """After the change, in its transaction: the notifier tells the owner, so what an agent changed on the word of a chat message
-    never goes unseen. account_id: whose tables hold the thing; chat_id: the chat it tells of, hidden from an agent once that chat
-    is closed. owner: the owner's own click, which needs no message. A change of nothing is told and cannot be put back."""
+    never goes unseen. account_id: whose tables hold the thing, or whose chat a decision is from; chat_id: the chat it tells of,
+    hidden from an agent as soon as that chat is. owner: the owner's own click, which needs no message. A change of nothing is told and cannot be put back."""
     before, became = _changed(was, await state(con, kind, ref))
     return await write(con, text, kind, str(ref), before, became, account_id=account_id, chat_id=chat_id, owner=owner)
 
@@ -166,7 +169,7 @@ async def change(con, text: str, kind: str, ref, to, **about) -> int:
 async def change_setting(con, key: str, now, then, note: str = "", **about) -> int:
     """note: of which account, on whose word."""
     s = settings.SETTINGS[key]
-    return await change(con, tr(f'setting "{s.name}"{note}: {now} -> {then}', f'налаштування "{s.name}"{note}: {now} -> {then}'),
+    return await change(con, tr(f'setting "{s.label}"{note}: {now} -> {then}', f'налаштування "{s.label}"{note}: {now} -> {then}'),
                         "setting", key, {"value": then}, **about)
 
 
@@ -183,7 +186,7 @@ async def beyond(con, r) -> str:
         s, c = settings.SETTINGS[r["ref"]], await settings.values(con)
         then = was["value"] if was else settings.DEFAULTS[s.key]
         if settings.needs_owner(s.key, then, c):
-            return f"{s.name}: {plain(settings.written(s, getattr(c, s.key)))} -> {plain(settings.written(s, then))}"
+            return f"{s.label}: {plain(settings.written(s, getattr(c, s.key)))} -> {plain(settings.written(s, then))}"
     return ""
 
 
@@ -198,10 +201,10 @@ def changed_since(change_id: int) -> str:
 
 async def undo(con, change_id: int, owner: bool = False) -> str:
     """Puts back what one change has changed; returns its text, empty when that was done before. An agent undoes what agents did,
-    and nothing about a chat that is closed to it."""
+    and nothing about a chat that is hidden from it."""
     r = await con.fetchrow("SELECT * FROM audit WHERE id = $1 AND kind IS NOT NULL AND kind <> 'telegram' FOR UPDATE", change_id)
-    if r is None or not owner and (r["made_by"] != "agent" or r["kind"] == "close" or r["chat_id"] is not None and await con.fetchval(
-            "SELECT 1 FROM closed_chats WHERE chat_id = $1", r["chat_id"])):
+    if r is None or not owner and (r["made_by"] != "agent" or r["kind"] == "close"
+                                   or not await con.fetchval(f"SELECT 1 FROM audit a WHERE a.id = $1 AND {SEEN}", change_id)):
         raise missing(change_id)
     if r["undone_at"]:
         return ""

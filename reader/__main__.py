@@ -9,6 +9,8 @@ service                      digest schedule (container "digest", has bot token 
 notify                       urgent alerts by the bot (container "notifier", has the bot token only)
 admin                        web panel: state and which chats are saved (container "admin", no session, no texts)
 recognize                    voice messages and photos as text (container "recognizer", no session, no texts)
+courier                      what an app that asks to be connected says of itself, and telling the apps that wait for it that there
+                             is a new message (container "courier", nothing but the way out)
 index                        attachments as rows for search and sql (container "indexer", no session)
 status                       chats of the folder, message counts, heartbeat, open items
 keygen [--dir /secrets]      key pair for sealed secrets: master.key (private, copy offline) and master.pub; with
@@ -88,6 +90,11 @@ async def cmd_recognize(_args) -> None:
     await run_recognizer()
 
 
+async def cmd_courier(_args) -> None:
+    from .courier import run_courier
+    await run_courier()
+
+
 async def cmd_admin(_args) -> None:
     from .admin import run_admin
     await run_admin()
@@ -155,7 +162,7 @@ def main() -> None:
     setup_logging()
     p = argparse.ArgumentParser(prog="reader")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("login", "collect", "service", "status", "notify", "index", "admin", "recognize", "connect"):
+    for name in ("login", "collect", "service", "status", "notify", "index", "admin", "recognize", "connect", "courier"):
         sub.add_parser(name)
     d = sub.add_parser("digest")
     d.add_argument("--dry", action="store_true")
@@ -169,7 +176,7 @@ def main() -> None:
     args = p.parse_args()
     fn = {"login": cmd_login, "collect": cmd_collect, "service": cmd_service, "status": cmd_status,
           "digest": cmd_digest, "notify": cmd_notify, "index": cmd_index, "admin": cmd_admin, "recognize": cmd_recognize,
-          "connect": cmd_connect, "keygen": cmd_keygen, "migrate": cmd_migrate,
+          "connect": cmd_connect, "courier": cmd_courier, "keygen": cmd_keygen, "migrate": cmd_migrate,
           "collect-account": cmd_collect_account}[args.cmd]
     try:
         code = asyncio.run(fn(args))

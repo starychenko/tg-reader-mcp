@@ -15,6 +15,7 @@ That nothing is changed in Telegram is enforced, not just intended: ReadOnlyClie
 that change something (WRITES) pass one by one, each permitted by writes.py after it has looked at what the owner allows.
 """
 import asyncio
+import contextlib
 import errno
 import json
 import logging
@@ -43,10 +44,11 @@ from telethon.tl.types import (
     Channel, ChannelForbidden, Chat, ChatEmpty, ChatForbidden, User, UserEmpty, DialogFilter, DialogFilterChatlist,
     InputDialogPeer, InputPeerSelf, PeerChannel,
     MessageMediaPhoto, MessageMediaDocument, MessageMediaWebPage,
-    MessageMediaGeo, MessageMediaContact, MessageMediaPoll, MessageMediaToDo, MessageActionChatMigrateTo, UpdateMessageReactions, UpdateNewMessage,
+    MessageMediaGeo, MessageMediaContact, MessageMediaPoll, MessageMediaToDo, MessageActionChatMigrateTo, UpdateDialogFilter, UpdateDialogFilters,
+    UpdateMessageReactions, UpdateNewMessage,
 )
 
-from . import confirm, content, schema, sessions, settings
+from . import confirm, content, schema, sessions, settings, sight
 from .crypto import CryptoError, seal
 from .common import MaskSecrets, alert_key, get_state, raise_alert, set_state
 from .config import SERVICE_CHATS, cfg
@@ -61,6 +63,7 @@ ALLOWED = {
     "messages.GetPeerDialogsRequest", "messages.GetDialogFiltersRequest", "messages.GetChatsRequest",
     "messages.GetForumTopicsRequest",   # names of forum topics, read only
     "messages.GetRepliesRequest",       # the messages of one topic
+    "messages.GetScheduledHistoryRequest",   # what waits for its time in a chat
     "channels.GetChannelsRequest", "users.GetUsersRequest", "contacts.ResolveUsernameRequest",
     # what there is in Telegram besides the owner's chats: by name, by the words of posts (while that is free), like a given channel
     "contacts.SearchRequest", "channels.SearchPostsRequest", "channels.CheckSearchPostsFloodRequest",
@@ -77,9 +80,12 @@ QUIET = {"messages.SaveDraftRequest", "messages.UpdateDialogFilterRequest", "fol
 WRITES = QUIET | {
     "messages.SendMessageRequest", "messages.ForwardMessagesRequest", "messages.EditMessageRequest", "messages.DeleteMessagesRequest",
     "channels.DeleteMessagesRequest", "messages.SendReactionRequest", "messages.ReadHistoryRequest", "channels.ReadHistoryRequest",
-    "messages.ReadDiscussionRequest"}
+    "messages.ReadDiscussionRequest", "messages.SendMediaRequest", "upload.SaveFilePartRequest", "messages.DeleteScheduledMessagesRequest"}
+# Telegram turns a voice message into text (lite/reading.py). It changes nothing in a chat, yet it is no mere read: Telegram works on
+# the sound and may count it as one of the few free ones. So it is in neither list, and the level of writing does not decide it
+HEAR = "messages.TranscribeAudioRequest"
 
-permit: ContextVar[tuple | None] = ContextVar("permit", default=None)   # (the request, the level it is permitted at: "self", "send")
+permit: ContextVar[tuple | None] = ContextVar("permit", default=None)   # (the request, the level it is permitted at: "self", "send"; "hear")
 for_agent: ContextVar[bool] = ContextVar("for_agent", default=False)   # the request answers the agent, who waits (internal.py)
 AGENT_WAITS = 20   # seconds: when Telegram asks for more, the agent is told so instead of being left in silence
 
@@ -102,6 +108,8 @@ def write_allowed(request) -> bool:
     mistake in the code above must not reach another person, nor a note open an address: Telegram looks at a page to show it."""
     given, level = permit.get() or (None, "")
     name = request_name(request)
+    if level == "hear":
+        return request is given and name == HEAR
     if request is not given or name not in WRITES or level not in ("self", "send"):
         return False
     if level == "send" or name in QUIET:
@@ -386,6 +394,7 @@ class Collector:
         self.well: dict[int, datetime] = {}      # since when a chat is read without a failure
         self.folder_peers: dict[str, dict[int, object]] = {}
         self.dialogs_at = datetime.min.replace(tzinfo=timezone.utc)
+        self.folders_changed = asyncio.Event()   # in Telegram, just now: the list of chats is read again without delay
         self.forums: set[int] = set()            # dialogs that are forums (have topics)
         self.topics_due = False
         self.downloaded = 0                      # bytes since the last look at MEDIA_MAX_GB
@@ -580,7 +589,8 @@ class Collector:
         """A basic group that became a supergroup goes on under another id (old, new, title, since when), and the owner's
         rule goes over to it. Once for a group: from then on the rule of the new chat is his, taken off it must not come
         back. Closed to the agent they are both or none: the old one keeps what was written before, under the same title.
-        From here on the panel closes and opens the two together."""
+        From here on the panel closes and opens the two together. If it wakes apps (events.py), the new one goes
+        on doing so; an app that asked for the old id alone is refused when it renews, instead of hearing nothing for ever."""
         for old, new, title, since in grown:
             async with self.pool.acquire() as con, con.transaction():
                 if not await con.fetchval("INSERT INTO state (key, value) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING true",
@@ -595,11 +605,17 @@ class Collector:
                 closed = await con.fetchval("INSERT INTO closed_chats (chat_id, title) SELECT id, $2 FROM unnest($1::bigint[]) AS id "
                                             "WHERE EXISTS (SELECT 1 FROM closed_chats WHERE chat_id = ANY($1)) "
                                             "ON CONFLICT DO NOTHING RETURNING true", [old, new], title)
-                if closed or mode:
+                wakes = not cfg.lite and await con.fetchval(
+                    "WITH gone AS (DELETE FROM wake_chats WHERE chat_id = $1 RETURNING title, at) INSERT INTO wake_chats (chat_id, title, at) "
+                    "SELECT $2, title, at FROM gone ON CONFLICT DO NOTHING RETURNING true", old, new)
+                if closed or mode or wakes:
                     said = [tr("it is closed to the agent too", "вона теж закрита для агента")] if closed else []
                     if mode:
                         rule = tr("save", "зберігати") if mode == "include" else tr("do not save", "не зберігати")
                         said.append(tr(f'the rule "{rule}" goes on with it', f'правило "{rule}" перейшло на неї'))
+                    if wakes:
+                        said.append(tr("a new message there wakes connected apps as before",
+                                       "нове повідомлення там і далі будить підключені застосунки"))
                     group = " ".join(title.split())[:60]
                     await con.execute("INSERT INTO audit (text) VALUES ($1)", tr(
                         f'not the agent but the chat reader itself: the group "{group}" has become a supergroup ({new}), {", ".join(said)}',
@@ -608,6 +624,14 @@ class Collector:
     async def closed(self) -> set[int]:
         """The chats an agent never gets: those the owner closed in the panel and Telegram's own."""
         return SERVICE_CHATS | {r["chat_id"] for r in await self.pool.fetch("SELECT chat_id FROM closed_chats")}
+
+    async def sight(self) -> sight.Sight:
+        """What agents see now."""
+        return await sight.now(self.pool)
+
+    async def to_look_again(self) -> bool:
+        """Whether the list of chats and the rules wait to be read again: the owner has changed something, here or in Telegram."""
+        return self.folders_changed.is_set() or bool(await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"))
 
     async def resolve_saved(self) -> None:
         """Saved chats = chats of READ_FOLDERS + include rules - exclude rules - closed chats."""
@@ -702,6 +726,9 @@ class Collector:
                                         "AND status <> 'approved'", self.account_id, chat_id)   # one he is still asked about goes too, one being done is soon over
                 await self.pool.execute("UPDATE audit SET kind = NULL, was = NULL, became = NULL WHERE account_id = $1 AND chat_id = $2 "
                                         "AND kind = 'telegram' AND (ref LIKE '%\"what\": \"draft\"%' OR ref LIKE '%\"what\": \"text\"%')", self.account_id, chat_id)
+                # of a scheduled one the words are only in what it was before an edit. The rest tells what is still to be sent (ahead.py)
+                await self.pool.execute("UPDATE audit SET kind = NULL, was = NULL WHERE account_id = $1 AND chat_id = $2 "
+                                        "AND kind = 'telegram' AND ref LIKE '%\"what\": \"scheduled\"%' AND was <> 'null'", self.account_id, chat_id)
                 for a in await self.pool.fetch("SELECT id, text FROM audit WHERE account_id = $1 AND chat_id = $2 AND text LIKE 'Telegram, %'", self.account_id, chat_id):
                     if (said := a["text"].split("\n")[0]) != a["text"]:   # writes._quoted()
                         await self.pool.execute("UPDATE audit SET text = $2 WHERE id = $1", a["id"], said)
@@ -848,12 +875,13 @@ class Collector:
 
     async def pause(self, seconds: int) -> None:
         for left in range(seconds, 0, -60):
-            await asyncio.sleep(min(left, 60))
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.folders_changed.wait(), min(left, 60))
             try:
                 await self.beat()
                 # the owner has changed something in the panel, which promises him minutes. Not purge_requests: a request
                 # stays there for a while after it is done
-                if await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+                if await self.to_look_again():
                     return
             except Exception:  # noqa: BLE001 - the database is away: the next pass says so
                 log.exception("heartbeat")
@@ -899,12 +927,15 @@ class Collector:
 
     async def poll_chats(self) -> bool:
         """One pass over the saved chats: what is new in each of them, then a while for the old. False: it did not come to the
-        new messages of all, because Telegram asks to wait or there is no connection."""
+        new messages of all, because Telegram asks to wait, there is no connection, or the folders have changed: what agents see
+        may go by them, and a pass over many chats takes minutes."""
         for gone in {*self.failing, *self.told} - set(self.peers):   # a chat no longer saved is no longer failing
             self.readable(gone)
         self.looked_back = 0.0
         last = await self.last_messages()
         for chat_id, peer in list(self.peers.items()):
+            if self.folders_changed.is_set():
+                return False
             try:
                 # alive between chats too, whatever became of the last one: a long catch-up, a FloodWait or a row of failures
                 # must not look like a dead collector
@@ -939,7 +970,7 @@ class Collector:
                     continue
                 try:
                     await self.beat()
-                    if time.monotonic() > until or await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+                    if time.monotonic() > until or await self.to_look_again():
                         return
                     if not left_by_silence:
                         log.info("chat %s: +%s old", chat_id, await self.read_back(chat_id, peer))
@@ -1029,8 +1060,8 @@ class Collector:
             except Exception:  # noqa: BLE001 - the last known settings stay
                 log.exception("settings")
             try:
-                if datetime.now(timezone.utc) - self.dialogs_at > timedelta(minutes=cfg.dialogs_min) \
-                        or await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+                if datetime.now(timezone.utc) - self.dialogs_at > timedelta(minutes=cfg.dialogs_min) or await self.to_look_again():
+                    self.folders_changed.clear()
                     await set_state(self.pool, "rules_changed", "")
                     try:
                         await self.sync_dialogs()
@@ -1286,6 +1317,10 @@ class Collector:
             async with in_turn:   # not before an edit of the same message: that would bring it back
                 # of a chat not saved now as well: it may come back, and with it all that is stored of it
                 await self.forget(list(event.deleted_ids), event.chat_id)
+
+        @self.client.on(events.Raw((UpdateDialogFilter, UpdateDialogFilters)))
+        async def on_folders(_update):
+            self.folders_changed.set()
 
         @self.client.on(events.Raw(UpdateNewMessage))
         async def on_new(update):

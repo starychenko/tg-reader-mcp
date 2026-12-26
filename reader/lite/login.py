@@ -44,12 +44,12 @@ REASONS = (
     ((errors.PhoneNumberBannedError, errors.UserDeactivatedError, errors.UserDeactivatedBanError),
      tr("Telegram has blocked this account.", "Telegram заблокував цей акаунт.")),
     (errors.PhoneNumberUnoccupiedError, tr("There is no Telegram account with this number.", "З цим номером немає акаунта Telegram.")),
-    (errors.PhoneCodeExpiredError, tr("The code has expired: run login again.", "Код застарів: запусти login ще раз.")),
+    (errors.PhoneCodeExpiredError, tr("The code has expired: start again.", "Код застарів: почни спочатку.")),
     ((errors.PhoneNumberFloodError, errors.PhonePasswordFloodError),
      tr("Too many attempts to sign in: try later.", "Забагато спроб входу: спробуй пізніше.")),
     ((errors.ApiIdInvalidError, errors.ApiIdPublishedFloodError),
-     tr("Telegram does not accept this api_id and api_hash: check them at https://my.telegram.org/apps and run login --new-app.",
-        "Telegram не приймає ці api_id і api_hash: перевір їх на https://my.telegram.org/apps і запусти login --new-app.")),
+     tr(f"Telegram does not accept this api_id and api_hash: check them at https://my.telegram.org/apps and run {home.RUN} login --new-app.",
+        f"Telegram не приймає ці api_id і api_hash: перевір їх на https://my.telegram.org/apps і запусти {home.RUN} login --new-app.")),
     (OSError, tr("No connection to Telegram: try again.", "Немає звʼязку з Telegram: спробуй ще раз.")),
 )
 
@@ -126,10 +126,11 @@ async def typed(prompt: str, hidden: bool = False) -> str:
     return (await line).strip()
 
 
-async def by_qr(client):
-    print(tr("In Telegram on the phone: Settings - Devices - Link Desktop Device. Scan this code (no phone at hand: login --phone):",
-             "У Telegram на телефоні: Налаштування - Пристрої - Підключити пристрій. Скануй код (або запусти login --phone):"))
+async def by_qr(client, taken):
+    print(tr("In Telegram on the phone: Settings - Devices - Link Desktop Device. Scan this code (or stop with Ctrl+C and run the same command with --phone):",
+             "У Telegram на телефоні: Налаштування - Пристрої - Підключити пристрій. Скануй код (або зупини Ctrl+C і запусти ту саму команду з --phone):"))
     qr = await client.qr_login()
+    taken()
     while True:   # a code lives half a minute; Telegram answers only a wait() that is running
         answer = qr._resp
         if not isinstance(answer, auth.LoginToken):   # accepted between wait() and recreate()
@@ -147,7 +148,7 @@ async def by_qr(client):
             await qr.recreate()
 
 
-async def by_phone(client):
+async def by_phone(client, taken):
     for left in range(TRIES, 0, -1):
         value = await typed(tr("Phone with the country code (+...): ", "Телефон з кодом країни (+...): "))
         phone = utils.parse_phone("".join(c for c in value if c != "." and unicodedata.category(c) not in ("Cf", "Pd")))
@@ -155,6 +156,7 @@ async def by_phone(client):
             if not phone:
                 raise errors.PhoneNumberInvalidError(None)
             sent = await client.send_code_request(phone)
+            taken()
             break
         except errors.PhoneNumberInvalidError:
             print(tr("Telegram does not take this number.", "Telegram не приймає цей номер."))
@@ -171,7 +173,7 @@ async def by_phone(client):
             return await client.sign_in(code=code)
         except (errors.PhoneCodeInvalidError, errors.PhoneCodeEmptyError):
             print(tr("The code did not fit.", "Код не підійшов."))
-    raise Stop(tr("The code did not fit, run login again.", "Код не підійшов, запусти login ще раз."))
+    raise Stop(tr("The code did not fit, start again.", "Код не підійшов, почни спочатку."))
 
 
 async def by_password(client):
@@ -183,7 +185,7 @@ async def by_password(client):
             return await client.sign_in(password=await typed(tr("The 2FA password (not shown): ", "Пароль 2FA (не видно): "), hidden=True))
         except errors.PasswordHashInvalidError:
             print(tr("The password did not fit.", "Пароль не підійшов."))
-    raise Stop(tr("The password did not fit, run login again.", "Пароль не підійшов, запусти login ще раз."))
+    raise Stop(tr("The password did not fit, start again.", "Пароль не підійшов, почни спочатку."))
 
 
 def chosen(line: str, names: list[str]) -> list[str] | None:
@@ -199,8 +201,8 @@ async def ask_folders(pool, names: list[str]) -> list[str]:
     now = json.loads(row) if row else []
     if not names:
         print(tr("There are no folders in this Telegram. Ask the agent to save the chats you need, or make a folder and run: "
-                 f"{home.NAME} folders", "У цьому Telegram немає папок. Попроси агента зберігати потрібні чати або створи папку і запусти: "
-                 f"{home.NAME} folders"))
+                 f"{home.RUN} folders", "У цьому Telegram немає папок. Попроси агента зберігати потрібні чати або створи папку і запусти: "
+                 f"{home.RUN} folders"))
         return []
     print(tr("Chats of which folders to save, so that they can be searched? The others can be read live only.",
              "Чати яких папок зберігати, щоб по них шукати? Решту можна читати лише онлайн."))
@@ -213,9 +215,25 @@ async def ask_folders(pool, names: list[str]) -> list[str]:
         print(tr(f"No folder is saved then. Chats added one by one still are: {by_hand}. The agent takes one off when asked to.",
                  f"Тоді жодна папка не зберігається. Чати, додані по одному, зберігаються й далі: {by_hand}. Прибрати такий чат можна, попросивши агента."))
     elif not picked:
-        print(tr(f"Nothing is saved then: the agent reads the chats live only. To choose later: {home.NAME} folders",
-                 f"Тоді нічого не зберігається: агент читає чати лише онлайн. Вибрати пізніше: {home.NAME} folders"))
+        print(tr(f"Nothing is saved then: the agent reads the chats live only. To choose later: {home.RUN} folders",
+                 f"Тоді нічого не зберігається: агент читає чати лише онлайн. Вибрати пізніше: {home.RUN} folders"))
     return picked
+
+
+async def ask_sight(pool, every: bool = True) -> list[str] | None:
+    """The folders whose chats agents will see, and no others. every: or all the chats, if he presses Enter; None then."""
+    names = json.loads(await pool.fetchval("SELECT value FROM state WHERE key = 'folders'") or "[]")
+    if not names:
+        return None if every else []
+    print(tr("Which chats do agents see? All but those you close, or only the chats of the folders you name here.",
+             "Які чати бачать агенти? Усі, крім закритих, або лише чати папок, які ти тут назвеш.") if every else
+          tr("The chats of which folders do agents see?", "Чати яких папок бачать агенти?"))
+    for i, name in enumerate(names, 1):
+        print(f"  {i}. {name}")
+    while (picked := chosen(await typed(tr("Numbers separated by commas, or Enter for all the chats: ", "Номери через кому або Enter, якщо всі чати: ") if every else
+                                        tr("Numbers separated by commas, or Enter for none: ", "Номери через кому або Enter, якщо жодної: ")), names)) is None:
+        print(tr(f"Numbers from 1 to {len(names)}.", f"Номери від 1 до {len(names)}."))
+    return picked or (None if every else [])
 
 
 async def titles(client) -> list[str]:
@@ -243,14 +261,19 @@ async def application(new: bool) -> tuple[int, str]:
 
 async def login(phone: bool = False, new_app: bool = False) -> None:
     if not person():   # an agent that runs it would see the code
-        raise Stop(tr(f"Run {home.NAME} login yourself, in a terminal window.", f"Запусти {home.NAME} login сам, у вікні терміналу."))
+        raise Stop(tr(f"Run {home.RUN} login yourself, in a terminal window.", f"Запусти {home.RUN} login сам, у вікні терміналу."))
     api_id, api_hash = await application(new_app)
+
+    def taken() -> None:
+        """Telegram knows them: whoever stops at the code, to go on with --phone, does not look for them again. Those of the last sign-in stay."""
+        if not home.settings().get("TG_API_ID"):
+            home.remember(TG_API_ID=str(api_id), TG_API_HASH=api_hash)
     client = make_client("", api_id, api_hash, SignIn)
     pool = await store.open_db(home.DATABASE)
     try:
         await client.connect()
         try:
-            user = await (by_phone(client) if phone else by_qr(client))
+            user = await (by_phone if phone else by_qr)(client, taken)
         except errors.SessionPasswordNeededError:
             user = await by_password(client)
         try:
@@ -261,7 +284,7 @@ async def login(phone: bool = False, new_app: bool = False) -> None:
                               f"У {home.HOME} архів іншого Telegram, {before.get('name')}. Увійди в той самий або задай для іншого "
                               "окрему теку: TG_READER_HOME."))
             print(tr(f"Signed in as {name}.", f"Увійшли як {name}."))
-            names = await titles(client)
+            names = sorted(await titles(client))   # as they are kept: the next question gives them the same numbers
             folders = await ask_folders(pool, names)
         except BaseException:   # no session is left behind that nobody holds
             await asyncio.wait_for(client.log_out(), 15)
@@ -269,7 +292,7 @@ async def login(phone: bool = False, new_app: bool = False) -> None:
         await save_folders(pool, folders)
         # what the program would write once it has connected: the commands and the agent are told the same until then
         await set_state(pool, "me", json.dumps({"id": user.id, "name": name, "username": user.username}, ensure_ascii=False))
-        await set_state(pool, "folders", json.dumps(sorted(names), ensure_ascii=False))
+        await set_state(pool, "folders", json.dumps(names, ensure_ascii=False))
         await pool.execute("DELETE FROM state WHERE key IN ('session', 'alert:collector', 'peers')")
         home.remember(TG_API_ID=str(api_id), TG_API_HASH=api_hash)
         session = client.session.save()

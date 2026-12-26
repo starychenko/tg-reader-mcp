@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { ApiError, errorText, type Account, type SignInView } from "@/lib/api"
+import { tr } from "@/lib/lang"
 
 export type Step = "intro" | "qr" | "phone" | "code" | "password" | "saving" | "done" | "failed"
 /** fresh: an account not connected before; known: it was connected already; again: signed in to a given account again;
@@ -44,7 +45,7 @@ export interface SignInDeps {
 /** One try to sign in, from "start" to its end. */
 interface Run { starting?: Promise<{ id: string }>; id?: string; view: SignInView; known: Set<number>; asked: number; ended: boolean }
 
-const BROKEN = "вхід перервано, спробуй ще раз"
+const BROKEN = tr("the sign-in was interrupted, try again", "вхід перервано, спробуй ще раз")
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms))
 /** Account 1 is in the list of a new installation before anybody has signed in: it has no name of Telegram then. */
 const connected = (a: Account) => a.name !== ""
@@ -100,7 +101,7 @@ export class SignIn {
     this.show()
   }
 
-  /** "Показати QR-код" and "Спробувати ще раз" */
+  /** "Show QR code" and "Try again" */
   async start() {
     if (this.closed || this.now.sending) return
     const run: Run = { view: failed(""), known: new Set(), asked: 0, ended: false }
@@ -216,7 +217,7 @@ export class SignIn {
     leaving = cancelled.catch(() => { /* it ends by itself in 10 minutes */ })
   }
 
-  /** Escape, "Скасувати" and the end of a sign-in all come here. True: it was being saved, or just has been, and the page does
+  /** Escape, "Cancel" and the end of a sign-in all come here. True: it was being saved, or just has been, and the page does
       not know the end. */
   close() {
     if (this.closed) return false

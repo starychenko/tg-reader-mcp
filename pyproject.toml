@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 [project]
 name = "tg-reader-mcp"
 version = "1.1.0"
-description = "Telegram MCP server: search, summaries and tables from your own Telegram for an AI agent"
+description = "Unofficial Telegram MCP: search, summaries and tables from your own Telegram for an AI agent"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"

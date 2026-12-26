@@ -32,8 +32,12 @@ jobs:
         run: pip install --require-hashes -r requirements.lock
       - name: Offline checks
         run: PYTHONPATH=. python tests/check.py
+      - name: Marks in the messages of agents
+        run: PYTHONPATH=. python tests/markup.py
       - name: Texts in both languages
         run: PYTHONPATH=. python tests/texts.py
+      - name: Documents in both languages, and their links
+        run: PYTHONPATH=. python tests/docs.py
       - name: Failures of deploy.sh (a stub docker, no server)
         run: bash tests/deploy_failure.sh
       - name: Database checks
@@ -89,6 +93,20 @@ jobs:
         run: |
           psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
           PYTHONPATH=. python tests/mcp_tools.py
+      - name: Connecting an app by OAuth (a stand-in for its site, on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/oauth.py
+      - name: New messages wake a connected app (a stand-in for its site, on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/events.py
       - name: MCP tools in English and in another time zone (on an empty database again)
         env:
           DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
@@ -123,6 +141,10 @@ jobs:
         run: pip install . anthropic==2.17.0
       - name: The command is there
         run: tg-reader-mcp --version
+      - name: Run by uvx it knows where it is from (setup installs that, and the texts name it)
+        run: |
+          pip install uv==0.14.0
+          uvx --from . python -c "from reader.lite import home; assert home.RUN.startswith('uvx --from file://'), home.RUN"
       - name: SQLite in the place of Postgres
         run: |
           python tests/lite_db.py
@@ -173,5 +195,9 @@ jobs:
             [ "$(id -u)" = 10002 ]
             [ -z "$(command -v node)" ]
             [ -z "$(find / -xdev \( -name node_modules -o -name "*.tsx" \) 2>/dev/null)" ]'
+      - name: The page of the panel names the language of AGENT_LANG
+        run: |
+          docker run --rm --network none --read-only -e AGENT_LANG=en tg-reader-ci \
+            python -c "from reader import admin; assert b'<html lang=\"en\">' in admin.load_pages(admin.WEB)['/'][0]"
       - name: The gateway lets nobody in without the key
         run: bash tests/gateway.sh

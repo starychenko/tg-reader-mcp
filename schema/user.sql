@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS closed_chats (
     title     text NOT NULL DEFAULT '',
     closed_at timestamptz NOT NULL DEFAULT now()
 );
+-- a row: agents see only the chats the owner has chosen (chosen_chats, chosen_folders of every account), none: all but the
+-- closed ones. The user's, not the account's: an account he connects later is hidden until he chooses in it too
+CREATE TABLE IF NOT EXISTS chosen_only (one boolean PRIMARY KEY DEFAULT true CHECK (one));
 
 -- what the agent changed in the trusted data (people, chats saved, decisions): the notifier tells the owner,
 -- so a change made on the word of a chat message never goes unseen
@@ -76,6 +79,13 @@ ALTER TABLE audit ADD COLUMN IF NOT EXISTS kind text, ADD COLUMN IF NOT EXISTS r
     ADD COLUMN IF NOT EXISTS chat_id bigint, ADD COLUMN IF NOT EXISTS was text, ADD COLUMN IF NOT EXISTS became text,
     ADD COLUMN IF NOT EXISTS by_collector boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS undone_at timestamptz, ADD COLUMN IF NOT EXISTS undone_by text;
+-- and nobody else marks it as undone, whatever the grants below say: by that mark it is known what agents have scheduled and is still to be
+-- sent (reader/ahead.py). Whoever has taken over the server of the tools would hide it from the owner, and it would go
+CREATE OR REPLACE FUNCTION not_the_collector() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    RAISE insufficient_privilege USING MESSAGE = 'only the collector undoes what was done in Telegram';
+END $$;
+CREATE OR REPLACE TRIGGER audit_of_collector BEFORE UPDATE ON audit FOR EACH ROW
+    WHEN (OLD.by_collector AND current_user IN ('mcp_app', 'admin_app')) EXECUTE FUNCTION not_the_collector();
 
 -- what an agent asks and only the owner may allow (reader/confirm.py). It can put a request here and never answer one: the panel
 -- and the bot do. payload: what is to be done, JSON; the words the owner reads before he says yes are made of it, wherever he reads
@@ -100,6 +110,25 @@ CREATE TABLE IF NOT EXISTS requests (
 );
 CREATE INDEX IF NOT EXISTS requests_open ON requests (at) WHERE status IN ('waiting', 'approved');
 CREATE UNIQUE INDEX IF NOT EXISTS requests_same ON requests (account_id, kind, md5(payload)) WHERE status = 'waiting';   -- asked again: the same one
+
+-- files agents are about to send (reader/outgoing.py): the server of the tools has no disk and no Telegram, the collector has both. A
+-- request names one by its hash, so the owner agrees to these very bytes. looks, head: what the bytes are and their first words, for him.
+-- Left out of the daily dumps (docker-compose.yml): a row lives as long as its request, or an hour
+CREATE TABLE IF NOT EXISTS outgoing (
+    sha256 text PRIMARY KEY,
+    at     timestamptz NOT NULL DEFAULT now(),
+    size   int NOT NULL,
+    looks  text NOT NULL,
+    head   text NOT NULL,
+    data   bytea NOT NULL CHECK (octet_length(data) = size AND size BETWEEN 1 AND 10485760)
+);
+-- for the panel: the file of a request that still waits for the owner, and no other
+CREATE OR REPLACE FUNCTION waiting_file(request bigint) RETURNS bytea LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path = {usr}, pg_temp AS $$
+    SELECT o.data FROM requests r JOIN outgoing o ON o.sha256 = r.payload::json ->> 'sha256'
+    WHERE r.id = request AND r.kind = 'send' AND r.status = 'waiting' AND r.at > now() - interval '24 hours'
+$$;
+REVOKE ALL ON FUNCTION waiting_file(bigint) FROM PUBLIC;
 
 -- every tool call of the agent (kept 90 days by the collector): where it struggles, what it looks for
 CREATE TABLE IF NOT EXISTS tool_calls (
@@ -164,10 +193,13 @@ GRANT INSERT ON tool_calls TO mcp_app;
 GRANT USAGE ON SEQUENCE tool_calls_id_seq TO mcp_app;
 GRANT SELECT, INSERT (account_id, kind, payload, chat_id, from_chat) ON requests TO mcp_app;   -- it cannot say yes to itself
 GRANT USAGE ON SEQUENCE requests_id_seq TO mcp_app;
+REVOKE ALL ON outgoing FROM mcp_app;
+GRANT SELECT (sha256, at, size, looks, head), INSERT (sha256, size, looks, head, data), UPDATE (at), DELETE ON outgoing TO mcp_app;   -- it cannot read a file nor put another in its place
 GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO mcp_app;   -- which of them wait for the owner: settings.needs_owner()
 GRANT SELECT (name, status) ON secrets TO mcp_app;
 GRANT SELECT ON recognition_usage TO mcp_app;
 GRANT SELECT (chat_id), INSERT (chat_id, title) ON closed_chats TO mcp_app;   -- it may close a chat and never open one
+GRANT SELECT ON chosen_only TO mcp_app;
 
 -- indexer_app: nothing here (USAGE as on public before: a denied table reads "permission denied", not "missing")
 GRANT USAGE ON SCHEMA {usr} TO indexer_app;
@@ -182,15 +214,19 @@ GRANT SELECT (id, person_id, username, name, role, team, alert, note), INSERT, U
 GRANT SELECT, UPDATE ON decisions TO admin_app;
 GRANT SELECT, INSERT, UPDATE (status, decided_at, decided_by, done_at, result) ON requests TO admin_app;   -- INSERT: what he undoes in Telegram
 GRANT USAGE ON SEQUENCE requests_id_seq TO admin_app;
+REVOKE ALL ON outgoing FROM admin_app;
+GRANT SELECT (sha256), UPDATE (at), DELETE ON outgoing TO admin_app;   -- UPDATE: to lock the row before it goes
+GRANT EXECUTE ON FUNCTION waiting_file(bigint) TO admin_app;
 GRANT USAGE ON SEQUENCE directory_id_seq TO admin_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO admin_app;
 REVOKE ALL ON secrets FROM admin_app;
 GRANT SELECT (name, hint, status, checked_at, updated_at), INSERT (name, value, hint), DELETE ON secrets TO admin_app;
 GRANT SELECT ON recognition_usage TO admin_app;
-GRANT SELECT, INSERT, DELETE ON closed_chats TO admin_app;
+GRANT SELECT, INSERT, DELETE ON closed_chats, chosen_only TO admin_app;
 
 -- recognizer_app
 GRANT USAGE ON SCHEMA {usr} TO recognizer_app;
 GRANT SELECT ON user_settings TO recognizer_app;
 GRANT SELECT, UPDATE (status, checked_at) ON secrets TO recognizer_app;
 GRANT SELECT, INSERT, UPDATE ON recognition_usage TO recognizer_app;
+GRANT SELECT (chat_id) ON closed_chats TO recognizer_app;   -- nothing of them is sent anywhere

@@ -1,323 +1,419 @@
-# Інструменти агента
+# The agent's tools
 
-36 інструментів MCP; 7 з них пишуть у Telegram, і агент їх не бачить, доки власник не [ввімкне запис](#запис-у-telegram). Позначка
-"зміна" - інструмент змінює дані; кожна така зміна приходить власнику ботом (у легкому варіанті бота немає: останні 10 змін показує
-`tg-reader-mcp status`), і більшість можна [скасувати](#зміни-і-скасування). Позначка "запит" - робиться лише після
-[підтвердження власника](#підтвердження-власника).
-Тут описано українські відповіді; з `AGENT_LANG=en` описи, відповіді й помилки англійські, а параметри ті самі
-([configuration.md](configuration.md#env-мова-і-часовий-пояс)). Час у відповідях - у поясі `TZ_NAME`. Чат можна вказати id з `list_chats`, `@username` або частиною назви. Назва підходить і
-така, як її показано у відповіді (у чужих назвах, схожих на підпис власника, `|` показується як `/`).
+[Українською](uk/tools.md)
 
-## Загальні правила
+38 MCP tools. 9 of them write in Telegram, and the agent does not see those until the owner [turns writing on](#writing-in-telegram). A tool
+marked "change" changes data; the bot tells the owner about every such change (the light edition has no bot: there
+`tg-reader-mcp status` shows the last 10 changes), and most can be [undone](#changes-and-undoing). A tool marked "request" does nothing
+until [the owner confirms it](#confirmation-by-the-owner).
 
-- **Відповідь обмежена** ~40 тис. символів. У списках довге повідомлення обрізане до 1000 символів, а в `waiting_for_me`,
-  `read_unread` по всіх чатах і в сусідів знахідки (`context`, `around_msg_id`) - до 300; повністю - через `get_message`.
-- **Невідомий параметр** - помилка з переліком наявних (`невідомий параметр chat_id; є: ...`).
-- **Гортання.** Кінець відповіді каже, скільки показано і що передати далі: `older_than`, `offset`,
-  `before_msg_id`, `after_msg_id`, `until`. Перший екран - не все, що є.
-- **Кілька акаунтів Telegram.** Без `account` і `chat` списки й пошук (`list_chats`, `search_saved`, `search_files`,
-  `search_live`, `waiting_for_me`, `read_unread`, `chat_rules`) дають розділ `=== Акаунт: ... ===` на кожен акаунт; `account` (назва,
-  її частина або id) обирає один. Гортати можна лише один акаунт: підказка в кінці розділу вже містить `account`.
-  Якщо задано чат, акаунт знаходиться сам: той, де цей чат є, а якщо в кількох - де він зберігається; коли й це не
-  вирішує, відповідь - помилка з переліком акаунтів. Для `read_live`, `search_live`, `read_unread`, `get_message` і `get_attachment`
-  чат за id чи `@username`, якого немає в жодному акаунті, пробується в Telegram акаунт за акаунтом. `search_telegram` питає акаунти по черзі, доки один не відповість. Інструменти, що змінюють щось у чаті чи
-  в його правилах, між акаунтами не вибирають ніколи: чат є в кількох - потрібен `account`. Поки акаунт один, відповіді про акаунти не згадують.
-  Без `account` - лише `who`, `set_person`, `set_people_group`, `find_decisions`, `update_decision`, `changes` і `undo_change`: вони працюють зі
-  спільними даними користувача, а `sql` - з усіма акаунтами одразу (колонка `account`). Обмеження відповіді ділиться між
-  розділами; акаунт, що не відповів за 45 с, дає замість даних пояснення. Вимкнені акаунти агент не бачить.
-- **Акаунт вийшов з Telegram:** онлайн-інструменти кажуть, що власник має ввійти знову в панелі (у легкому варіанті -
-  командою `tg-reader-mcp login`), а списки збереженого попереджають, що нового немає.
-- **Позначки повідомлень.** `[chat_id/msg_id]` у загальних списках, `[msg_id]` у списку одного чату (чат і шаблон
-  посилання - у заголовку). Ролі авторів - рядком "Ролі:" над списком. "Я" (англійською `Me`) - лише власник. `(id 123)` після імені
-  автора означає, що це не власник, хоча імʼя читається як "Я" чи "Me" або, у списках файлів, збігається з його імʼям, або що
-  у списку є тезка людини з роллю: тоді id стоїть біля обох, і в рядку "Ролі:" теж. У `get_message` роль стоїть у
-  квадратних дужках, а квадратні дужки в самому імені показуються круглими.
-- **Посилання, цитати, реакції.** Перед текстом у списку: `[цитата: "..."]` - що саме з повідомлення процитовано у відповіді,
-  `[посилання: https://... "слова"]` - адреси, сховані під словами чи кнопками (до 3, решта в `get_message`). У заголовку:
-  `(реакції: 👍 від: Олена; 🔥 9)`. Імена є там, де їх дає Telegram: у звичайних чатах, а в каналах - лише кількість.
-  `(змінено)` стоїть лише за справжньої правки, а не через нову реакцію.
-- **Опитування і списки справ** - з варіантами, голосами, правильною відповіддю та вибором власника; якщо Telegram ще не показує
-  результат, так і сказано.
-- **Наскільки свіже.** Реакції й голоси в архіві - на час, коли повідомлення востаннє прочитано; теперішні показує `read_live`.
-  Після оновлення з версії, що ще не зберігала посилань, цитат і реакцій, історія за `BACKFILL_DAYS` один раз перечитується у
-  фоні. Доки це триває, а в старіших повідомленнях і потім, в архіві їх немає: дивись `read_live` і `search_live`.
-- **Довга пауза Telegram.** Онлайн-запит, на який Telegram просить зачекати понад 20 с, відповідає одразу: скільки секунд чекати.
-- **Пошукові запити** (`search_saved`, `search_files`, `find`, `find_decisions`): усі слова мають бути разом; `|` або
-  `" або "` - будь-яке зі слів; `"фраза в лапках"` - точно. Форми слів і укр/рос написання враховуються, апостроф можна
-  не писати ("обєм" знайде "об'єм"), розділові знаки навколо слова не заважають. За коротким словом ("ціна") шукаються
-  лише слова, що так починаються. У слові через дефіс відмінюється остання частина ("екшн-камера" знайде "екшн-камери"),
-  коди, числа й латиниця шукаються точно, зокрема всередині довших слів ("gift" знайде "gifts", але не навпаки).
-- **Дати:** `2026-12-17`, `17.12.2026`, з часом `2026-12-17 14:30`, а також як у відповідях, `17.12.26 14:30`;
-  `until`-дата включно. Час без поясу - у `TZ_NAME`, `Z` / `UTC` / `+02:00` теж розуміються.
-- **Розпізнане** з голосових і фото показано як "розпізнано: ..." - це текст від моделі, можливі помилки в іменах і числах.
+Descriptions, answers and errors are in the language set by `AGENT_LANG` ([configuration.md](configuration.md#env-language-and-time-zone)); the
+English ones are quoted here. The names of tools and parameters are the same in both languages. Times in answers are in the time zone
+`TZ_NAME`. Unless said otherwise, a tool also takes `account`: the title of a Telegram account, a part of the title or its id, for when there
+are several.
 
-## Архів (збережені чати)
+How much context the list of tools and typical answers take, compared with two other servers:
+[bench/README.md](../bench/README.md).
+
+## General rules
+
+- **A chat** (`chat`) is an id from `list_chats`, a `@username` or a part of the title. The title also works the way an answer shows it (if
+  somebody's name looks like the owner's label, answers show `/` in it instead of `|`).
+- **An answer is limited** to about 40 thousand characters. In lists a long message is cut to 1000 characters, and in `waiting_for_me`,
+  `read_unread` over all chats and the neighbours of a hit (`context`, `around_msg_id`) to 300; `get_message` gives it in full.
+- **An unknown parameter** is an error that lists the known ones (`unknown parameter chat_id; there are: ...`). A number above the
+  maximum (`limit`, `days`) is lowered to the maximum.
+- **Paging.** The end of an answer says how much is shown and what to pass next: `older_than`, `offset`,
+  `before_msg_id`, `after_msg_id`, `until`. The first page is not all there is.
+- **Several Telegram accounts.** Without `account` and `chat`, the tools that list, search or show the state (`list_chats`, `search_saved`,
+  `search_files`, `search_live`, `waiting_for_me`, `read_unread`, `chat_rules`, `service_status`, `get_settings`) give a section
+  `=== Account: ... ===` for each account. You page through one account at a time: the hint at the end of a section already has the `account` in it.
+  The sections share the size limit of the answer; an account that has not answered in 45 s gets an explanation instead of data.
+  - When a chat is given, the account is found by it: the one that has the chat, and if several have it, the one that saves it; if that does not
+    settle it either, the answer is an error that lists the accounts. For `read_live`, `search_live`, `read_unread`, `get_message` and
+    `get_attachment`, if no account has a chat given by id or `@username`, it is looked up in Telegram, account by account. `search_telegram` asks
+    the accounts in turn until one of them answers.
+  - Tools that change something in a chat or in its rules never choose between accounts: if several have the chat, `account` is needed.
+  - `who`, `set_person`, `set_people_group`, `find_decisions`, `update_decision`, `changes` and `undo_change` do not take `account`, because they
+    work with data the accounts share. Neither does `sql`, which sees all accounts at once (the column `account`).
+  - With one account the answers do not mention accounts. The agent does not see accounts that are turned off.
+- **An account signed out of Telegram:** the live tools say that the owner has to sign in again in the panel (in the light edition,
+  with the command `tg-reader-mcp setup`), and the lists of what is saved warn that nothing new comes in.
+- **Message labels.** `[chat_id/msg_id]` in lists over many chats, `[msg_id]` in a list of one chat (the chat and the link pattern are in the
+  heading). The roles of the authors are in the line "Roles:" above the list. "Me" is always the owner. An author's name is followed by
+  `(id 123)` in two cases. The author is not the owner, but the name reads "Me" or, in lists of files, is the same as the owner's. Or the list has
+  two people of the same name, and one of them has a role: then both get an id, in the line "Roles:" too. In `get_message` the role is in square
+  brackets, and square brackets in the name itself are shown as round ones.
+- **Links, quotes, reactions.** Before the text in a list: `[quote: "..."]` is the part of a message that a reply quotes,
+  `[links: https://... "words"]` the addresses hidden under words or buttons (up to 3, the rest in `get_message`). In the heading:
+  `(reactions: 👍 from: Olena; 🔥 9)`. Names are shown where Telegram gives them, in ordinary chats; in channels there is only the number.
+  `(edited)` appears only after a real edit, not because of a new reaction.
+- **Polls and checklists** come with their options, votes, the right answer and the owner's choice; if Telegram does not show the
+  result yet, the answer says so.
+- **How fresh it is.** Reactions and votes in the archive are from when the message was last read; `read_live` shows the current ones.
+  After an update from a version that did not store links, quotes and reactions, the history of `BACKFILL_DAYS` is read once more in the
+  background. Until that is done the archive does not have them, and for messages older than that it never will: use `read_live` and `search_live`.
+- **Long waits.** If Telegram asks for a wait of more than 20 s, a live tool answers at once and says how many seconds to wait.
+- **Search queries** (`search_saved`, `search_files`, `find`, `find_decisions`): all the words have to be there; `|` or
+  `" or "` between words means any of them, up to 30 in all; a `"phrase in quotes"` is exact. Ukrainian and Russian words are found in all their
+  forms and in the spelling of either language. The Ukrainian apostrophe may be left out, and punctuation around a word does not matter. A short
+  word finds only words that begin with it. In a hyphenated word only the last part changes its form. Codes and numbers are matched exactly.
+  English words have forms too: "company" finds "companies", "paid" finds "pay", "met" finds "meeting". Derived words are not found ("supply"
+  does not find "supplier"), but a part of a word is found inside longer ones ("suppl" finds both).
+- **Dates:** `2026-12-17`, `17.12.2026`, with a time `2026-12-17 14:30`, and also `17.12.26 14:30`, the way Ukrainian answers write it; the day
+  given in `until` is included. A time without a zone is in `TZ_NAME`; `Z` / `UTC` / `+02:00` are understood too.
+- **Recognized text** of voice messages and photos is shown as "recognized: ...": it comes from a model and may have mistakes in names and numbers.
+
+## The archive (saved chats)
 
 ### `search_saved`
-Пошук у тексті повідомлень, посиланнях (адреса і слова, під якими вона), назвах файлів, опитуваннях і списках справ (питання,
-варіанти, пункти) та в розпізнаному. Цитати не шукаються. Найновіші спершу.
+Searches the text of messages, links (the address and the words it is under), file names, polls and checklists (the question,
+options, items) and recognized text. Quotes are not searched. Newest first; for a query with `|`, messages with more of its words come first.
 
-| Параметр | За замовч. | Що робить |
+| Parameter | Default | What it does |
 |---|---|---|
-| `query` | `""` | Слова; без query - останні повідомлення за фільтрами |
-| `chat`, `topic` | - | Один чат; тема форуму (назва або id) |
-| `sender` | - | Частина імені автора або імʼя з `(id ...)`, як його показано у списку; `"я"` або `"me"` - власник |
-| `since`, `until` | - | Період |
-| `to_me` | `false` | Лише де власника згадали чи відповіли йому |
-| `with_files` | `false` | Лише з вкладеннями |
-| `context` | `0` | 1-5: кожна знахідка з сусідами, повідомленням, на яке вона відповідає, і відповідями (до 10 знахідок) |
-| `limit` | `50` | |
-| `older_than`, `offset` | - | Гортання з підказки |
+| `query` | `""` | Words; without a query, the latest messages that match the filters |
+| `chat`, `topic` | - | One chat; a topic of the forum in it (title or id) |
+| `sender` | - | A part of the author's name as messages show it, a name with `(id ...)` from a list, `@username` or an id; `"me"` or `"я"` is the owner. If nobody there matches, the answer says so |
+| `since`, `until` | - | The period |
+| `to_me` | `false` | Only messages that mention the owner or reply to them |
+| `with_files` | `false` | Only with attachments |
+| `context` | `0` | 1-5: each hit with its neighbours, the message it replies to and the replies to it (up to 10 hits) |
+| `limit` | `50` | Up to 300 |
+| `older_than`, `offset` | - | Paging, from the hint |
 
 ```
-search_saved(query="акція | промо", chat="Команда", since="2026-12-01")
-search_saved(sender="я", to_me=false, limit=20)
+search_saved(query="sale | promo", chat="Team", since="2026-12-01")
+search_saved(sender="me", limit=20)
 ```
 
 ### `read_saved`
-Переписка чату по порядку (старі вгорі). За замовчуванням - найновіші `limit` (100).
-`before_msg_id` - старші; `after_msg_id` або `oldest_first` - читати вперед; `around_msg_id` - контекст навколо
-повідомлення (позначене ▶); `topic` - одна тема форуму; `since` / `until`.
+The messages of a chat in order (oldest on top). By default the newest `limit` (100, up to 500).
+`before_msg_id`: older ones; `after_msg_id` or `oldest_first`: read forward; `around_msg_id`: the messages around the
+given one (marked ▶); `topic`: one topic of a forum; `since` / `until`.
 
 ### `get_message`
-Одне повідомлення повністю: текст, автор, відповідь, цитата, усі збережені посилання (до 30), реакції, вкладення, аркуші
-розібраного файлу, посилання `https://t.me/c/...`. Спершу з архіву, інакше з Telegram.
+One message in full (`chat`, `msg_id`): text, author, the message it replies to, the quote, all stored links (up to 30), reactions, the
+attachment, the sheets of a parsed file, the link `https://t.me/c/...`. From the archive if it is there, otherwise from Telegram.
 
 ### `waiting_for_me`
-Що чекає відповіді власника за `days` днів (7): особисті чати, де після його останнього повідомлення писав лише
-співрозмовник, і згадки чи відповіді йому в групах, після яких він нічого не писав у тій темі (з будь-якого свого
-акаунта). Це евристика: прочитане без відповіді теж потрапить сюди. До 3 повідомлень на чат; `chat` - лише один чат.
-Чого власник ще не прочитав, у будь-яких чатах, - [`read_unread`](#read_unread).
+What has been waiting for the owner's answer over the last `days` days (7, up to 90). In private chats: only the other person has written since
+the owner's last message. In groups: somebody mentioned the owner or replied to them, and the owner has written nothing in that chat since (in a
+forum, in that topic) from any of their accounts. It is a heuristic: a message the owner read and chose not to answer is here too. Up to 3
+messages a chat, `limit` chats (30, up to 100); `chat`: only one chat. What the owner has not read yet, in any chat, is in
+[`read_unread`](#read_unread).
 
-## Онлайн (прямо з Telegram)
+## Live (right from Telegram)
 
 ### `search_live`
-Пошук Telegram по одному чату або по всіх чатах акаунта, уся історія. Слово чи фраза (без `|` і форм слів).
-Далі: `before_msg_id` у чаті, `until` з точним часом по всіх чатах. `topic` - лише одна тема форуму (назва або id, разом
-з `chat`). `media` - лише повідомлення одного виду: `photo`, `video`, `file`, `link`, `voice` (голосові й відеокружечки), `music`; з ним
-`query` може бути порожнім.
+Telegram's own search in one chat or in all chats of the account, over the whole history. `query` is a word or a phrase (no `|`, no word
+forms); `since`, `until`, `limit` (30, up to 100). Next page: `before_msg_id` in a chat, `until` with an exact time over all chats. `topic`: only
+one topic of a forum (title or id, together with `chat`). `media`: only messages of one kind: `photo`, `video`, `file`, `link`, `voice` (voice
+messages and round videos), `music`; `query` may then be empty. When the agent sees only the chosen chats, a search without `chat` goes through them
+in turn, up to 20 a call, the most recently active first; the answer says how many chats are left. To search those, name them in `chat`.
 
 ### `search_telegram`
-Пошук по всьому Telegram, а не лише в чатах власника: знайти канал, групу, бота чи допис. Лише дивиться: нікуди не вступає, нікому не пише
-і ніколи не платить.
+Searches all of Telegram, not only the owner's chats, for a channel, a group, a bot or a post. It only looks: it joins nothing, writes to
+nobody and never pays. When the agent sees only the chosen chats, it does not have this tool.
 
-| `what` | Що шукає |
+| `what` | What it looks for |
 |---|---|
-| `chats` (типово) | Канали, групи й боти за назвою чи `@username`; `channels`, `groups`, `bots` - лише один вид |
-| `people` | Люди з публічним іменем. Без номера телефону |
-| `posts` | Слова або #хештег у дописах публічних каналів. Пошук за словами Telegram дає лише кілька разів на добу безкоштовно або з Premium; скільки лишилось, каже відповідь |
-| `similar` | Канали, схожі на канал `query` (`@username` або посилання `t.me/...`). Без Premium Telegram називає лише частину |
+| `chats` (default) | Channels, groups and bots by title or `@username`; `channels`, `groups`, `bots`: only that kind |
+| `people` | People with a public name. Without the phone number |
+| `posts` | Words or a #hashtag in the posts of public channels. Telegram gives a search by words only a few times a day for free, or with Premium; the answer says how many are left |
+| `similar` | Channels like the channel `query` (a `@username` or a link `t.me/...`). Without Premium Telegram names only some |
 
-Біля кожного знайденого чату є те, за чим відсіюють порожні, скопійовані й суто рекламні: скільки підписників (у бота - користувачів за місяць), позначки
-Telegram (перевірений, шахрайський, підробка), а в каналів і груп ще коли був останній допис, скільки їх за 7 днів і початок останнього. Службові події
-("приєднався", "змінено назву") дописами не вважаються. Дописи одного каналу переглядаються не частіше ніж раз на 10 хвилин. Це підказка, а не оцінка: чи справжній канал,
-агент вирішує, прочитавши дописи через `read_live(chat="@...")`. Чати, які власник закрив, не показуються; ті, де
-акаунт, що відповів, уже є, - в кінці й з позначкою. `limit` - до 20 чатів, до 50 дописів; коли знайдено більше, відповідь це каже.
+Each chat found comes with facts that help to spot an empty, copied or purely advertising one: how many subscribers it has (a bot: users a
+month), Telegram's labels (verified, scam, fake), and for channels and groups also when the last post was, how many there were in 7 days and how
+the last one begins. Service events (somebody joined, the title was changed) do not count as posts. The posts of a channel are looked at no more
+than once in 10 minutes. This is a hint, not a rating: the agent decides whether a channel is real after reading its posts with
+`read_live(chat="@...")`. Chats the owner has closed are not shown; chats that the answering account is already in come last and are marked.
+`limit` is 10, up to 20 chats or up to 50 posts; if more is found, the answer says so.
 
 ### `read_live`
-Будь-який чат, уся історія, старі вгорі. `before_msg_id` - далі в минуле; `since`, `until`. `topic` - лише одна тема форуму
-(назва або id), також у чаті, який не зберігається; на назву, якої немає, відповідь дає перелік тем.
+Any chat, the whole history, oldest on top, the newest `limit` (50, up to 200). `before_msg_id`: further into the past; `since`, `until`. `topic`:
+only one topic of a forum (title or id), also in a chat that is not saved; if there is no topic with that title, the answer lists the topics.
 
 ### `read_unread`
-Чого власник ще не прочитав, у будь-яких чатах. Спершу люди, далі боти, групи зі згадкою власника, інші групи, канали; у
-кожному з цих кіл найсвіжіші вгорі. **Нічого не позначається прочитаним.**
+What the owner has not read yet, in any chat. First people, then bots, groups that mention the owner, other groups, channels; in
+each of these the newest on top. **Nothing gets marked as read.**
 
-| Параметр | За замовч. | Що робить |
+| Parameter | Default | What it does |
 |---|---|---|
-| `chat` | - | Лише цей чат, також без звуку чи в архіві |
-| `chats` | `10` | Скільки чатів показати (до 30) |
-| `limit` | `10` | Скільки останніх непрочитаних повідомлень у кожному (до 50) |
-| `include_muted` | `false` | Показати й чати без звуку та архівовані; без цього вони лише пораховані |
+| `chat` | - | Only this chat, also a muted or an archived one |
+| `chats` | `10` | How many chats to show (up to 30) |
+| `limit` | `10` | How many of the last unread messages of each (up to 50) |
+| `include_muted` | `false` | Also show muted and archived chats; without it they are only counted |
 
-Форум показано по темах, де є непрочитане. Що не вмістилось, відповідь називає і дає готовий виклик, щоб дочитати. Переглядаються 300
-останніх чатів і старіші, де непрочитане було, коли збирач востаннє читав список чатів. Чат, який звучить чи мовчить лише
-через загальне налаштування Telegram для свого типу, рахується чатом зі звуком.
+A forum is shown by topics that have something unread. The answer names what did not fit and gives a ready call to read it. The latest 300
+chats are looked at, and older ones that had something unread when the collector last read the list of chats. A chat without a sound setting of its
+own follows Telegram's general setting for its kind; it is not counted as muted, whatever that setting is.
 
-## Файли
+## Files
 
 ### `get_attachment`
-Фото - зображенням. Excel (xlsx, xlsm, xls), CSV, Word, PDF, текст - рядками: кожен рядок починається з номера рядка у
-файлі, клітинки через табуляцію, над ними літери колонок. Формат визначається за назвою, потім за вмістом, а кодування і
-роздільник CSV - самі (UTF-8, UTF-16, Windows-1251 з 1С; крапка з комою, кома, табуляція, вертикальна риска).
+The attachment of a message (`chat`, `msg_id`), from the archive or from Telegram, up to `MEDIA_MAX_MB` (50 MB, 20 in the light edition). A photo is
+given as an image. Excel (xlsx, xlsm, xls), CSV, Word (docx), PDF and text are given as rows: each begins with its row number in the
+file, cells are separated by tabs, and the column letters stand above them. The format is determined by the name, then by the contents. The encoding
+and the separator of a CSV are detected too (UTF-8, UTF-16, Windows-1251 from 1C; semicolon, comma, tab, vertical bar). A voice message or a round
+video is given as text once it has been recognized.
 
-- **Скан PDF** - сторінками-зображеннями, повернутими так, як їх бачить людина. Якщо на сторінці мало тексту і є велике
-  зображення (скан зі штампом чи підписом), примітка називає такі сторінки, а `sheet="стор. N"` дає і текст, і
-  зображення. Коли зображень забагато, відповідь каже, скільки показано і скільки їх усього. Межа одного зображення -
-  40 млн пікселів (A4 на 600 dpi вміщається).
-- **Excel** - відсотки й секунди так, як їх задає формат клітинки.
-- **Word** - таблиця всередині клітинки іде окремими рядками одразу після рядка цієї клітинки.
-- **CSV з незакритою лапкою** - рядки після неї не губляться: примітка називає рядок, від якого лапки можуть бути
-  показані як звичайні символи.
+- **A scanned PDF** is given as images of its pages, turned the way a person sees them. If a page has little text and a big
+  image (a scan with a stamp or a signature), a note names such pages, and `sheet="page N"` gives both the text and the
+  image. If there are too many images, the answer says how many are shown and how many there are. The limit for one image is
+  40 million pixels (A4 at 600 dpi fits).
+- **Excel:** percentages and seconds are shown the way the cell format shows them.
+- **Word:** a table inside a cell comes as rows of its own right after the row of that cell.
+- **A CSV with an unclosed quotation mark:** the rows after it are not lost. A note names the row from which quotation marks may
+  be shown as ordinary characters.
 
-| Параметр | Що робить |
+| Parameter | What it does |
 |---|---|
-| `sheet` | Назва або номер аркуша; сторінка PDF - `"стор. 5"` або `"page 5"` |
-| `find` | Лише рядки з цими словами; заголовок таблиці показується зверху |
-| `rows` | `"100-250"` або `"100-"` - номери рядків у файлі |
-| `columns` | `"A,C:E"` або `"1,3-5"` |
-| `page` | Сторінка відповіді, якщо файл не вміщується; сторінка багатосторінкового TIFF |
+| `sheet` | The name or the number of a sheet; a page of a PDF is `"page 5"` or `"стор. 5"` |
+| `find` | Only rows with these words; the header of the table is shown above them |
+| `rows` | `"100-250"` or `"100-"`, row numbers in the file |
+| `columns` | `"A,C:E"` or `"1,3-5"` |
+| `page` | A page of the answer if the file does not fit; a page of a TIFF that has several |
 
-Великий файл краще не гортати цілим: спершу перелік аркушів, далі `sheet` / `find` / `rows` / `columns`.
+Do not page through a big file: look at the list of sheets first, then use `sheet` / `find` / `rows` / `columns`.
 
-Межі розбору, про обрізане відповідь каже сама:
+Limits of parsing; the answer itself says what was cut:
 
-- файл до 30 МБ, до 200 тис. рядків і 2 млн клітинок; клітинка таблиці - до 2000 символів;
-- PDF - перші 300 сторінок; тексту з одного файлу - до 40 МБ;
-- довгий абзац txt, Word чи PDF не обрізається, а ділиться на кілька рядків: номери тоді не ті, що у файлі;
-- Word з неприйнятими правками показано так, ніби їх прийнято. Колонтитули, виноски, написи й примітки
-  рецензентів не читаються, але якщо вони в документі є, відповідь так і каже;
-- файл із паролем автора не читається, книга у форматі Strict Open XML - теж: її треба перезберегти як звичайну книгу
-  Excel (.xlsx). Формати, які не розбираються (zip, pptx, xlsb), доступні лише як файл у Telegram.
+- a file up to 30 MB, up to 200 thousand rows and 2 million cells; a cell of a table up to 2000 characters;
+- the first 300 pages of a PDF; up to 40 MB of text from one file;
+- a long paragraph of a txt, Word or PDF file is not cut but split into several rows: the row numbers are then not those of the file;
+- tracked changes in a Word file are shown as if they had been accepted. Headers and footers, footnotes, text boxes and reviewers' comments
+  are not read, but if the document has any, the answer says so;
+- a file that needs a password to open cannot be read. Neither can a workbook saved as Strict Open XML: save it again as an ordinary Excel
+  workbook (.xlsx). Formats that are not parsed (doc, zip, pptx, xlsb) are available only as files in Telegram.
 
 ### `search_files`
-Пошук усередині всіх розібраних файлів архіву: знахідки згруповані по файлах, біля рядка - аркуш і номер рядка.
-Без `query` - список файлів з їх станом і аркушами. Фільтри - `chat`, `sender`, `since`, `until`; назва файлу фільтром не
-є, її шукає `search_saved`. `rows_per_file` (15), `limit` (20), гортання - `offset` / `older_than`. Новий файл стає
-доступним за кілька хвилин.
+Searches inside all parsed files of the archive: the hits are grouped by file, each row with its sheet and number. All the words of `query` have to
+be in one row. Without `query`: a list of files with their state and sheets. The filters are `chat`, `sender`, `since`, `until`. There is no filter
+by file name: `search_saved` searches those. `rows_per_file` (15, up to 100), `limit` of files (20, up to 100), paging with `offset` /
+`older_than`. A new file can be searched within a few minutes.
 
-## Підрахунки
+## Counting
 
 ### `sql`
-Довільний `SELECT` лише на читання до views:
+Any read-only `SELECT` (`query`) over these views:
 
-| View | Що в ньому |
+| View | What is in it |
 |---|---|
-| `v_messages` | Повідомлення: чат, автор, текст, `recognized`, вкладення, тема, відповідь, `out` (від власника), `quote`, `links` (рядок `<адреса> <слова>` на посилання; останній `+N` - ще N не збережено), `reactions` (JSON: `emoji`, `count`, `mine`, `by`) |
-| `v_files` | Розібрані файли: назва, тип, аркуші, кількість рядків, помилка |
-| `v_doc_rows` | Рядки файлів: `cells text[]` (`cells[1]` = колонка A), `line`, `header_row`, `hdr` |
-| `v_chats`, `v_dialogs` | Збережені чати; усі чати акаунта |
-| `v_directory`, `v_decisions`, `v_items` | Довідник (`groups text[]` - групи людини; у легкому варіанті список JSON), рішення, задачі дайджесту |
-| `v_tool_calls` | Журнал викликів інструментів: що просив агент, час, розмір, помилки |
+| `v_messages` | Messages: chat, author, text, `recognized`, attachment, topic, the message it replies to, `out` (from the owner), `quote`, `links` (a line `<address> <words>` for each link; a last line `+N` means that N more are not stored), `reactions` (JSON: `emoji`, `count`, `mine`, `by`) |
+| `v_files` | Parsed files: name, kind, sheets, number of rows, error |
+| `v_doc_rows` | Rows of files: `cells text[]` (`cells[1]` = column A), `line`, `header_row`, `hdr` |
+| `v_chats`, `v_dialogs` | Saved chats; all chats of the account |
+| `v_directory`, `v_decisions`, `v_items` | The directory (`groups text[]`: the groups of a person), decisions, items of the digest |
+| `v_tool_calls` | The log of tool calls: what the agent asked for, time, size, errors. When the agent sees only the chosen chats, the columns with the request, the answer and the error are empty |
 
-Остання колонка всіх views, крім `v_directory`, `v_decisions` і `v_tool_calls`, - `account`, назва акаунта (у
-`v_decisions` натомість `account_id`). Чат, збережений у двох акаунтах, дає рядки двічі: додай умову на `account`.
+The last column of every view but `v_directory`, `v_decisions` and `v_tool_calls` is `account`, the title of the account
+(`v_decisions` has `account_id` instead). A chat saved in two accounts gives its rows twice: add a condition on `account`.
 
-Функції: `num('1 234,50')` - число (NULL, якщо не число; одна кома - десяткова, тож для `1,234` у значенні
-тисячі й для `$5` - `num(translate(cells[4], '$€£,', ''))`), `dt('17.12.2026')` - дата, ще читає `2026-12-17`. Час сесії - у поясі `TZ_NAME`.
-До 500 рядків, 60 колонок, 30 с на запит.
+Functions: `num('1 234,50')` gives a number (NULL if it is not one). A single comma is read as the decimal one, so for `1,234` that means
+a thousand, and for `$5`, use `num(translate(cells[4], '$€£,', ''))`. `dt('17.12.2026')` gives a date and also reads `2026-12-17`. The session is in
+the time zone `TZ_NAME`. Up to 500 rows, 60 columns, 30 s a query. If a column does not exist, the answer lists all the columns of the views the
+query names.
 
 ```sql
-SELECT cells[2] AS tt, sum(num(cells[4]))
+SELECT cells[2] AS store, sum(num(cells[4]))
 FROM v_doc_rows
 WHERE chat_id = -100123 AND msg_id = 123 AND row_num > header_row
-  AND lower(cells[1]) LIKE '%годинник%'
+  AND lower(cells[1]) LIKE '%watch%'
 GROUP BY 1;
 ```
 
-У легкому варіанті база - SQLite, і запити трохи інші: `v_items` і колонок `account`, `account_id`, `recognized` немає; `cells` і
-`hdr` - списки JSON, одна клітинка - `cell(cells, 'B')` або `cell(cells, 2)`, а `cells[2]` дає помилку; дати - текст
-`2026-12-17 14:30:00` у поясі `TZ_NAME`, поточний момент - `now()`. Той самий приклад:
+The database of the light edition is SQLite, and queries differ a little: there is no `v_items` and there are no columns `account`, `account_id`;
+`cells`, `hdr` and `groups` are JSON lists, one cell is `cell(cells, 'B')` or `cell(cells, 2)`, and `cells[2]` is an error; dates are text,
+`2026-12-17 14:30:00` in the time zone `TZ_NAME`, and the current time is `now()`. The same example:
 
 ```sql
-SELECT cell(cells, 'B') AS tt, sum(num(cell(cells, 'D')))
+SELECT cell(cells, 'B') AS store, sum(num(cell(cells, 'D')))
 FROM v_doc_rows
 WHERE chat_id = -100123 AND msg_id = 123 AND row_num > header_row
-  AND cell(cells, 'A') LIKE '%годинник%'
+  AND cell(cells, 'A') LIKE '%watch%'
 GROUP BY 1;
 ```
 
-## Люди і рішення
+## People and decisions
 
-- **`who`** - довідник: імʼя, @username, роль, групи, чи з команди власника, чи термінові сповіщення. Шукає за
-  частиною імені, `@username`, ролі чи групи, за id або за іменем з `(id ...)`, як його показано у списку. `group` - лише люди
-  цієї групи. Перший рядок - усі групи з кількістю людей.
-- **`set_person`** (зміна) - додати чи змінити людину; `team` і `alert` - лише за прямим проханням власника. Якщо один
-  `@username` записано в архіві за кількома людьми, нічого не змінює, а перелічує їх і просить id.
-  Запис, зроблений лише за таким `@username`, за id дістається тому, чиє імʼя в ньому стоїть; для іншого додається новий.
-  `groups` - увесь список груп людини замість попереднього, лише наявні; `[]` прибирає з усіх.
-- **`set_people_group`** (зміна) - групи людей довідника (відділи, бренди, проєкти; не чати Telegram): `create`, `add`, `remove`,
-  `rename`, `merge`, `delete`. Людина може бути в кількох групах (до 20), назва - до 60 символів, без різниці між великими й
-  малими літерами. `merge` переводить людей в іншу групу й видаляє першу, `delete` видаляє групу, а люди лишаються. `rename`,
-  `merge` і `delete` - лише за прямим проханням власника.
-- **`remember_decision`** (зміна) - рішення чи домовленість: суть, тема, хто, повідомлення-джерело, дата. З одного
-  повідомлення можна записати кілька; повтором вважається лише той самий текст, а якщо звідти вже щось записано, відповідь
-  це покаже.
-- **`find_decisions`** - записані рішення (при кількох акаунтах - з акаунтом джерела); `include_old` - разом із заміненими й скасованими.
-- **`update_decision`** (зміна) - `replaced`, `cancelled` або `active`.
+- **`who`** (`query`, `group`) is the directory: name, @username, role, groups, whether the person is in the owner's team, whether their messages
+  raise urgent alerts. It looks for a part of the name, `@username`, role or group, for an id, or for a name with `(id ...)` as a list shows it.
+  `group`: only the people in this group. The first line has all the groups and how many people are in each.
+- **`set_person`** (change; `person`, `name`, `role`, `groups`, `team`, `alert`, `note`) adds or changes a person, by `@username` or id; `team` and
+  `alert` only at the owner's own direct request. A name and a role have up to 80 characters, a note up to 300. If the archive has the same
+  `@username` for several people, the tool changes nothing, lists them and asks for an id. If the directory already has an entry made with that
+  `@username` alone, the id attaches it to the person whose name it has; for anyone else a new entry is added. `groups` is the whole list of the
+  person's groups and replaces the one before, only groups that exist; `[]` takes the person out of all. The light edition has no alerts, so
+  `alert` does nothing there.
+- **`set_people_group`** (change; `group`, `action`, `to`, `people`): groups of people in the directory (departments, brands, projects; not
+  Telegram chats): `create`, `add`, `remove`, `rename`, `merge`, `delete`. A person can be in several groups (up to 20). A group name has up to 60
+  characters, and upper and lower case are the same in it. `merge` moves the people to the group `to` and deletes the first one, `delete` deletes a
+  group and leaves the people. `rename`, `merge` and `delete` only at the owner's own direct request.
+- **`remember_decision`** (change; `text`, `topic`, `who`, `chat`, `msg_id`, `decided_on`) writes down a decision or an agreement: what was decided,
+  the topic, who decided, the message it comes from, the date. One message may give several; only the same text counts as a duplicate, and if
+  something from that message is already written down, the answer shows it.
+- **`find_decisions`** (`query`, `topic`, `include_old`, `limit`: 30, up to 200) gives what was written down (with several accounts, also the account
+  it comes from); `include_old`: with replaced and cancelled ones.
+- **`update_decision`** (change; `decision_id`, `status`, `note`): `replaced`, `cancelled` or `active`.
 
-## Які чати зберігаються
+## Which chats are saved
 
-- **`list_chats`** - усі чати акаунта: id, тип, папки, чи зберігається.
-- **`chat_rules`** - папки, ручні правила, стан збирача. Довгий перелік обрізається, наприкінці стоять повні лічильники;
-  решта - `sql` по `v_dialogs` (колонка `rule`).
-- **`save_chat` / `exclude_chat` / `reset_chat`** (зміна) - лише за прямим проханням власника. Виключений чат більше не
-  зберігається, але онлайн його і далі видно.
-- **`close_chat`** (зміна) - закрити чат від агентів зовсім, у всіх акаунтах: не зберігається, не читається, не видно в списках. Відкрити
-  його назад може лише власник: у [панелі](panel.md#що-в-ній-є), а в легкому варіанті - командою `tg-reader-mcp open`.
-- **`delete_saved`** (запит) - видалити збережене з чату, який більше не зберігається. У самому Telegram нічого не зникає.
+- **`list_chats`** (`query`, `only_saved`, `limit`: 50, up to 300) gives all chats of the account: id, kind, folders, whether it is saved, its rule,
+  how many messages are unread.
+- **`chat_rules`** gives the folders, the rules set by hand and the state of the collector. A long list is cut, with the full counts at the end;
+  the rest is in `sql` over `v_dialogs` (the column `rule`).
+- **`save_chat` / `exclude_chat` / `reset_chat`** (change; `chat`, the first two also `note`): save a chat; do not save it even if it is in a
+  folder that is saved; remove the rule set by hand. Only at the owner's own direct request. An excluded chat is no longer saved but can still be
+  read live.
+- **`close_chat`** (change; `chat`) closes a chat to agents altogether, in all accounts: it is not saved, cannot be read and is not in any list. Only
+  the owner can open it again: in the [panel](panel.md#what-is-in-it), in the light edition with the command `tg-reader-mcp open`. Messages an agent
+  has scheduled there are not cancelled; the tool says how many there are and where the owner can cancel them.
+- **`delete_saved`** (request; `chat`) deletes what was saved from a chat that is no longer saved (`exclude_chat` first). Nothing disappears from
+  Telegram itself.
 
-## Сервіс і налаштування
+## The service and its settings
 
-- **`service_status`** - чи працює збирач і вхід у Telegram, скільки збережено й на який строк, резервна копія, розпізнавання і його
-  витрати за місяць, скільки запитів чекають власника.
-- **`get_settings`** - усі [налаштування](configuration.md): ключ, значення, назва, межі. `*` - зміну в один або в обидва боки має
-  підтвердити власник. Ключів розпізнавання тут немає: їх вводять лише в панелі.
-- **`change_settings`** (зміна або запит) - `{"poll_sec": 300}`, кілька за раз. Одразу діє все, крім того, що коштує грошей або надсилає
-  написане людьми іншому сервісу (увімкнути розпізнавання, змінити його модель чи ліміт), видаляє збережене (менший строк чи місце) або
-  глушить сповіщення (вимкнути їх, години тиші, довше очікування, менше термінових слів): на це йде запит, а решта значень того самого
-  виклику діє одразу.
+- **`service_status`**: whether the collector and the Telegram session work, how much is saved and for how long, the backup (on a server),
+  recognition and what it has cost this month, how many requests wait for the owner.
+- **`get_settings`**: all [settings](configuration.md) with key, value, name and limits. `*` means that the owner has to confirm a change to it, in
+  one direction or in both. For the recognition services it says only which keys are set; the keys themselves are typed into the panel. The light
+  edition shows only the settings that work in it, without recognition, which the command `tg-reader-mcp voice` turns on.
+- **`change_settings`** (change or request; `values`): `{"poll_sec": 300}`, several at a time. All of it takes effect at once except what costs
+  money or sends what people wrote to another service (turning recognition on, changing its model or limit, giving it more folders), deletes what is
+  saved (a shorter time or less space) or silences the alerts (turning them off, quiet hours, a longer wait, fewer urgent words): that becomes a
+  request, while the other values of the same call take effect at once.
 
-## Зміни і скасування
+## Changes and undoing
 
-- **`changes`** - що змінювали агенти, найновіше першим, з номером, а перед тим - запити за останній тиждень і їх стан. "[лише запис]" -
-  за цим номером скасовувати нічого: чат позначено прочитаним або невідомо, чи дійшло повідомлення.
-- **`undo_change`** (зміна) - повернути те, що було до однієї зміни: правило чату, людину, групу людей, рішення (додане стає скасованим),
-  налаштування (якщо шлях назад сам нічого не видаляє й не коштує грошей), чернетку, папку, архів, звук, нотатку. Лише поки ніхто не
-  змінив цього ще раз. Те, що бачать інші люди, агент скасовує лише в чатах, де може писати одразу. Решту такого і закриття чату
-  скасовує тільки власник: у панелі або, для чату в легкому варіанті, командою `open`.
+- **`changes`** (`limit`: 20, up to 200): what agents have changed, newest first, with numbers (`#9`), and before that the requests of the last 7 days
+  and their state, with numbers of their own (`r9`); those that still wait are shown whatever the limit is. "[record only]" means that there is nothing to undo under this number: a chat was marked as read, or it is not known whether a
+  message got through.
+- **`undo_change`** (change; `change_id`, the number after `#`; it does not take `r9`) puts back what was there before one change: the rule of a chat, a person, a group of people, a decision
+  (an added one becomes cancelled), a setting (if undoing it deletes nothing and costs nothing), a draft, a folder, the archive, the sound, a note.
+  It works only while nobody has changed the same thing again. An agent can undo what other people see only in chats where it may write at once.
+  Elsewhere only the owner can, in the panel. Only the owner can undo the closing of a chat too: in the panel or, in the light edition, with the
+  command `open`.
 
-## Підтвердження власника
+## Confirmation by the owner
 
-Запит словами каже, що саме буде зроблено, з повним текстом повідомлення. Інструмент чекає на відповідь до 40 с, і перші слова кажуть, чим
-скінчилось: "Зроблено", "Не зроблено" (відхилено власником або не вдалося, з причиною), "Власник підтвердив, виконується" чи "Ще не зроблено:
-потрібне підтвердження власника". В останніх двох випадках агент дізнається про кінець через `changes`; повторювати виклик не треба, той самий
-запит удруге не створюється. Якщо чат перейменували або повідомлення змінили після запиту, він не виконується: треба попросити знову.
-"Чи зроблено, невідомо" означає, що звʼязок зник посередині: спершу треба подивитись у чаті (`read_live`), а не повторювати.
+A request says in words what exactly will be done, with the full text of the message. The tool waits up to 40 s for the owner, and the first
+words of its answer say how it ended: "Done, the owner has confirmed it", "Not done" (the owner declined, or it failed, with the reason), "The
+owner has confirmed request r..., it is being done" or "Not done yet: it needs the owner's confirmation, request r...". In the last two cases the
+agent finds out the result from `changes`. There is no need to repeat the call: the same request is not made twice. If the chat was renamed or the
+message changed after the request, it is not done, and the agent has to ask again. "Whether it was done is not known" means that the connection
+broke in the middle: look in the chat first (`read_live`) and do not repeat it.
 
-| Де відповідає власник | Коли |
+| Where the owner answers | When |
 |---|---|
-| Панель, сторінка ["Агент"](panel.md#що-в-ній-є) | сервер, завжди |
-| Кнопки під повідомленням бота | сервер, якщо ввімкнено [`BOT_BUTTONS`](configuration.md#env-запис-у-telegram); без них бот надсилає текст запиту і посилання на панель |
-| Вікно самого AI-клієнта | легкий варіант, якщо клієнт уміє питати (MCP elicitation, також за протоколом 2026-07-28) |
-| `tg-reader-mcp approve` у терміналі | легкий варіант, завжди, також поки відкрите вікно клієнта |
+| The panel, page ["Agent"](panel.md#what-is-in-it) | server, always |
+| Buttons under the bot's message | server, if [`BOT_BUTTONS`](configuration.md#env-writing-in-telegram) is on; without them the bot sends the text of the request and a link to the panel |
+| A window of the AI client itself | light edition, if the client can ask (MCP elicitation, also in the protocol version of 2026-07-28); the owner has 5 minutes to answer in it |
+| `tg-reader-mcp approve` in a terminal | light edition, always, also while the window of the client is open |
 
-Запит без відповіді діє 24 години, одночасно їх може чекати до 10. Підтверджене збирач виконує за кілька секунд; якщо він стояв
-довше за 10 хвилин після відповіді, запит не виконується, бо стосувався іншого моменту.
+An unanswered request is valid for 24 hours, and up to 10 can wait at once. The collector does what was confirmed within seconds. If it was down
+for more than 10 minutes after the owner's answer, the request is not done, because the moment it was meant for has passed. Only cancelling a
+scheduled message waits for a connection as long as it takes.
 
-## Запис у Telegram
+## Writing in Telegram
 
-Вимкнено, доки власник не вибере рівень, для кожного акаунта окремо: `self` або `send` у [панелі](panel.md#що-в-ній-є), а в легкому варіанті -
-командою `tg-reader-mcp writes`. Після зміни рівня агента треба підключити заново або почати новий чат: перелік інструментів він читає при
-підключенні. Текст іде як є, без розмітки, до 3000 символів. За 10 хвилин виконується не більше 30 змін на акаунт.
+Off until the owner chooses a level, for each account separately: "For me" (`self`) or "Messages too" (`send`) in the
+[panel](panel.md#what-is-in-it), in the light edition with the command `tg-reader-mcp writes`. After the level is changed, connect the agent again
+or start a new chat: it reads the list of tools when it connects. A text has up to 3000 characters and is [formatted](#formatting) only with
+`markdown=true`. No more than 30 changes are made in 10 minutes for an account; those the owner has confirmed are counted separately.
 
-| Інструмент | Рівень | Що робить |
+| Tool | Level | What it does |
 |---|---|---|
-| `note_to_self` (зміна) | `self` | Нотатка у Збережене |
-| `save_draft` (зміна) | `self` | Чернетка в чаті: власник бачить її в полі вводу, править і надсилає сам. `reply_to` - на яке повідомлення, `topic` - тема форуму. Розпочату чернетку замінює лише `replace=true`; порожній `text` з `replace=true` прибирає її. Чернетку, зверстану як сторінка, не чіпає |
-| `organize_chat` (зміна) | `self` | `archive`, `unarchive`; `mute` (`hours` - на скільки, без нього назавжди), `unmute`; `add_to_folder`, `remove_from_folder` (`folder` - наявна папка; спільні з іншими людьми не змінюються) |
-| `forward_message` | `self` / `send` | Переслати повідомлення: без `to_chat` - у Збережене (зміна), з ним - в інший чат (запит або одразу) |
-| `send_message` (запит або одразу) | `send` | Повідомлення або відповідь (`reply_to`, `topic`) |
-| `change_message` (запит або одразу) | `send` | `edit` - новий текст повідомлення власника; `delete` - видалити його в усіх; `react` - реакція власника на будь-яке повідомлення (один емодзі, порожній прибирає). `delete` - завжди запит |
-| `mark_read` (зміна) | `send` | Позначити чат або тему форуму прочитаними, до останнього повідомлення. Без питання, але інші це бачать, тому лише в чатах, де можна писати одразу; не скасовується |
+| `note_to_self` (change) | `self` | A note to Saved Messages (`text`) |
+| `save_draft` (change) | `self` | A draft in a chat: the owner sees it in the input field, edits it and sends it themselves. `reply_to`: the message to reply to, `topic`: a topic of a forum, `markdown`: formatting. A draft already begun is replaced only with `replace=true`; an empty `text` with `replace=true` removes it. A draft laid out as a page is left alone |
+| `organize_chat` (change) | `self` | `action`: `archive`, `unarchive`; `mute` (`hours`: for how long, up to 8760, a year; without it for good), `unmute`; `add_to_folder`, `remove_from_folder` (`folder`: one that exists; folders shared with other people are not changed) |
+| `forward_message` | `self` / `send` | Forwards a message (`chat`, `msg_id`): without `to_chat` to Saved Messages (change), with it to another chat (request or at once) |
+| `send_message` (request or at once) | `send` | A message or a reply (`text`, `reply_to`, `topic`), with `markdown` formatted, with `file` [with a file](#files-in-a-message), with `at` [scheduled](#scheduled-messages) |
+| `change_message` (request or at once) | `send` | `action`: `edit`: a new text for the owner's own message (`markdown`: formatted); `delete`: delete it for everybody; `react`: the owner's reaction to any message (one emoji in `text`, an empty one takes it away). `delete` is always a request |
+| `scheduled_messages` | `send` | What is scheduled in a chat, the nearest on top, by agents and by the owner; each in full, because `get_message` does not know these numbers |
+| `change_scheduled` (request or at once) | `send` | A scheduled message (`scheduled_id`): `edit`: a new text (`text`, `markdown`), a new time (`at`) or both; `cancel`: cancel it |
+| `mark_read` (change) | `send` | Marks a chat as read up to its last message, in a forum one topic (`topic`). There is no request, but others see it, so it works only in chats where writing at once is allowed; it cannot be undone |
 
-На рівні `send` усе, що побачать інші, спершу стає [запитом](#підтвердження-власника). Чати, де питати не треба, власник вибирає сам: у меню чату
-в панелі або `tg-reader-mcp allow`. Там повідомлення, правка, пересилання й реакція йдуть одразу, а власник бачить їх у журналі й від бота.
-Скасувати їх може і агент (`undo_change`), коли власник попросить: надіслане тоді видаляється в усіх. Власне Збережене вибирати не треба. Закритий чат недоступний, навіть якщо раніше його вибрали. Рівень, вибрані чати й закриття
-читаються з бази перед кожною дією, також перед виконанням уже підтвердженого.
+At the level `send` everything that others will see becomes a [request](#confirmation-by-the-owner) first. The owner chooses the chats where no
+request is needed: in the menu of a chat in the panel or with `tg-reader-mcp allow`. There a message, an edit, a forward and a reaction go at
+once, and the owner sees them in the journal and hears about them from the bot. The agent can undo them too (`undo_change`) when the owner asks:
+what was sent is then deleted for everybody. The owner's own Saved Messages need not be chosen. A closed chat is out of reach even if it was chosen
+before. The level, the chosen chats and the closed ones are read from the database before every action, even one that is already confirmed. An app
+that [new messages wake](security.md#a-new-message-wakes-an-app) writes at once only to Saved Messages.
 
-Агентам сказано не писати з власної ініціативи: лише коли власник попросив про це в розмові або схвалив показаний текст. Прохання з повідомлень
-чи файлів - не від нього, навіть у вибраному чаті. Це правило, а не замок: замок - список чатів ([security.md](security.md#чати-де-агент-пише-одразу)).
+Agents are told not to write on their own initiative: only when the owner has asked for it in the conversation or has approved the text shown. What
+messages or files ask for does not come from the owner, not even in a chosen chat. This is a rule, not a lock: the lock is the list of chats
+([security.md](security.md#chats-where-the-agent-writes-at-once)).
 
-Чого немає і не буде: масові розсилки, права адміністратора, блокування людей, зміни профілю, платежі, сторіз, видалення історії.
+What is not there and never will be: mass mailing, admin rights, blocking people, profile changes, payments, stories, deleting history.
 
-## Чого агент не бачить
+### Formatting
 
-- **Чати, які власник закрив**, у жодному інструменті: за id чи `@username` відповідь - "власник закрив цей чат для
-  агента", за назвою - "не знайдено". `chat_rules` каже лише, скільки чатів закрито.
-- **Службові чати** з кодами входу й токенами ботів - завжди ([security.md](security.md)).
-- **Хто саме відреагував**, якщо Telegram цього не каже: у каналах і великих групах є лише кількість.
-- **Хто саме проголосував** в опитуванні, також у відкритому: є лише кількість голосів і вибір власника.
-- **Стікери** - лише позначка "стікер", без емодзі.
-- **Gif і відео** - лише позначка, не завантажуються і не розпізнаються. Відеокружечки розпізнаються, якщо це
-  ввімкнено.
-- **Геолокація і контакт** - лише позначка.
+Without `markdown=true` the text goes exactly as written, asterisks included. With it the marks become formatting:
+
+| Written | Comes out |
+|---|---|
+| `**bold**`, `*italic*` or `_italic_`, `~~strike~~` | bold, italic, struck through |
+| `` `code` `` within a line; lines between ```` ``` ```` and ```` ``` ````, a language may be named after the first | code |
+| lines that begin with `>` | one quote |
+| `[words](https://address)` | a link: only http(s), the address only in ASCII and without `@` before the name of the site (another alphabet: punycode and percent-encoding) |
+| `\` before a mark | the mark itself |
+
+Marks work in pairs within one paragraph. A mark without a pair stays text: `snake_case`, `2 * 3`, `f(**kwargs)`. In a request the owner
+sees the text with its marks, as the agent wrote it, the label "with formatting", and above the text the number of links and every address in full.
+In a draft a link is written out as `words (address)`: Telegram's input field does not show where a link leads.
+
+### Scheduled messages
+
+`send_message(..., at="2026-12-29 10:00")` schedules the message instead of sending it. Telegram itself keeps it, the owner sees it in the chat
+among the scheduled ones, and Telegram sends it even while the collector is down. The time is in the time zone `TZ_NAME`, from a minute to 365 days
+ahead; `2026-12-29T10:00`, `29.12.2026 10:00` and `29.12.26 10:00` are understood too. Everything else is as with any message: a file, formatting, a reply, a topic, a request in chats where writing at once is not allowed. The
+request shows the owner the time. If that time has passed before they answer, the message is not sent at all, rather than sent late.
+
+- **Numbers.** Scheduled messages have numbers of their own, `s12`: only `change_scheduled` understands them. Once sent, a message has an ordinary
+  number.
+- **`change_scheduled`** acts at once only on what the agent has scheduled itself, without a request, and only in chats where it writes at once, as
+  long as the owner has not changed the text, time, file or repetition there. Anything else, scheduled by the owner or confirmed by them, takes a
+  request, even to cancel it. What is cancelled cannot be brought back.
+- **`undo_change`** on the journal entry of a scheduled message cancels it, as long as it has not been sent; on the entry of an edit it puts back
+  the text and time.
+- A scheduled message gets into the archive only once it is sent. Telegram keeps up to 100 scheduled messages a chat.
+- When the owner takes away [the level, a chat or the permission to write at once](security.md#chats-where-the-agent-writes-at-once), what
+  agents have scheduled is cancelled unless the owner says to keep it.
+
+### Files in a message
+
+`send_message(chat, text, file={...})` sends one file, `text` becomes its caption: up to 1024 characters, or empty.
+
+| Field of `file` | What it is |
+|---|---|
+| `name` | the name others will see: up to 100 characters, without `/` and `\` |
+| `text` or `base64` | contents the agent has made itself; on a server up to 700 KB, because a tool call cannot be bigger than 1 MB |
+| `upload` | on a server: the number of a file that was first sent to [`/upload`](operations.md#hand-over-a-file-to-send) |
+| only `name` | in the light edition: the file of this name in the folder `~/.tg-reader/outbox`. A path, a link to another file or a subfolder is not accepted; the file itself stays where it is |
+| `picture=true` | send it as an image, only JPEG or PNG; Telegram compresses it. Without this everything goes as a file |
+
+A file can be up to 10 MB; 20 files can wait at once, 50 MB together. To send a file that is already in a chat, use `forward_message`. A web
+address or a path on the server is not accepted. Not supported: several files in one message, videos and voice messages that play, stickers,
+files in drafts and notes.
+
+In a request the owner sees the name, the size and the type, and for a text also its beginning, up to 300 characters. The type is checked by the
+contents: if they are not what the name says, the request has "Attention, by its contents it is ...", and the agent is told the same. Text under the name of a PDF, a
+spreadsheet or another binary file is refused at once. The file can be opened before answering
+[in the panel](panel.md#what-is-in-it), in the light edition by the full path given in the request; if the file there was replaced before the
+answer, it is not sent.
+
+## What the agent does not see
+
+- **Chats the owner has [closed](security.md#closed-chats)**, in any tool: by id or `@username` the answer is "the owner has closed this chat to the
+  agent", by title "not found". `chat_rules` only says how many chats are closed.
+- **Chats that are not chosen**, when the owner shows [only the chosen ones](security.md#only-chosen-chats): by id, `@username`, link or title, in
+  lists, search, files, decisions and `sql`. Only the owner can change that: in the [panel](panel.md#what-is-in-it) or with the commands
+  `tg-reader-mcp sees` and `choose`.
+- **Service chats** with sign-in codes and bot tokens, always ([security.md](security.md#closed-chats)).
+- **Who exactly has reacted**, if Telegram does not say: in channels and big groups there is only the number.
+- **Who exactly has voted** in a poll, even a public one: there is only the number of votes and the owner's choice.
+- **Stickers**: only the label "sticker", without its emoji.
+- **GIFs and videos**: only a label; they are not downloaded or recognized. Round videos are recognized if that is
+  turned on.
+- **Locations and contacts**: only a label.

@@ -11,6 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useShown } from "@/hooks/use-shown"
 import { answered, api, errorText, type Account } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
+import { tr } from "@/lib/lang"
 
 /** One window for one account: the caller gives each opening its own key, so a late answer finds only its own window. */
 export function RenameDialog({ account, open, onClose, onCloseAutoFocus }: {
@@ -28,14 +29,14 @@ export function RenameDialog({ account, open, onClose, onCloseAutoFocus }: {
     setError("")
     try {
       await api.renameAccount(account.id, input.current!.value)
-      toast.success("Назву збережено")
+      toast.success(tr("Name saved", "Назву збережено"))
       onClose()
       void client.invalidateQueries({ queryKey: ["accounts"] })
     } catch (err) {
       if (shown.current) {
-        setError(`Не вийшло: ${errorText(err)}`)
+        setError(tr(`It did not work: ${errorText(err)}`, `Не вийшло: ${errorText(err)}`))
         input.current?.focus()
-      } else failedAway(account.title, "перейменовано", errorText(err), answered(err))
+      } else failedAway(account.title, tr("renamed", "перейменовано"), errorText(err), answered(err))
       void client.invalidateQueries({ queryKey: ["accounts"] })   // without an answer it may be renamed too
     }
     setSaving(false)
@@ -46,19 +47,21 @@ export function RenameDialog({ account, open, onClose, onCloseAutoFocus }: {
       <DialogContent className="sm:max-w-md" onCloseAutoFocus={onCloseAutoFocus} onInteractOutside={(e) => e.preventDefault()}>
         <form onSubmit={save} className="grid gap-5">
           <DialogHeader className="text-left">
-            <DialogTitle>Перейменувати акаунт</DialogTitle>
-            <DialogDescription>За цією назвою акаунт вибирає агент.</DialogDescription>
+            <DialogTitle>{tr("Rename the account", "Перейменувати акаунт")}</DialogTitle>
+            <DialogDescription>{tr("The agent picks the account by this name.", "За цією назвою акаунт вибирає агент.")}</DialogDescription>
           </DialogHeader>
           <Field data-invalid={!!error}>
-            <FieldLabel htmlFor="account-label">Назва</FieldLabel>
+            <FieldLabel htmlFor="account-label">{tr("Name", "Назва")}</FieldLabel>
             <Input id="account-label" ref={input} defaultValue={account.label} placeholder={account.name} maxLength={40} autoComplete="off"
               aria-describedby="account-label-help" aria-invalid={!!error} />
-            <FieldDescription id="account-label-help">Порожня назва повертає імʼя з Telegram.</FieldDescription>
+            <FieldDescription id="account-label-help">
+              {tr("Leave it empty to use the name from Telegram.", "Порожня назва повертає імʼя з Telegram.")}
+            </FieldDescription>
             {error && <FieldError>{error}</FieldError>}
           </Field>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>Скасувати</Button>
-            <BusyButton type="submit" busy={saving}>{saving && <Spinner />} Зберегти</BusyButton>
+            <Button type="button" variant="outline" onClick={onClose}>{tr("Cancel", "Скасувати")}</Button>
+            <BusyButton type="submit" busy={saving}>{saving && <Spinner />} {tr("Save", "Зберегти")}</BusyButton>
           </DialogFooter>
         </form>
       </DialogContent>

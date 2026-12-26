@@ -13,7 +13,7 @@ export function FloatingBar({ label, name, n, busy, keepName, children }: {
 }) {
   return (
     <div role="region" aria-label={label} data-bar="bottom"
-      className="sticky bottom-4 z-10 mx-auto mt-auto flex max-w-full animate-in items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg duration-200 fade-in slide-in-from-bottom-2 max-sm:w-full">
+      className="sticky bottom-4 z-10 mx-auto mt-auto flex max-w-full animate-in items-center gap-1 rounded-xl border bg-popover p-1.5 shadow-lg duration-200 fade-in slide-in-from-bottom-2 max-sm:w-full max-sm:flex-wrap">
       <span role="status" className="flex items-center gap-2 px-2.5 text-sm font-medium whitespace-nowrap tabular-nums max-sm:mr-auto max-sm:px-1.5">
         {busy && <Spinner />}<span className={keepName ? undefined : "max-sm:sr-only"}>{name}</span><span className={keepName ? "-ml-1" : "sm:-ml-1"}>{n}</span>
       </span>

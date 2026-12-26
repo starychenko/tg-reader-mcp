@@ -11,6 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { useShown } from "@/hooks/use-shown"
 import { answered, errorText, type ServiceKey } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
+import { tr } from "@/lib/lang"
 import { keyState } from "./draft"
 
 /** The key stays in its input alone, never in the state, and leaves it as soon as it is saved. As a one-time code, for Chrome
@@ -28,7 +29,7 @@ export function KeyRow({ serviceKey: k, unsaved, onTyped, onSave, onDelete }: {
   const shown = useShown()
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState("")
-  const id = `k-${k.name}`, state = keyState(k), note = error || (unsaved ? "Ключ ще не збережено" : "")
+  const id = `k-${k.name}`, state = keyState(k), note = error || (unsaved ? tr("The key is not saved yet", "Ключ ще не збережено") : "")
 
   async function save(e: FormEvent) {
     e.preventDefault()
@@ -46,11 +47,11 @@ export function KeyRow({ serviceKey: k, unsaved, onTyped, onSave, onDelete }: {
     } catch (err) {
       onTyped(!!field.value.trim())
       if (shown.current) {
-        setError(`Не вийшло: ${errorText(err)}`)
+        setError(tr(`It did not work: ${errorText(err)}`, `Не вийшло: ${errorText(err)}`))
         // pasting again replaces it, unless something is being typed by now: here or in another field
         const at = document.activeElement, left = at && !row.contains(at) && !at.contains(row)
         if (field.value === sent && !left) field.select()
-      } else failedAway(`Ключ ${k.title}`, "збережено", errorText(err), answered(err))
+      } else failedAway(tr(`Key of ${k.title}`, `Ключ ${k.title}`), tr("saved", "збережено"), errorText(err), answered(err))
     }
     setSaving(false)
   }
@@ -61,15 +62,19 @@ export function KeyRow({ serviceKey: k, unsaved, onTyped, onSave, onDelete }: {
         <Label htmlFor={id} className="leading-snug">{k.title}</Label>
         <span id={`${id}-state`} className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           {state ? <><ToneBadge tone={state.tone}>{state.text}</ToneBadge><span className="tabular-nums">...{k.hint}</span></>
-            : <Badge variant="outline" className="text-muted-foreground">ключа немає</Badge>}
+            : <Badge variant="outline" className="text-muted-foreground">{tr("no key", "ключа немає")}</Badge>}
         </span>
       </div>
-      {k.hint != null && <Button type="button" variant="ghost" size="sm" className="-mr-2 self-start text-destructive hover:text-destructive @3xl:mr-0 @3xl:self-center" onClick={onDelete} aria-label={`Видалити ключ: ${k.title}`}>Видалити</Button>}
-      <div className="min-w-0 space-y-2 col-span-2 @3xl:col-span-1 @3xl:col-start-3">
+      {k.hint != null && <Button type="button" variant="ghost" size="sm" className="-mr-2 self-start text-destructive hover:text-destructive @3xl:mr-0 @3xl:self-center" onClick={onDelete}
+        aria-label={tr(`Delete the key: ${k.title}`, `Видалити ключ: ${k.title}`)}>{tr("Delete", "Видалити")}</Button>}
+      {/* as wide as the input with its button: a long error wraps and does not push them aside */}
+      <div className="min-w-0 space-y-2 col-span-2 @3xl:col-span-1 @3xl:col-start-3 @3xl:w-min">
         <div className="flex items-center gap-2">
-          <Input ref={input} id={id} type="password" onChange={(e) => onTyped(!!e.target.value.trim())} autoComplete="one-time-code" spellCheck={false} data-1p-ignore="" data-lpignore="true" placeholder={k.hint == null ? "Встав ключ" : "Новий ключ"}
+          <Input ref={input} id={id} type="password" onChange={(e) => onTyped(!!e.target.value.trim())} autoComplete="one-time-code" spellCheck={false} data-1p-ignore="" data-lpignore="true"
+            placeholder={k.hint == null ? tr("Paste the key", "Встав ключ") : tr("New key", "Новий ключ")}
             aria-invalid={!!error} aria-describedby={`${id}-state${note ? ` ${id}-note` : ""}`} className="w-0 flex-1 @3xl:w-56 @3xl:flex-none" />
-          <BusyButton type="submit" variant="outline" size="sm" className="h-9 touch:h-10" busy={saving} aria-label={`Зберегти ключ: ${k.title}`}>{saving && <Spinner />}Зберегти</BusyButton>
+          <BusyButton type="submit" variant="outline" size="sm" className="h-9 touch:h-10" busy={saving}
+            aria-label={tr(`Save the key: ${k.title}`, `Зберегти ключ: ${k.title}`)}>{saving && <Spinner />}{tr("Save", "Зберегти")}</BusyButton>
         </div>
         {note && <FieldError id={`${id}-note`} className={error ? undefined : "text-warning"}>{note}</FieldError>}
       </div>
