@@ -71,40 +71,34 @@ VIEWS = {
     "v_tool_calls": f"""SELECT id, local(at) AS at, tool, CASE WHEN {_ANY} THEN args END AS args, ms, chars, CASE WHEN {_ANY} THEN head END AS head,
         CASE WHEN {_ANY} THEN tail END AS tail, CASE WHEN {_ANY} THEN error END AS error FROM FILE.tool_calls"""}
 TOLD = ("""Any SELECT, read-only, for counts and summaries. The database is SQLite. Views:
-    v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id,
-    topic: the title of the forum topic, fwd_from, edited_at, out, media_kind, media_size, media_status, media_name,
-    recognized: words of a voice message, links: lines "<address> <words>", quote, reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
-    v_chats, v_dialogs, v_directory (groups: of people, not chats, a JSON list), v_decisions; v_tool_calls: the log of tool calls (at, tool, args,
-    ms, chars, head/tail of the answer, error);
-    files: v_files (chat_id, chat, msg_id, date, sender_name, name, kind, sheets: JSON, rows, cut, notes, error),
-    v_doc_rows (chat_id, chat, msg_id, date, file, sheet_no from 1, sheet, row_num: the row in the file,
-    cells: a JSON list, one cell is cell(cells, 'A') or cell(cells, 1), line: the cells joined with " | ",
-    header_row: the header row (0 if it was not found), hdr: the header, a JSON list too).
-    Cells are text: compare and add them as numbers only through num(cell(cells, 'D')) (NULL if it is not one, for "$5" too;
-    a single comma is the decimal one). num() is a floating-point number: two of them are the same if round(a - b, 2) = 0. So where "1,234" is a thousand, or a currency sign stands in front: num(translate(cell(cells, 'D'), '$€£,', '')). Dates (those of Excel cells
-    are written 17.12.2026): dt(cell(cells, 'B')) reads that and 2026-12-17. Leave out the header (row_num <= header_row)
-    and the rows of totals. Example: SELECT cell(cells, 'B') AS city, sum(num(cell(cells, 'D'))) FROM v_doc_rows
-    WHERE chat_id = -100123 AND msg_id = 123 AND row_num > header_row AND cell(cells, 'A') LIKE '%watch%'
-    GROUP BY 1. LIKE takes no notice of the case. Dates are text in the time zone {tz}, "2026-12-17 14:30:00": date(date),
-    strftime('%Y-%m', date), date >= date(now(), '-7 day'); now() is the present moment in the same zone.
+    v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id, topic, fwd_from,
+    edited_at, out, media_kind, media_size, media_status, media_name, recognized: words of a voice message, links, quote,
+    reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
+    v_files (chat_id, chat, msg_id, date, sender_name, name, kind, sheets: JSON, rows, cut, notes, error),
+    v_doc_rows, the rows of files (chat_id, chat, msg_id, date, file, sheet_no, sheet, row_num, cells, line, header_row
+    (0 if it was not found), hdr), v_chats, v_dialogs, v_directory, v_decisions, v_tool_calls. A column that is not there is answered with
+    those that are.
+    A cell is text, cell(cells, 'D') or cell(cells, 4): compare and add them as numbers only through num(cell(cells, 'D')), NULL if it is
+    not one; a single comma is the decimal one, so "$1,234" is num(translate(cell(cells, 'D'), '$,', '')). As a date:
+    dt(cell(cells, 'B')). Two sums are the same if round(a - b, 2) = 0. Leave out the header (row_num <= header_row) and the rows
+    of totals: SELECT cell(cells, 'B') AS city, sum(num(cell(cells, 'D'))) FROM v_doc_rows WHERE chat_id = -100123 AND msg_id = 123
+    AND row_num > header_row AND cell(cells, 'A') LIKE '%watch%' GROUP BY 1. LIKE takes no notice of the case.
+    Dates are text in the time zone {tz}, "2026-12-17 14:30:00": date >= date(now(), '-7 day'), strftime('%Y-%m', date).
     Up to 500 rows in the answer, 30 s per query.""",
     """Довільний SELECT лише на читання - для підрахунків і зведень. База - SQLite. Views:
-    v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id,
-    topic: назва теми форуму, fwd_from, edited_at, out, media_kind, media_size, media_status, media_name,
-    recognized: слова голосового, links: рядки "<адреса> <слова>", quote: цитата, reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
-    v_chats, v_dialogs, v_directory (groups: людей, не чатів, список JSON), v_decisions; v_tool_calls: журнал викликів інструментів (at, tool, args,
-    ms, chars, head/tail відповіді, error);
-    файли: v_files (chat_id, chat, msg_id, date, sender_name, name, kind, sheets: JSON, rows, cut, notes, error),
-    v_doc_rows (chat_id, chat, msg_id, date, file, sheet_no від 1, sheet, row_num: номер рядка у файлі,
-    cells: список JSON, одна клітинка - cell(cells, 'A') або cell(cells, 1), line: клітинки через " | ",
-    header_row: рядок заголовка (0, якщо не знайдено), hdr: заголовок, теж список JSON).
-    Клітинки - текст: порівнюй і додавай їх як числа лише через num(cell(cells, 'D')) (NULL, якщо не число, для "$5" теж;
-    одна кома - десяткова). num() - число з рухомою комою: два однакові, якщо round(a - b, 2) = 0. Тож де "1,234" - тисяча або попереду стоїть знак валюти: num(translate(cell(cells, 'D'), '$€£,', '')).
-    Дати (в Excel вони пишуться як 17.12.2026): dt(cell(cells, 'B')) читає і так, і 2026-12-17. Рядок заголовка й підсумки
-    теж тут: відсікай row_num <= header_row і рядки "Разом"/"Итого". Приклад: SELECT cell(cells, 'B') AS city,
-    sum(num(cell(cells, 'D'))) FROM v_doc_rows WHERE chat_id = -100123 AND msg_id = 123 AND row_num > header_row
-    AND cell(cells, 'A') LIKE '%годинник%' GROUP BY 1. LIKE не зважає на регістр. Дати - текст у часовому поясі {tz},
-    "2026-12-17 14:30:00": date(date), strftime('%Y-%m', date), date >= date(now(), '-7 day'); now() - поточний момент у тому ж поясі.
+    v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id, topic, fwd_from,
+    edited_at, out, media_kind, media_size, media_status, media_name, recognized: слова з голосового, links, quote,
+    reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
+    v_files (chat_id, chat, msg_id, date, sender_name, name, kind, sheets: JSON, rows, cut, notes, error),
+    v_doc_rows, рядки файлів (chat_id, chat, msg_id, date, file, sheet_no, sheet, row_num, cells, line, header_row
+    (0, якщо не знайдено), hdr), v_chats, v_dialogs, v_directory, v_decisions, v_tool_calls. На колонку, якої немає, відповідь
+    перелічить наявні.
+    Клітинка - текст, cell(cells, 'D') або cell(cells, 4): порівнюй і додавай їх як числа лише через num(cell(cells, 'D')), NULL, якщо
+    не число; одна кома - десяткова, тож "$1,234" - це num(translate(cell(cells, 'D'), '$,', '')). Як дата: dt(cell(cells, 'B')).
+    Дві суми однакові, якщо round(a - b, 2) = 0. Відсікай заголовок (row_num <= header_row) і рядки "Разом"/"Итого":
+    SELECT cell(cells, 'B') AS city, sum(num(cell(cells, 'D'))) FROM v_doc_rows WHERE chat_id = -100123 AND msg_id = 123
+    AND row_num > header_row AND cell(cells, 'A') LIKE '%годинник%' GROUP BY 1. LIKE не зважає на регістр.
+    Дати - текст у часовому поясі {tz}, "2026-12-17 14:30:00": date >= date(now(), '-7 day'), strftime('%Y-%m', date).
     До 500 рядків відповіді, 30 с на запит.""")
 
 
@@ -308,6 +302,12 @@ def _words(e: sqlite3.Error, seconds: float) -> str:
     return f"SQLite: {text}"
 
 
+def _columns(con: sqlite3.Connection, query: str) -> str:
+    """The columns of the views the query names: the description does not list them all."""
+    return "".join(f"\n{v}: {', '.join(c[0] for c in con.execute(f'SELECT * FROM {v} LIMIT 0').description)}"
+                   for v in VIEWS if re.search(rf"\b{v}\b", query, re.I))
+
+
 async def run(path: Path, query: str, seconds: float = SECONDS) -> tuple[list[list[tuple[str, str | None, str]]], bool]:
     """The rows of the answer, each a list of (column, text, kind), and whether there are more."""
     if not re.match(r"(?:SELECT|WITH|VALUES)\b", query[_SKIP.match(query).end():], re.I):
@@ -332,7 +332,7 @@ async def run(path: Path, query: str, seconds: float = SECONDS) -> tuple[list[li
             rows = [[_shown(n, v) for n, v in zip(names, r)] for r in islice(cur, ROWS + 1)]
             return rows[:ROWS], len(rows) > ROWS
         except (sqlite3.Error, UnicodeEncodeError) as e:
-            raise SQLiteError(_words(e, seconds)) from None
+            raise SQLiteError(_words(e, seconds) + (_columns(con, query) if "no such column" in str(e) else "")) from None
         finally:
             con.close()
     task = asyncio.ensure_future(asyncio.to_thread(work))

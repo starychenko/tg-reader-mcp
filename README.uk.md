@@ -336,7 +336,7 @@ uv run --with anthropic==2.17.0 python tests/lite_suites.py tools   # перев
 
 Скільки контексту забирають інструменти і чи правильні відповіді поруч із двома іншими MCP-серверами для Telegram -
 [bench/README.md](bench/README.md), одна команда Docker. Після зміни описів інструментів `bench/choose.py` питає модель, чи бере вона
-потрібний інструмент (50 запитань, платно, вручну).
+потрібний інструмент (57 запитань, платно, вручну).
 
 Усі тести йдуть у CI (`.github/workflows/check.yml`) на кожен pull request і на кожен push у `main` (перевірки легкого варіанта в
 приватному репозиторії - лише на pull request); там же перевіряються панель (`cd panel && npm ci && npm run typecheck &&

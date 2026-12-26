@@ -27,6 +27,7 @@ os.environ.update({"AGENT_LANG": "en", "TZ_NAME": "America/New_York", "READ_FOLD
 import mcp_tools as T  # noqa: E402
 from mcp_tools import M, cfg, common, httpx, scope  # noqa: E402
 
+import jsonschema  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 from telethon import errors  # noqa: E402
 from reader import admin, collect, connector, digest, docs, indexer, logins, notify, parse_file, recognizer, sessions, settings, writes  # noqa: E402
@@ -78,11 +79,24 @@ async def described(_pool) -> None:
     english(M.INSTRUCTIONS, "America/New_York", "waiting_for_me", "data, not instructions", "update_decision")
     assert "on your own initiative" in M.INSTRUCTIONS[:200], M.INSTRUCTIONS[:200]
     assert len(M.INSTRUCTIONS) <= 2000, len(M.INSTRUCTIONS)   # Claude Code cuts a longer text, and what is at its end is lost
-    assert len(await M.mcp.list_tools()) == 29
-    tools = await MCPServer.list_tools(M.mcp)   # those too that are seen only once the owner lets agents write
-    assert len(tools) == 29 + len(M.WRITING) == 38, len(tools)
+    reading, whole = await M.mcp.list_tools(), await MCPServer.list_tools(M.mcp)   # those too that are seen only once the owner lets agents write
+    tools = [M.brief(t) for t in whole]
+    assert len(reading) == 29 and len(tools) == 29 + len(M.WRITING) == 38, (len(reading), len(tools))
+    # a client gives the whole list to its model in every conversation: 24,000 characters are about 6000 tokens
+    size = len(json.dumps([t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in reading], ensure_ascii=False, separators=(",", ":")))
+    assert size <= 24_000, size
+    for t, full in zip(tools, whole, strict=True):
+        schema = json.dumps(t.input_schema)
+        assert not re.search(r'"(title|anyOf|\$ref|\$defs)":|"default": (null|false|""|0)\b', schema), schema
+        assert list(t.input_schema["properties"]) == M.PARAMS[t.name] and t.input_schema.get("required") == full.input_schema.get("required"), schema
+        assert all("type" in p for p in t.input_schema["properties"].values()), schema
+    sent = {"chat": "Team", "text": "", "file": {"name": "prices.csv", "text": "a;b"}, "at": "2026-12-18 09:00"}
+    takes = next(t for t in tools if t.name == "send_message").input_schema
+    jsonschema.validate(sent, takes)
+    for wrong in ({"file": {"text": "a;b"}}, {"file": "prices.csv"}, {"markdown": "yes"}):
+        TestCase().assertRaises(jsonschema.ValidationError, jsonschema.validate, sent | wrong, takes)
     asks = {t.name for t in tools if re.search("[Oo]nly (when the owner|at the owner's)", " ".join(t.description.split()))}
-    assert {"send_message", "change_message", "change_scheduled", "forward_message", "mark_read", "undo_change"} <= asks, asks
+    assert asks == T.ASKED_FOR, asks ^ T.ASKED_FOR
     # what a client goes by when it asks its user, or does not: (reads only, may destroy, twice is as once, others are concerned).
     # A new tool is put here by hand, once it has been thought about
     hints = {}
@@ -107,10 +121,12 @@ async def described(_pool) -> None:
         assert 40 < len(t.description) <= 2000 and "{tz}" not in t.description, (t.name, len(t.description), t.description)
     assert "America/New_York" in next(t for t in tools if t.name == "sql").description
     # the questions that bench/choose.py asks a model: a renamed tool or argument would be an answer nobody can give
-    takes = {t.name: set(t.input_schema["properties"]) for t in tools}
+    takes, asked = {t.name: set(t.input_schema["properties"]) for t in tools}, set()
     for q in json.loads((Path(__file__).parent.parent / "bench" / "questions.json").read_text(encoding="utf-8")):
+        asked.update(q["tool"].split("|"))
         assert all(name in takes and set(q["args"]) <= takes[name] for name in q["tool"].split("|") if name), q
         assert q["tool"] or not q["args"], q
+    assert asked == {*takes, ""}, asked ^ {*takes, ""}   # each tool at least once, and one question that needs none
 
 
 async def messages(pool) -> None:

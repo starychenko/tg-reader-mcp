@@ -6,7 +6,7 @@ PATH is a checkout: its instructions and tools are given to the model with one q
 call the model makes is looked at and never carried out. To compare two versions of the tools run it on both, with the same model: the new
 one is good when its total is not lower and no question has fallen from 3 of 3 to 1 or 0.
 
-It costs money: 50 questions, --times each, with the whole list of tools in every request. By hand, not in CI. The packages of
+It costs money: 57 questions, --times each, with the whole list of tools in every request. By hand, not in CI. The packages of
 requirements.lock are needed; the image of the benchmark has them:
 
     docker run --rm -e ANTHROPIC_API_KEY --entrypoint /ours/.venv/bin/python tgr-bench /bench/choose.py --repo /ours --model NAME"""

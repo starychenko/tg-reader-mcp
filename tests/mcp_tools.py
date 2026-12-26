@@ -267,11 +267,19 @@ async def namesakes(pool) -> None:
     M.ROLES.clear()
 
 
+# each of these says itself that it is done only when the owner asks for it: a new tool that changes something is put here by hand
+ASKED_FOR = {"save_chat", "exclude_chat", "reset_chat", "delete_saved", "close_chat", "set_person", "set_people_group", "change_settings", "undo_change",
+             "organize_chat", "send_message", "change_message", "change_scheduled", "forward_message", "mark_read"}
+
+
 async def tools_named(_pool) -> None:
     """What a client shows its user in place of send_message."""
-    called = [t.annotations.title for t in await MCPServer.list_tools(M.mcp)]   # those too that are seen only once the owner lets agents write
+    tools = await MCPServer.list_tools(M.mcp)   # those too that are seen only once the owner lets agents write
+    called = [t.annotations.title for t in tools]
     assert len(set(called)) == len(called) == 38 and all(3 <= len(x) <= 40 and re.search("[а-яіїєґ]", x) for x in called), called
     assert M.mcp.title == "Неофіційний Telegram MCP", M.mcp.title
+    asks = {t.name for t in tools if re.search("[Лл]ише (коли власник|за (його )?(прямим )?проханням)", " ".join(t.description.split()))}
+    assert asks == ASKED_FOR, asks ^ ASKED_FOR
 
 
 async def titles(pool) -> None:
@@ -2190,7 +2198,13 @@ async def sql_answers(pool) -> None:
     await logged(pool, "sql")   # rows are written in the background: the one of this call could come after the next one
     text = await failure(M.sql("SELECT nothing FROM v_messages"))   # where the agent errs must stay visible
     assert '"nothing" does not exist' in text, text
+    # and what there is in the views it has named: the description does not list the columns of all of them
+    assert "\nv_messages: chat_id, chat, msg_id, date, " in text and ", recognized, " in text and "v_chats" not in text, text
     assert (await logged(pool, "sql"))["error"] == "UndefinedColumnError"
+    text = await failure(M.sql("SELECT c.nothing FROM V_Decisions c JOIN v_tool_calls t ON true"))
+    assert re.search(r"\nv_decisions: id, .*\nv_tool_calls: id, at, tool, ", text), text
+    text = await failure(M.sql("SELECT nothing FROM (SELECT 1 AS one) x"))
+    assert text.count("\n") == 0, text
 
     # what a message has besides its words; an edit that only shows a reaction is none
     await message(pool, CHAT, 43, "за", edited_at=NOW, edit_hide=True, quote="хто за?", links="https://example.com тут",
@@ -2396,6 +2410,10 @@ async def web(pool) -> None:
         assert failed and "chat_id" in text and "older_than" in text and "Знайдено" not in text, text
         row = await logged(pool, "search_saved")
         assert "chat_id" in row["error"] and "chat_id" in row["args"], dict(row)
+        # the list says "text" where a number will do too, and nothing of null: a client that sends them is still understood
+        for chat, topic in ((CHAT, None), (str(CHAT), None)):
+            failed, text = await tool("read_saved", chat=chat, topic=topic, limit=1)
+            assert not failed and str(CHAT) in text, text
         failed, text = await tool("read_saved", chat=str(CHAT), before_id=5)
         assert failed and "before_msg_id" in text, text
         # the log of calls keeps what such an argument was, not a megabyte of names and not a password put for a name

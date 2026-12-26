@@ -15,14 +15,14 @@ differently, so compare the numbers with each other rather than with its limits.
 
 <!-- tables: run.py -->
 
-Measured on 2026-12-26: tg-reader-mcp `887cd527925e`; gramgrep `c881f9a790a2`; chigwell/telegram-mcp `61d8210fe87b`.
+Measured on 2026-12-26: tg-reader-mcp `ef5ae9ee6cee`; gramgrep `c881f9a790a2`; chigwell/telegram-mcp `61d8210fe87b`.
 
 ### 1. The list of tools
 
 | Server and list | Tools | Tokens as sent | of them names, descriptions and arguments | Tokens of the server's instructions |
 | --- | ---: | ---: | ---: | ---: |
-| tg-reader-mcp, read-only (default) | 29 | 8,277 | 7,503 | 477 |
-| tg-reader-mcp, everything | 36 | 10,087 | 9,066 | 477 |
+| tg-reader-mcp, read-only (default) | 29 | 5,599 | 4,825 | 474 |
+| tg-reader-mcp, everything | 38 | 7,466 | 6,390 | 474 |
 | gramgrep, read-only (default) | 9 | 2,595 | 2,352 | 436 |
 | gramgrep, everything | 14 | 4,420 | 4,042 | 436 |
 | chigwell/telegram-mcp, read-only | 84 | 23,734 | 19,399 | 0 |
@@ -80,7 +80,8 @@ Measured on 2026-12-26: tg-reader-mcp `887cd527925e`; gramgrep `c881f9a790a2`; c
 
 ## Where the others are better
 
-- The list of tools is there in every conversation, whether they are used or not. That of gramgrep is much shorter than ours.
+- The list of tools is there in every conversation, whether they are used or not. That of gramgrep takes less than
+  half of ours, and with everything turned on still a good deal less.
 - Many chats at once: gramgrep reads them in one call, and with nothing but numbers and texts it takes the fewest tokens of all. We need
   a call for each chat. With the same things in the answer, author and time too, ours takes fewer.
 - The beginning of a word with a `*`, asked of gramgrep's mirror, finds nearly all that our word forms do. It misses a word that changes
@@ -118,14 +119,37 @@ The calls are fixed by hand, for each server the best way its documents show: [o
 
 A call costs its name and arguments as compact JSON and the texts of its answer as they came. The answer is checked before it is counted.
 
+## Does a model still find the right tool
+
+Our list was made about a third shorter just before this run, and the old and the new one were tried on two models. Each model got one
+sheet, the instructions and all 38 tools of the light edition, with the 57 [questions](questions.json) in a mixed order, and wrote down
+which call it would make first. Claude Haiku went through each list twice, the second time from the last question to the first, Claude
+Sonnet once.
+
+| Model | Right with the old list | With the shorter one |
+| --- | ---: | ---: |
+| Claude Haiku, two rounds | 105 of 114 | 104 of 114 |
+| Claude Sonnet, one round | 57 of 57 | 57 of 57 |
+
+By our own rule, that the total must not be lower, Haiku has not passed the shorter list, though two rounds of one list differ by as much
+and no question went from always right to always wrong. In one round it asked Telegram twice for what is in the archive, put the role of a
+person among the decisions, and opened a table that was to be added up in SQL; with the old list it never did that. These four tools have got
+back words they had lost, about 80 tokens. **The list measured above is the mended one, and no model has been asked about it yet.**
+
+One right answer was made wider after the trial, for both lists alike: the name in "my chat with Olena" may be in either alphabet. Before that
+it was 105 and 103 for Haiku, 56 and 57 for Sonnet.
+
+This is not a run of [choose.py](choose.py), which asks one question at a time, gives a model the tools themselves and costs money. Here all
+the questions stood on one sheet, and the models were agents with other tools around them. So few rounds show a big loss, not a small one.
+
 ## What is not compared
 
 - **The live search.** Telegram's servers do it, for all three alike; a stand-in would prove nothing. That is why
   chigwell/telegram-mcp, which has no other, is not in the third table.
 - **Speed, memory, limits of Telegram.** Without Telegram they mean nothing.
 - **Writing, media, speech, several accounts.** They differ too much in what they do to be put into one number.
-- **How often a model takes the right tool.** For our own tools there is [choose.py](choose.py) with [50 questions](questions.json); it
-  needs a paid model and is run by hand.
+- **How often a model takes the right tool.** For our own tools there is [choose.py](choose.py) with [57 questions](questions.json); it
+  needs a paid model and is run by hand. A smaller trial is told of [above](#does-a-model-still-find-the-right-tool).
 
 Six words and one file are a small sample: they show how each way works, not how often it does in your chats.
 

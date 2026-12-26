@@ -1,24 +1,24 @@
 {
  "date": "2026-12-26",
  "commits": {
-  "tg-reader-mcp": "887cd527925edcbee71ac8e5953a166bc46bd0c6",
+  "tg-reader-mcp": "ef5ae9ee6ceef849e0492ab43a1de7cdc21bd9d4",
   "gramgrep": "c881f9a790a2453ca7542d2af2a8b359744ba651",
   "chigwell/telegram-mcp": "61d8210fe87b1c19678bf3ba4fb80041133cf0ef"
  },
  "servers": {
   "ours": {
    "default": "read-only",
-   "instructions": 477,
+   "instructions": 474,
    "lists": {
     "read-only": {
      "tools": 29,
-     "tokens": 8277,
-     "brief": 7503
+     "tokens": 5599,
+     "brief": 4825
     },
     "everything": {
-     "tools": 36,
-     "tokens": 10087,
-     "brief": 9066
+     "tools": 38,
+     "tokens": 7466,
+     "brief": 6390
     }
    },
    "last": {

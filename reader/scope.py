@@ -133,7 +133,7 @@ def account_tip() -> str:
 
 def explain(e: Exception) -> str:
     if isinstance(e, asyncpg.PostgresError):
-        return f"{type(e).__name__}: {e}"
+        return "\n".join(filter(None, (f"{type(e).__name__}: {e}", *getattr(e, "__notes__", ()))))
     if isinstance(e, httpx.HTTPError):
         return tr(f"Telegram is not available now ({type(e).__name__}), try later",
                   f"Telegram зараз недоступний ({type(e).__name__}), спробуй пізніше")
