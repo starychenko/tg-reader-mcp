@@ -315,7 +315,9 @@ async def exchanges(way: Way, pool) -> None:
     old = next(r for r in got if r.status_code == 200).json()
     new = (await way.exchange(await way.code())).json()
     assert (await way.call(old["access_token"])).status_code == 401 and (await way.call(new["access_token"])).status_code == 200
-    assert [a["host"] for a in await way.apps()] == ["chat.example", "code.example"]
+    apps = await way.apps()
+    assert [a["host"] for a in apps] == ["chat.example", "code.example"]
+    assert (await way.call(new["access_token"], "who_calls")).json()["result"]["content"][0]["text"] == str(apps[0]["id"]) != "1"
 
 
 async def refreshing(way: Way, pool) -> None:
