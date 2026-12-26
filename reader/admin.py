@@ -31,7 +31,7 @@ import aiohttp
 import asyncpg
 from aiohttp import web
 
-from . import accounts, chats as chat_actions, confirm, groups, journal, outgoing, permits, schema, settings, sight
+from . import accounts, ahead, chats as chat_actions, confirm, groups, journal, outgoing, permits, schema, settings, sight
 from .accounts import Account
 from .common import PANEL_NOTE, REGULAR_NOTE
 from .config import SERVICE_CHATS, Config, cfg
@@ -63,6 +63,11 @@ CONNECT = {"start", "state", "phone", "code", "password", "cancel"}
 def user_id() -> int:
     """Whose accounts the panel shows. The only user so far; later the one Remote-Email belongs to."""
     return 1
+
+
+def mine_at() -> str:
+    """Where the tables of that user are."""
+    return f"u_{user_id()}."
 
 
 def names(value: str) -> set[str]:
@@ -116,6 +121,14 @@ def shown(text: str) -> str:
 def where(e: Exception) -> str:
     """The calls down to the error, for the log: its own text may quote what was typed or stored."""
     return " > ".join(f"{Path(f.f_code.co_filename).name}:{line}" for f, line in traceback.walk_tb(e.__traceback__))
+
+
+def told(body: dict) -> bool | None:
+    """What he has said of the messages that agents have scheduled where he takes something from them (ahead.py): whether to cancel them;
+    None before he was asked, and the answer to that is Ahead."""
+    if not isinstance(cancel := body.get("cancel"), bool | None):
+        raise TypeError
+    return cancel
 
 
 class Refused(Exception):
@@ -204,6 +217,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 if request.path.startswith("/api/") and not request.path.startswith(("/api/accounts", "/api/connect/")):
                     await choose(request)
                 res = await handler(request)
+            except ahead.Ahead as e:
+                res = web.json_response({"error": str(e), "scheduled": e.n}, status=409)
             except web.HTTPException as e:
                 why = tr("too much text in one request", "забагато тексту в одному запиті") if e.status == 413 else e.reason
                 res = web.json_response({"error": why}, status=e.status)
@@ -371,12 +386,13 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         supergroup and the group it grew from are one chat under two ids, with one title. The rule stays for the day it is
         opened again."""
         try:
-            chat_id, closed = int(request.match_info["id"]), (await request.json())["closed"]
+            chat_id, body = int(request.match_info["id"]), await request.json()
+            closed, cancel = body["closed"], told(body)
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         if not isinstance(closed, bool):
             raise web.HTTPBadRequest(reason=BAD)
-        pool = request["db"]
+        pool, n = request["db"], 0
         d = await find(pool, chat_id)
         async with pool.acquire() as con, con.transaction():
             ids = await chat_actions.ids(con, chat_id)
@@ -389,12 +405,14 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 await journal.record(con, HERE + of_chat(d["title"], chat_id)
                                      + (tr("closed to the agent", "закрито для агента") if closed else tr("open to the agent", "відкрито для агента")),
                                      "close", json.dumps(ids), was, account_id=request["id"], chat_id=chat_id, owner=True)
-        return web.json_response({"ok": True})
+                n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["chat_id"] in ids] if closed else [], cancel, "panel")
+        return web.json_response({"ok": True, "cancelled": n})
 
     async def allow(request: web.Request):
         """Whether an agent writes to the chat at once; to any other each message goes once the owner has confirmed it."""
         try:
-            chat_id, on = int(request.match_info["id"]), (await request.json())["on"]
+            chat_id, body = int(request.match_info["id"]), await request.json()
+            on, cancel, n = body["on"], told(body), 0
             if not isinstance(on, bool):
                 raise TypeError
         except (ValueError, KeyError, TypeError):
@@ -414,12 +432,16 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 await audit(con, request["account"] + of_chat(d["title"], chat_id)
                             + (tr("the agent writes here at once", "агент пише сюди одразу") if on else
                                tr("the agent writes here only what you have confirmed", "агент пише сюди лише з підтвердженням")))
-        return web.json_response({"ok": True})
+                if not on:
+                    ids = await chat_actions.ids(con, chat_id)
+                    n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["account_id"] == request["id"] and r["chat_id"] in ids], cancel, "panel")
+        return web.json_response({"ok": True, "cancelled": n})
 
     async def put_chosen(request: web.Request):
         """Whether agents see the chat while they see only chosen ones. By a folder it may be seen all the same."""
         try:
-            chat_id, on = int(request.match_info["id"]), (await request.json())["on"]
+            chat_id, body = int(request.match_info["id"]), await request.json()
+            on, cancel = body["on"], told(body)
             if not isinstance(on, bool):
                 raise TypeError
         except (ValueError, KeyError, TypeError):
@@ -429,31 +451,36 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             return web.json_response({"error": tr("the chat is closed to the agent: open it first", "чат закритий для агента: спершу відкрий його")
                                       if d["closed"] else tr("the chat is no longer in Telegram", "чату вже немає в Telegram")}, status=409)
         async with request["db"].acquire() as con, con.transaction():
+            before = await ahead.found(con, mine_at())
             if await sight.choose(con, await chat_actions.ids(con, chat_id), d["title"], on):
                 await audit(con, request["account"] + of_chat(d["title"], chat_id) + (
                     tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
                     tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
-        return web.json_response({"ok": True})
+            n = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel")
+        return web.json_response({"ok": True, "cancelled": n})
 
     async def put_sight(request: web.Request):
         """All the chats but the closed ones, or only the chosen: for every agent and every account."""
         try:
-            on = (await request.json())["only"]
+            body = await request.json()
+            on, cancel = body["only"], told(body)
             if not isinstance(on, bool):
                 raise TypeError
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         async with request["db"].acquire() as con, con.transaction():
+            before = await ahead.found(con, mine_at())
             if await sight.only(con, on):
                 await audit(con, tr("agents see only the chosen chats", "агенти бачать лише вибрані чати") if on else
                             tr("agents see every chat but the closed ones", "агенти бачать усі чати, крім закритих"))
-        return web.json_response({"ok": True})
+            n = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel")
+        return web.json_response({"ok": True, "cancelled": n})
 
     async def put_sight_folder(request: web.Request):
         """A folder of Telegram with all that is in it, now and later. One that is not there any more can still be taken off."""
         try:
             body = await request.json()
-            name, on = body["name"], body["on"]
+            name, on, cancel = body["name"], body["on"], told(body)
             if not (isinstance(name, str) and name.strip() and isinstance(on, bool)):
                 raise TypeError
         except (ValueError, KeyError, TypeError):
@@ -463,11 +490,13 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             name = next((f for f in every if f.lower() == name.lower()), None if on else name)
             if name is None:
                 return web.json_response({"error": tr("there is no such folder in Telegram, reload the page", "такої папки в Telegram немає, онови сторінку")}, status=409)
+            before = await ahead.found(con, mine_at())
             if await sight.folder(con, name, on):
                 await audit(con, request["account"] + tr(f'folder "{name[:200]}": ', f'папка "{name[:200]}": ') + (
                     tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
                     tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
-        return web.json_response({"ok": True})
+            n = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel")
+        return web.json_response({"ok": True, "cancelled": n})
 
     async def opens(request: web.Request):
         """What the owner is about to show to agents, for him to look at before he says yes: by ?folder=<name>, or by turning the mode on."""
@@ -478,7 +507,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
 
     async def put_writes(request: web.Request):
         try:
-            to = (await request.json())["level"]
+            body = await request.json()
+            to, cancel, n = body["level"], told(body), 0
             if to not in permits.LEVELS:
                 raise ValueError
         except (ValueError, KeyError, TypeError):
@@ -490,7 +520,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                         "send": tr("messages too", "ще й повідомлення")}
                 await audit(con, request["account"] + tr(f"writing of the agent in Telegram: {said[was]} -> {said[to]}",
                                                          f"запис агента в Telegram: {said[was]} -> {said[to]}"))
-        return web.json_response({"ok": True})
+            if to != "send":
+                n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["account_id"] == request["id"]], cancel, "panel")
+        return web.json_response({"ok": True, "cancelled": n})
 
     async def purge(request: web.Request):
         chat_id = int(request.match_info["id"])
@@ -772,12 +804,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         def its(r) -> bool:   # the directory, the groups, the decisions and what is closed are the user's, whichever account is on
             return r["kind"] in ("rule", "telegram") or r["kind"] == "setting" and r["ref"] not in settings.USER_KEYS
         async with (await of_account(request["db"], "audit", n, its)).acquire() as con, con.transaction():
-            r = await con.fetchrow("SELECT kind, ref, was, text, made_by, account_id, chat_id, undone_at FROM audit WHERE id = $1", n)
-            if r and r["kind"] == "telegram" and not r["undone_at"]:   # done by the collector, which has the session: a request he has confirmed by this very click
-                what = json.dumps({"change": n, "text": r["text"]}, ensure_ascii=False)
-                if not await con.fetchval("SELECT 1 FROM requests WHERE account_id = $1 AND kind = 'undo' AND payload = $2 AND status = 'approved'", r["account_id"], what):
-                    await con.execute("INSERT INTO requests (account_id, kind, payload, chat_id, status, decided_at, decided_by) VALUES ($1, 'undo', $2, $3, 'approved', now(), 'panel')",
-                                      r["account_id"], what, r["chat_id"])
+            r = await con.fetchrow("SELECT id, kind, ref, was, text, made_by, account_id, chat_id, undone_at FROM audit WHERE id = $1", n)
+            if r and r["kind"] == "telegram" and not r["undone_at"]:
+                await confirm.undo(con, r, "panel")
                 return web.json_response({"ok": True, "pending": True})
             try:
                 if r and r["kind"] == "setting" and not sure:

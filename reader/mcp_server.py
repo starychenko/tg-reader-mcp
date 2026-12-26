@@ -3430,8 +3430,8 @@ async def scheduled_messages(chat: str | int, account: AccountArg = None) -> str
     for m in await waiting_there(chat_id):
         line, time = fmt(m | {"msg_id": f"s{m['msg_id']}"}, False, compact=True, cap=permits.MESSAGE), local(m["date"])
         lines.append(line.replace(time, permits.clock(m["date"]) if datetime.fromisoformat(m["date"]) == permits.ONLINE else time, 1))
-    return chat_head(title, chat_id, tr("scheduled", "відкладені")) + (fit(lines, tr("The rest is in Telegram itself.", "Решта - у самому Telegram."), unit=tr("messages", "повідомлень"))
-                                                                       or tr("Nothing is scheduled.", "Нічого не відкладено."))
+    return where(title) + (tr("scheduled\n", "відкладені\n") + fit(lines, tr("The rest is in Telegram itself.", "Решта - у самому Telegram."), unit=tr("messages", "повідомлень"))
+                           if lines else tr("nothing is scheduled.", "нічого не відкладено."))
 
 
 LATER = Literal["edit", "cancel"]

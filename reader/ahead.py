@@ -36,6 +36,12 @@ async def found(con, at: str = "") -> list[dict]:
     return [r for r in there.values() if not r["undone_at"] and datetime.fromisoformat(json.loads(r["became"])["at"]) > now]
 
 
+async def hidden(con, before: list[dict], at: str = "") -> list[dict]:
+    """Those that agents could see then, as found() told it, and cannot now."""
+    seen = {r["id"] for r in before if r["seen"]}
+    return [r for r in await found(con, at) if r["id"] in seen and not r["seen"]]
+
+
 async def settle(con, left: list[dict], cancel: bool | None, by: str) -> int:
     """left: those of found() where the owner has just taken something from agents, in the transaction of that. cancel: what he has said of
     them, None before he was asked. Returns how many are being cancelled."""

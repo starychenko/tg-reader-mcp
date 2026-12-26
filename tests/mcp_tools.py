@@ -1305,7 +1305,7 @@ async def scheduled(pool) -> None:
         await M.change_scheduled(CHAT, "s5", "cancel")
         assert (await request())[1]["later"] == 5, "not scheduled by an agent"
         queue.clear()
-        assert "Нічого не відкладено" in await M.scheduled_messages(CHAT)
+        assert "нічого не відкладено" in await M.scheduled_messages(CHAT)
     # an agent closes the chat at the owner's word: how many are still to go from there, he reads in the journal
     for n, at in ((12, iso), (13, "2026-01-01T10:00:00+00:00")):   # the second has gone
         await journal.write(pool, "Telegram, ...", "telegram", json.dumps({"chat": CHAT, "msg": n, "what": "scheduled"}), None, {"said": "", "at": at}, account_id=1, chat_id=CHAT, by_collector=True)

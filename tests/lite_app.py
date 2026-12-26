@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -501,6 +501,43 @@ async def owners_yes() -> None:
     await pool.close()
 
 
+async def for_later() -> None:
+    """Scheduled, shown, changed and cancelled; and what waits in a chat that the owner closes with a command is cancelled there."""
+    pool = await fresh()
+    day = f"{datetime.now(timezone.utc) + timedelta(days=2):%Y-%m-%d} 12:00"
+    async with programs() as start:
+        p = start()
+        await p.hello(elicitation={})
+        await p.until("plan number 5", "read_saved", chat=str(TEAM))
+        await permits.set_level(pool, "send")
+        p.owner += [{"action": "accept", "content": {"allow": True}}] * 2
+        r = await p.tool("send_message", chat=str(TEAM), text="the price is 5", at=day)
+        assert ": done" in r and "(Etc/UTC)" in p.asked[0]["message"] and "the price is 5" not in await p.tool("read_live", chat=str(TEAM)), (r, p.asked)
+        r = await p.tool("scheduled_messages", chat=str(TEAM))
+        assert r.startswith('"Команда": scheduled\n[s5] ') and r.endswith("| Me: the price is 5"), r
+        # he has confirmed it, so he is asked of a change too, whatever he allows there since
+        await permits.allow(pool, TEAM, "Team", True)
+        assert ": done" in await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="s5", action="edit", text="the price is 6") and 'message s5, ' in p.asked[1]["message"], p.asked
+        r = await p.tool("send_message", chat=str(TEAM), text="and the second", at=day)
+        assert "[s6]" in r and "undo_change" in r and "ERROR" in await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="6", action="cancel"), r
+        r = await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="s6", action="edit", at=day.replace("12:00", "13:00"))
+        assert "13:00 (Etc/UTC)" in r and len(p.asked) == 2, r
+        r = await p.tool("scheduled_messages", chat=str(TEAM))
+        assert re.search(r"12:00 .*the price is 6\n.*13:00 .*and the second$", r), r
+        third = await p.tool("send_message", chat=str(TEAM), text="and the third", at=day)
+        assert "cancelled" in await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="s7", action="cancel") and "[s7]" in third
+        said = []
+        with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), patch.object(login, "person", lambda: False):
+            await cli.cmd_close(SimpleNamespace(chat="Команда", delete=False))
+        assert "Scheduled messages being cancelled: 2." in said, said
+        while await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo' AND status = 'done'") < 2:
+            await asyncio.sleep(0.1)
+        await pool.execute("DELETE FROM closed_chats")
+        await p.until("nothing is scheduled", "scheduled_messages", chat=str(TEAM))
+        assert "the price" not in await p.tool("read_live", chat=str(TEAM))
+    await pool.close()
+
+
 async def files_from_the_folder() -> None:
     """A file goes from the folder for that and from nowhere else; the owner reads the whole path of it, and the agent a short one."""
     pool = await fresh()
@@ -710,6 +747,73 @@ async def answers_in_a_terminal() -> None:
             assert "Nothing" in said[-1], (second, third)
     # each of them is told in the journal as his own: writes, allow twice, allow --no; close, open, close
     assert await pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'") == 9
+    await pool.close()
+
+
+async def left_to_be_sent() -> None:
+    """Each command that takes something from agents asks of what they have scheduled there; who does not type is not asked, and it is cancelled."""
+    pool = await fresh()
+    await pool.execute("INSERT INTO dialogs (id, title, kind, folders, last_date) VALUES (-5, 'Family', 'group', '[\"Home\"]', now()), (-6, 'Work', 'group', '[\"Team\"]', now())")
+    for chat, n in ((-5, 5), (-5, 6), (-6, 5)):
+        await journal.write(pool, f"s{n}", "telegram", json.dumps({"chat": chat, "msg": n, "what": "scheduled"}), None,
+                            {"said": "", "at": (datetime.now(timezone.utc) + timedelta(days=100)).isoformat()}, account_id=1, chat_id=chat, by_collector=True)
+    said, words = [], []
+
+    async def typed(prompt, hidden=False):
+        said.append(prompt)
+        return words.pop(0)
+    run = lambda what, *args: getattr(cli, f"cmd_{what}")(cli.parser().parse_args([what, *args]))   # noqa: E731
+    tables = ("closed_chats", "direct_chats", "chosen_only", "chosen_chats", "chosen_folders", "requests")
+
+    async def before() -> None:
+        for t in tables:
+            await pool.execute(f"DELETE FROM {t}")
+        await permits.set_level(pool, "send")
+        await permits.allow(pool, -5, "Family", True)
+        await pool.execute("INSERT INTO chosen_chats (chat_id, title) VALUES (-5, 'Family')")
+        await pool.execute("INSERT INTO chosen_folders (name) VALUES ('Team')")
+
+    async def only() -> None:
+        await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+
+    async def but_one() -> None:
+        await pool.execute("DELETE FROM chosen_folders")
+    changed = lambda: pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'")   # noqa: E731
+    with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), patch.object(login, "typed", typed):
+        for n, args, made in ((3, ("writes", "off"), None), (3, ("writes", "self"), None), (2, ("close", "Family"), None), (2, ("allow", "Family", "--no"), None),
+                              (2, ("choose", "Family", "--no"), only), (1, ("choose", "--folder", "Team", "--no"), only), (1, ("sees", "chosen"), but_one)):
+            typed_only = args[1] == "self"   # it is agreed to first, and nobody else gives this command
+            for word, person in (("n", True), ("", True), (None, False))[:2 if typed_only else 3]:
+                await before()
+                if made:
+                    await made()
+                words += ["y"] * typed_only + [word] * person
+                said.clear()
+                had = await changed()
+                with patch.object(login, "person", lambda person=person: person):
+                    await run(*args)
+                asked = [s for s in said if "still to be sent" in s]
+                assert not words and len(asked) == person and (not person or asked[0].endswith(f": {n}.")), (args, word, said)
+                assert await changed() == had + 1, (args, "what he has asked for is done once, whatever he says of them")
+                left = [(json.loads(r["payload"])["scheduled"], r["status"], r["decided_by"]) for r in await pool.fetch("SELECT * FROM requests WHERE kind = 'undo'")]
+                assert left == ([] if word == "n" else [(True, "approved", "terminal")] * n), (args, word, left)
+                assert any(f"cancelled: {n}." in s and "tg-reader-mcp serve" in s for s in said) == (word != "n"), (args, said)
+        # nothing is hidden by these, so there is nothing to ask of; and what was not allowed there is not taken away
+        await before()
+        await only()
+        await pool.execute("INSERT INTO chosen_folders (name) VALUES ('Home')")
+        await pool.execute("DELETE FROM direct_chats")
+        with patch.object(login, "person", lambda: True):
+            for args in (("choose", "Family", "--no"), ("allow", "Family", "--no")):
+                await run(*args)
+        assert not await pool.fetchval("SELECT count(*) FROM requests")
+        # left once, they are cancelled by closing the chat once more
+        words.append("n")
+        with patch.object(login, "person", lambda: True):
+            await run("close", "Family")
+        with patch.object(login, "person", lambda: False):
+            await run("close", "Family")
+        assert await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == 2 and not words
     await pool.close()
 
 
@@ -1484,7 +1588,7 @@ async def files_of_the_program() -> None:
 
 
 CHECKS = [one_owner, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
-          closed_to_the_agent, commands, owners_yes, files_from_the_folder, owners_yes_by_the_new_protocol, answers_in_a_terminal, what_agents_see, only_the_chosen, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
+          closed_to_the_agent, commands, owners_yes, for_later, files_from_the_folder, owners_yes_by_the_new_protocol, answers_in_a_terminal, left_to_be_sent, what_agents_see, only_the_chosen, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
           begun_anew, of_another_version, missed_while_closed]
 
 

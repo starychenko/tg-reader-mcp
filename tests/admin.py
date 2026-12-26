@@ -470,6 +470,7 @@ async def main() -> None:
         await decisions_page(c, pool)
         await writing(c, pool)
         await sight_page(c, pool)
+        await left_to_be_sent(c, pool)
     await runner.cleanup()
     print("admin checks passed")
 
@@ -822,6 +823,65 @@ async def sight_page(c, pool) -> None:
     assert (await post("/api/sight?account=2", {"only": False})).status_code == 200
     assert await said() == ["агенти бачать усі чати, крім закритих"] and not (await page())[0]["only"] and await seen() == {group, both, home}
     await pool.execute("DELETE FROM acc_2.chosen_chats; DELETE FROM state WHERE key = 'folders' OR key LIKE 'migrated:%'")
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", [group, both, home])
+
+
+async def left_to_be_sent(c, pool) -> None:
+    """What agents have scheduled goes on waiting in Telegram when the owner takes something from them: nothing is taken before he has said what
+    to do with that, and then it is, together with that."""
+    group, both, home = -1001234567890, 7001, 7002
+
+    async def post(path, body):
+        return await c.post(path, json=body, headers={**ME, "Origin": ORIGIN})
+    for acc, cid, title, folder in ((1, group, "Відділ", "Робота"), (1, both, "Іван", "Дім"), (1, home, "Мама", "Дім"), (2, both, "Іван", "")):
+        await pool.execute(f"INSERT INTO acc_{acc}.dialogs (id, title, kind, folders) VALUES ($1, $2, 'user', $3) ON CONFLICT (id) DO UPDATE SET folders = EXCLUDED.folders", cid, title, [folder])
+    await common.set_state(pool, "folders", '["Робота", "Дім"]')
+    await pool.execute("DELETE FROM audit; DELETE FROM requests")
+    entries = {}
+    for acc, cid, n, days, undone in ((1, both, 5, 200, False), (1, both, 6, 1, False), (1, group, 5, 1, False), (2, both, 5, 1, False), (1, both, 7, 1, True), (1, both, 8, -1, False)):
+        entries[acc, cid, n] = await journal.write(pool, f"відкладено [s{n}]", "telegram", json.dumps({"chat": cid, "msg": n, "what": "scheduled"}), None,
+                                                   {"said": "", "at": (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()}, account_id=acc, chat_id=cid, by_collector=True)
+        if undone:
+            await pool.execute("UPDATE audit SET undone_at = now() WHERE id = $1", entries[acc, cid, n])
+    state = lambda: pool.fetch("SELECT 'level' AS a, value AS b FROM owner_settings UNION ALL SELECT 'direct', chat_id::text FROM direct_chats UNION ALL SELECT 'closed', chat_id::text FROM closed_chats "  # noqa: E731
+                               "UNION ALL SELECT 'only', '' FROM chosen_only UNION ALL SELECT 'chosen', chat_id::text FROM chosen_chats UNION ALL SELECT 'folder', name FROM chosen_folders ORDER BY 1, 2")
+    both_here = [(1, both, 5), (1, both, 6)]
+    for path, body, back, gone in (
+            ("/api/writes", {"level": "self"}, {"level": "send"}, [*both_here, (1, group, 5)]), ("/api/writes", {"level": "off"}, {"level": "send"}, [*both_here, (1, group, 5)]),
+            (f"/api/chats/{both}/direct", {"on": False}, {"on": True}, both_here), (f"/api/chats/{both}/close", {"closed": True}, {"closed": False}, [*both_here, (2, both, 5)]),
+            ("/api/sight", {"only": True}, {"only": False}, [(2, both, 5)]), (f"/api/chats/{both}/chosen", {"on": False}, {"on": True}, both_here),
+            ("/api/sight/folder", {"name": "Робота", "on": False}, {"name": "Робота", "on": True}, [(1, group, 5)])):
+        await permits.set_level(pool, "send")
+        await permits.allow(pool, both, "Іван", True)
+        await pool.execute("DELETE FROM chosen_only; DELETE FROM chosen_chats; DELETE FROM chosen_folders")
+        await pool.execute("INSERT INTO chosen_chats (chat_id, title) VALUES ($1, 'Іван')", both)
+        await pool.execute("INSERT INTO chosen_folders (name) VALUES ('Робота')")
+        if "chosen" in path or "folder" in path:
+            await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+        before, told = await state(), await pool.fetchval("SELECT count(*) FROM audit")
+        for wrong in ("так", 1, []):
+            assert (await post(path, {**body, "cancel": wrong})).status_code == 400, path
+        r = await post(path, body)
+        assert r.status_code == 409 and r.json() == {"error": f"відкладено агентом і ще не надіслано: {len(gone)}", "scheduled": len(gone)}, (path, r.text)
+        assert await state() == before and await pool.fetchval("SELECT count(*) FROM audit") == told and not await pool.fetchval("SELECT count(*) FROM requests"), path
+        r = await post(path, {**body, "cancel": False})
+        assert (r.status_code, r.json()["cancelled"]) == (200, 0) and await state() != before and not await pool.fetchval("SELECT count(*) FROM requests"), (path, r.text)
+        assert (await post(path, back)).json()["cancelled"] == 0, path
+        await permits.allow(pool, both, "Іван", True)
+        r = await post(path, {**body, "cancel": True})
+        assert (r.status_code, r.json()["cancelled"]) == (200, len(gone)), (path, r.text)
+        asked = await pool.fetch("SELECT account_id, chat_id, payload, status, decided_by FROM requests WHERE kind = 'undo' ORDER BY account_id, id")
+        assert sorted((x["account_id"], x["chat_id"], json.loads(x["payload"])["change"]) for x in asked) == sorted((a, cid, entries[a, cid, n]) for a, cid, n in gone), path
+        assert all(json.loads(x["payload"])["scheduled"] is True and (x["status"], x["decided_by"]) == ("approved", "panel") for x in asked)
+        await post(path, back)
+        await pool.execute("DELETE FROM requests")
+    # nothing there: nothing to ask of. And his click in the journal is the same cancellation
+    assert (await post(f"/api/chats/{home}/close", {"closed": True})).status_code == 200 == (await post(f"/api/chats/{home}/close", {"closed": False})).status_code
+    n = entries[1, both, 5]
+    assert (await post(f"/api/journal/{n}/undo", {})).json() == {"ok": True, "pending": True}
+    assert json.loads(await pool.fetchval("SELECT payload FROM requests")) == {"change": n, "scheduled": True, "text": "відкладено [s5]"}
+    await pool.execute("DELETE FROM audit; DELETE FROM requests; DELETE FROM owner_settings; DELETE FROM direct_chats; DELETE FROM chosen_only; DELETE FROM chosen_chats; "
+                       "DELETE FROM chosen_folders; DELETE FROM state WHERE key = 'folders'; DELETE FROM acc_2.dialogs WHERE id = 7001")
     await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", [group, both, home])
 
 
