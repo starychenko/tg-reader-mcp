@@ -74,7 +74,7 @@ options, items) and recognized text. Quotes are not searched. Newest first; for 
 |---|---|---|
 | `query` | `""` | Words; without a query, the latest messages that match the filters |
 | `chat`, `topic` | - | One chat; a topic of the forum in it (title or id) |
-| `sender` | - | A part of the author's name, or a name with `(id ...)` as a list shows it; `"me"` or `"я"` is the owner |
+| `sender` | - | A part of the author's name as messages show it, a name with `(id ...)` from a list, `@username` or an id; `"me"` or `"я"` is the owner. If nobody there matches, the answer says so |
 | `since`, `until` | - | The period |
 | `to_me` | `false` | Only messages that mention the owner or reply to them |
 | `with_files` | `false` | Only with attachments |
@@ -286,10 +286,10 @@ GROUP BY 1;
 
 ## Changes and undoing
 
-- **`changes`** (`limit`: 20, up to 200): what agents have changed, newest first, with numbers, and before that the requests of the last 7 days and
-  their state. "[record only]" means that there is nothing to undo under this number: a chat was marked as read, or it is not known whether a
+- **`changes`** (`limit`: 20, up to 200): what agents have changed, newest first, with numbers (`#9`), and before that the requests of the last 7 days
+  and their state, with numbers of their own (`r9`); those that still wait are shown whatever the limit is. "[record only]" means that there is nothing to undo under this number: a chat was marked as read, or it is not known whether a
   message got through.
-- **`undo_change`** (change; `change_id`) puts back what was there before one change: the rule of a chat, a person, a group of people, a decision
+- **`undo_change`** (change; `change_id`, the number after `#`; it does not take `r9`) puts back what was there before one change: the rule of a chat, a person, a group of people, a decision
   (an added one becomes cancelled), a setting (if undoing it deletes nothing and costs nothing), a draft, a folder, the archive, the sound, a note.
   It works only while nobody has changed the same thing again. An agent can undo what other people see only in chats where it may write at once.
   Elsewhere only the owner can, in the panel. Only the owner can undo the closing of a chat too: in the panel or, in the light edition, with the
@@ -299,7 +299,7 @@ GROUP BY 1;
 
 A request says in words what exactly will be done, with the full text of the message. The tool waits up to 40 s for the owner, and the first
 words of its answer say how it ended: "Done, the owner has confirmed it", "Not done" (the owner declined, or it failed, with the reason), "The
-owner has confirmed request #..., it is being done" or "Not done yet: it needs the owner's confirmation, request #...". In the last two cases the
+owner has confirmed request r..., it is being done" or "Not done yet: it needs the owner's confirmation, request r...". In the last two cases the
 agent finds out the result from `changes`. There is no need to repeat the call: the same request is not made twice. If the chat was renamed or the
 message changed after the request, it is not done, and the agent has to ask again. "Whether it was done is not known" means that the connection
 broke in the middle: look in the chat first (`read_live`) and do not repeat it.
@@ -326,7 +326,7 @@ or start a new chat: it reads the list of tools when it connects. A text has up 
 |---|---|---|
 | `note_to_self` (change) | `self` | A note to Saved Messages (`text`) |
 | `save_draft` (change) | `self` | A draft in a chat: the owner sees it in the input field, edits it and sends it themselves. `reply_to`: the message to reply to, `topic`: a topic of a forum, `markdown`: formatting. A draft already begun is replaced only with `replace=true`; an empty `text` with `replace=true` removes it. A draft laid out as a page is left alone |
-| `organize_chat` (change) | `self` | `action`: `archive`, `unarchive`; `mute` (`hours`: for how long, without it for good), `unmute`; `add_to_folder`, `remove_from_folder` (`folder`: one that exists; folders shared with other people are not changed) |
+| `organize_chat` (change) | `self` | `action`: `archive`, `unarchive`; `mute` (`hours`: for how long, up to 8760, a year; without it for good), `unmute`; `add_to_folder`, `remove_from_folder` (`folder`: one that exists; folders shared with other people are not changed) |
 | `forward_message` | `self` / `send` | Forwards a message (`chat`, `msg_id`): without `to_chat` to Saved Messages (change), with it to another chat (request or at once) |
 | `send_message` (request or at once) | `send` | A message or a reply (`text`, `reply_to`, `topic`), with `markdown` formatted, with `file` [with a file](#files-in-a-message), with `at` [scheduled](#scheduled-messages) |
 | `change_message` (request or at once) | `send` | `action`: `edit`: a new text for the owner's own message (`markdown`: formatted); `delete`: delete it for everybody; `react`: the owner's reaction to any message (one emoji in `text`, an empty one takes it away). `delete` is always a request |
@@ -367,7 +367,7 @@ In a draft a link is written out as `words (address)`: Telegram's input field do
 
 `send_message(..., at="2026-12-29 10:00")` schedules the message instead of sending it. Telegram itself keeps it, the owner sees it in the chat
 among the scheduled ones, and Telegram sends it even while the collector is down. The time is in the time zone `TZ_NAME`, from a minute to 365 days
-ahead. Everything else is as with any message: a file, formatting, a reply, a topic, a request in chats where writing at once is not allowed. The
+ahead; `2026-12-29T10:00`, `29.12.2026 10:00` and `29.12.26 10:00` are understood too. Everything else is as with any message: a file, formatting, a reply, a topic, a request in chats where writing at once is not allowed. The
 request shows the owner the time. If that time has passed before they answer, the message is not sent at all, rather than sent late.
 
 - **Numbers.** Scheduled messages have numbers of their own, `s12`: only `change_scheduled` understands them. Once sent, a message has an ordinary
@@ -398,7 +398,8 @@ address or a path on the server is not accepted. Not supported: several files in
 files in drafts and notes.
 
 In a request the owner sees the name, the size and the type, and for a text also its beginning, up to 300 characters. The type is checked by the
-contents: if they are not what the name says, the request has "Attention, by its contents it is ...". The file can be opened before answering
+contents: if they are not what the name says, the request has "Attention, by its contents it is ...", and the agent is told the same. Text under the name of a PDF, a
+spreadsheet or another binary file is refused at once. The file can be opened before answering
 [in the panel](panel.md#what-is-in-it), in the light edition by the full path given in the request; if the file there was replaced before the
 answer, it is not sent.
 

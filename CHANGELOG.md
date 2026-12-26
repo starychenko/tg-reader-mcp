@@ -44,7 +44,7 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
   strikethrough, code, quotes and links under words. The request shows you every hidden address in full; in a draft a link is written out.
 - **Files**: `send_message` can carry one file or picture of up to 10 MB, written by the agent, uploaded to `POST /upload` on the server or taken
   from `~/.tg-reader/outbox` in the light edition. The request shows its name, size, type and the beginning of a text, and warns when the
-  contents are not what the name says; in the panel you can download it first. You approve that exact file: if it changes, it is not sent.
+  contents are not what the name says; in the panel you can download it first. Text under the name of a PDF or a spreadsheet is refused. You approve that exact file: if it changes, it is not sent.
 - **Scheduled messages**: `send_message` takes `at`, from a minute to a year ahead, and Telegram sends the message then. The new tools
   `scheduled_messages` and `change_scheduled` show what is scheduled in a chat, change it or cancel it. When you turn writing off, or close or hide a
   chat, you are told how many messages are still waiting to be sent, and they are cancelled unless you say to keep them.
@@ -66,6 +66,10 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
 - The list of tools takes less of a model's context: in English about 5,600 tokens instead of 8,100 while writing is off, and 7,500 instead of 9,800 with
   everything.
 - Search knows the word forms of English: "company" finds "companies", "paid" finds "pay". A query may have up to 30 words instead of 10.
+- `sender` also takes `@username` or an id, and the answer says when nobody there matches it.
+- Requests to you have numbers of their own, `r9`, so that they are not taken for changes, `#9`. `changes` shows those that wait whatever its limit is.
+- An answer that names several chats with the same title tells them apart: the kind, `@username` and the date of the last message.
+- Clients see which version of the server they talk to.
 - `sql`: if a query names a column that does not exist, the answer lists the columns of the views it uses.
 - When you close or hide a chat, stop saving it or undo a change in the journal, the panel says if a permission has gone with that: to write there at
   once or to wake apps. It does not come back by itself.
@@ -77,6 +81,11 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
 ### Fixed
 - Recognition: a text that was paid for is no longer lost when the database is busy or the disk is full. Before, the same file was sent and paid for
   again and again, and the month's limit did not count it.
+- `organize_chat` refuses to mute a chat for no time or for more than a year. Before, 0 hours muted it for good, and a negative number left the sound on.
+- `search_files` also counts files that are still being downloaded among those it has not looked into. An answer cut short says "at least" so many
+  messages are left out when it has not counted them all.
+- Light edition: `allow` says when writing is still off and how to turn it on; the bare command typed in a terminal says what it is for; a folder in
+  `TG_READER_HOME` that cannot be used gives a sentence and not a traceback.
 - Panel: a double click in a confirmation window no longer does the action twice.
 - Panel: on a phone a notification no longer covers the confirmation window under it.
 - Panel: a long question on a low screen can be scrolled to its buttons.

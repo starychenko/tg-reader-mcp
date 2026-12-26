@@ -243,7 +243,7 @@ decoded. A file larger than 30 MB is not parsed.
 
 The directory, groups of people, rules of chats, decisions, settings and what was done in Telegram are written to `audit` together with what was there before
 the change. You undo them one by one on the Agent page, the agent through `undo_change`. The role `mcp_app` neither changes nor deletes rows of the journal, it
-only marks them as undone. Changes also come to you from the bot, up to 15 in one message, up to 200 characters for each: within a minute in the daytime, in the
+only marks them as undone, and what was done in Telegram only the collector marks: the database refuses that to `mcp_app` and `admin_app`. Changes also come to you from the bot, up to 15 in one message, up to 200 characters for each: within a minute in the daytime, in the
 morning after the quiet hours. So you will see a change that the text of somebody's message has asked for. Who was in a group that the agent has deleted, merged
 into another one or taken people out of is written in full only in `audit` (90 days): the group can be restored from it.
 

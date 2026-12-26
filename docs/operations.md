@@ -185,7 +185,8 @@ the agent writes at once stay as they were. The new things ("Only chosen", OAuth
 The database does not have to be restored: 1.1.0 does not see the new tables, and after the next update they work again. But there are new things it does not
 know, so first, while the new version is still running:
 
-1. Cancel in the journal (the Agent page) what agents have scheduled. Telegram sends it anyway, and 1.1.0 cannot cancel it.
+1. Cancel what agents have scheduled: one by one in the journal (the Agent page), or all at once by choosing "Only read" in Settings for each account with
+   "Cancel the scheduled messages" ticked. Wait until the journal shows it as undone. Otherwise Telegram will send it, and 1.1.0 can neither show nor cancel it.
 2. Answer the requests that are waiting. A request with a file, a time or formatting is shown by 1.1.0 as broken.
 3. If "Only chosen" is on, close the chats the agent must not see: 1.1.0 does not know this mode and shows agents every chat that is not closed. Or put a new
    `MCP_TOKEN` into `.env`: with the old one the agent does not get in.
@@ -207,8 +208,8 @@ The first part removes the connected apps (they do not work with 1.1.0 anyway), 
 not know that they have to be left out, and would take them, together with the keys that events are signed with; it makes its first copy 10 minutes after the
 start.
 
-Going back has been checked only on a test database: the tables and views of 1.1.0 go on top of the new ones and the other way round. Nobody has done it on a
-working server yet.
+Going back and updating again have been checked on a test server with invented data and no Telegram: `deploy.sh` took about a minute and a half each way,
+and nothing was lost. Nobody has done it on a working server yet.
 
 ### By hand, without `deploy.sh`
 
@@ -216,6 +217,7 @@ Make a [full copy](#full-copy) of the database, update the files, then start the
 starts):
 
 ```bash
+grep -q '^COURIER_DB_PASSWORD=.' .env || echo "COURIER_DB_PASSWORD=$(openssl rand -hex 24)" >> .env   # not in the .env of 1.1.0
 docker compose build
 docker compose up -d --no-deps collector && docker compose up -d
 docker compose up -d --no-deps --force-recreate gateway   # read mcp/nginx.conf.template again
@@ -342,6 +344,7 @@ its `MEDIA_MAX_GB`; the database is mostly the parsed rows of files (about 1 GB 
 | The collector does not start, the logs have `TG_API_ID must be a number` (or `OWNER_ID`) | The value in `.env` is not a number; most often `TG_API_ID` and `TG_API_HASH` are swapped |
 | The collector keeps restarting, the logs have `placeholder or too short` | The password of a role in `.env` is the example or too short; `deploy.sh` replaces it, or run `openssl rand -hex 24` by hand |
 | `mcp`, `admin` or `courier` do not start, the logs have `MCP_ORIGIN must be like` or `MCP_ORIGIN needs ADMIN_ORIGIN` | Correct `.env`: [what the address has to be](configuration.md#env-networks-and-the-panel) |
+| The logs of `courier` have `courier_app cannot log in` | `COURIER_DB_PASSWORD` is missing in `.env` or was changed while the collector was running: put it in and restart both, `docker compose up -d collector courier`. Once or twice at the very first start it is normal |
 | The logs have `the database is being read, waiting to update its layout` | A service is starting while a long query of the agent or a backup is running. It keeps trying by itself, for up to 10 minutes; there is nothing to do |
 | "The chat reader cannot open the Telegram session" | `secrets/master.key` is not the one that sealed the session, or uid 10002 cannot read it. Put the right one back, see [a new key](#a-new-session-key) |
 | "The chat reader is not signed in to Telegram" | The session has been ended (Telegram > Devices), or nobody has signed in yet. Panel > Accounts > "Sign in again". Without the panel, for account 1 only: `docker compose run --rm login`, then `docker compose restart collector`. Until you sign in, nothing new is saved, but turning chats off, "Delete what is saved" and storage times still work |

@@ -80,7 +80,7 @@ For a second account set `TG_READER_HOME` to another folder and run `setup` agai
 name of its own. To have the agent send a file, put it in `~/.tg-reader/outbox` and tell the agent its name.
 
 Close the AI clients and `serve` before you update or remove the program, on any system: a new version changes the database, and Windows
-cannot replace a program while it is running.
+cannot replace a program while it is running. An older version does not open a changed database: if you may want to go back, copy `~/.tg-reader` first.
 
 - To update: the line of step 2 again. What was installed from the archive:
   `uv tool install --force --refresh-package tg-reader-mcp <the same address>`; what you installed with `uv tool install git+...`
