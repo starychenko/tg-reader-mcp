@@ -2,6 +2,7 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { toast } from "sonner"
+import { lasting, takenBack } from "@/features/chats/change-sight"
 import { answered, api, asksFirst, deletes, errorText, type AgentRequest, type AgentWork, type JournalEntry } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
 import { tr } from "@/lib/lang"
@@ -58,11 +59,12 @@ export function useAgentActions(account: string | null): AgentActions {
     async undo({ id }, sure = false, cancel) {
       beginUndo(id)
       try {
-        if ((await api.undoChange(account!, id, sure, cancel)).pending) {
+        const { pending, direct_off: off = 0, wake_off: wakes = 0 } = await api.undoChange(account!, id, sure, cancel), lost = takenBack(off, wakes)
+        if (pending) {
           toast.success(tr(`Change #${id}: being undone in Telegram`, `Зміна #${id}: скасовується в Telegram`))
           await client.invalidateQueries({ queryKey })   // the collector does it within seconds: its request tells the rest, see undoOf()
         } else {
-          toast.success(tr(`Change #${id} undone`, `Зміну #${id} скасовано`))
+          toast.success(tr(`Change #${id} undone`, `Зміну #${id} скасовано`) + lost, lost ? lasting(lost) : undefined)
           await show((now) => ({ ...now, journal: now.journal.map((j) => (j.id === id ? { ...j, undone: true, can_undo: false } : j)) }))
         }
       } catch (e) {

@@ -100,6 +100,14 @@ it("undoes a change once", async () => {
   expect([work().journal[0], said(toast.success), now().undoing.size]).toEqual([{ ...entry, undone: true, can_undo: false }, ["Зміну #5 скасовано"], 0])
 })
 
+it("tells what a chat has lost with it, closed or no longer saved again, and for longer", async () => {
+  const done = now().undo(entry)
+  answer({ ok: true, direct_off: 1, wake_off: 1 })
+  await done
+  expect(vi.mocked(toast.success).mock.calls).toEqual([["Зміну #5 скасовано. Дозвіл писати одразу знято, чатів: 1. Дозвіл будити застосунки знято, чатів: 1. "
+    + "Дозвіл сам не повернеться, його треба дати ще раз", { duration: 15_000 }]])
+})
+
 it("does not call a change in Telegram undone before the collector has undone it, and asks for its request at once", async () => {
   const going = { ...request, id: 9, kind: "undo", status: "approved", change: 5, text: "Скасувати зміну #5: Telegram" } as AgentRequest
   let load: () => void = () => {}

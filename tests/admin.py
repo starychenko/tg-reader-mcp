@@ -592,7 +592,7 @@ async def agent_page(c, pool) -> None:
         r = await post(f"/api/journal/{n}/undo", body)
         assert r.status_code == status, (part, r.text)
         return r.json()
-    assert await undo('"Рідко"') == {"ok": True}
+    assert await undo('"Рідко"') == {"ok": True, "direct_off": 0, "wake_off": 0}
     assert await pool.fetchval("SELECT count(*) FROM chat_rules WHERE chat_id = $1", RARE) == 0
     assert "вже" in (await undo('"Рідко"', 409))["error"]
     await undo('"Друг"')
@@ -1006,12 +1006,13 @@ async def left_to_be_sent(c, pool) -> None:
     # an undone opening closes the chat
     for cancel, asked in ((False, 0), (True, 3)):
         assert (await post(f"/api/chats/{both}/close", {"closed": True, "cancel": False})).status_code == (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
+        await permits.allow(pool, both, "Іван", True)   # so there is something to be lost with it
         path, before = f"/api/journal/{await pool.fetchval('SELECT max(id) FROM audit')}/undo", await state()
         assert (await post(path, {"cancel": "так"})).status_code == 400
         r = await post(path, {"sure": True})
         assert (r.status_code, r.json()["scheduled"]) == (409, 3) and await state() == before, r.text
         r = await post(path, {"cancel": cancel})
-        assert r.json() == {"ok": True} and await state() != before and await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == asked, r.text
+        assert r.json() == {"ok": True, "direct_off": 1, "wake_off": 0} and await state() != before and await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == asked, r.text
         assert (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
     await pool.execute("DELETE FROM requests")
     # a new way in has to be put here: into the checks above, if it takes something from agents

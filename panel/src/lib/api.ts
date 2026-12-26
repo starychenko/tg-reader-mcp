@@ -343,7 +343,7 @@ export const api = {
   fileOf: (r: AgentRequest) => `/api/requests/${r.id}/file`,
   /** without `sure` the server refuses what would delete stored data (409); pending: the collector does it in Telegram within seconds */
   undoChange: (account: string, id: number, sure: boolean, cancel?: boolean) =>
-    request<{ pending?: boolean }>(`/api/journal/${id}/undo`, { ...(sure && { sure }), cancel }, account),
+    request<{ pending?: boolean } & SightChanged>(`/api/journal/${id}/undo`, { ...(sure && { sure }), cancel }, account),
   apps: () => request<Apps>("/api/apps"),
   /** `query` is what the app has sent the browser with, as it is */
   askApp: (query: string) => request<AppQuestion>("/api/apps/ask", { query }),

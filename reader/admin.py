@@ -406,8 +406,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         d = await find(pool, chat_id)
         async with pool.acquire() as con, con.transaction():
             ids = await chat_actions.ids(con, chat_id)
-            direct = closed and [acc for acc in await chat_actions.accounts(con)
-                                 if await con.fetchval(f"SELECT EXISTS (SELECT 1 FROM {acc}direct_chats WHERE chat_id = ANY($1::bigint[]))", ids)]
+            direct = closed and await writes_at_once(con, ids)
             was, woke = await journal.state(con, "close", json.dumps(ids)), await waking(con)
             try:
                 changed = await chat_actions.close(con, ids, d["title"]) if closed else await chat_actions.reopen(con, ids)
@@ -420,7 +419,12 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["chat_id"] in ids] if closed else [], cancel, "panel")
             wake_off = await waking(con) < woke
         # one chat, in however many accounts it was written to at once or woke an app
-        return web.json_response({"ok": True, "direct_off": int(bool(changed and direct)), "wake_off": int(wake_off), "cancelled": n})
+        return web.json_response({"ok": True, "direct_off": int(changed and direct), "wake_off": int(wake_off), "cancelled": n})
+
+    async def writes_at_once(con, ids: list[int]) -> bool:
+        """Whether agents may write to the chat at once, in any of his accounts. ids: chat_actions.ids()."""
+        return any([await con.fetchval(f"SELECT EXISTS (SELECT 1 FROM {acc}direct_chats WHERE chat_id = ANY($1::bigint[]))", ids)
+                    for acc in await chat_actions.accounts(con)])
 
     async def allow(request: web.Request):
         """Whether an agent writes to the chat at once; to any other each message goes once the owner has confirmed it."""
@@ -870,16 +874,21 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 # the words of an entry of his own are ours, and he has read them
                 if r and r["kind"] and r["made_by"] == "agent" and not r["undone_at"] and not sure and (what := await journal.beyond(con, r)):
                     return web.json_response({"error": what, "sure": True}, status=409)
+                woke, direct = await waking(con), False
                 done = await journal.undo(con, n, owner=True)
+                if done and r["kind"] == "rule" and not await chat_actions.kept(con, int(r["ref"])):   # as in switch()
+                    await con.execute("DELETE FROM wake_chats WHERE chat_id = $1", int(r["ref"]))
                 if done and r["kind"] == "close" and json.loads(r["was"]):   # he had opened the chat, and now it is closed again
                     ids = json.loads(r["ref"])
+                    direct = await writes_at_once(con, ids)
                     await ahead.settle(con, [x for x in await ahead.found(con, mine_at()) if x["chat_id"] in ids], cancel, "panel")
             except ValueError as e:
                 return web.json_response({"error": str(e)}, status=409)
             except (KeyError, TypeError, AttributeError):   # none of ours
                 return web.json_response({"error": tr("the entry of the journal is broken, it cannot be undone",
                                                       "запис журналу зіпсований, скасувати його не можна")}, status=409)
-        return web.json_response({"ok": True}) if done else \
+            wake_off = await waking(con) < woke
+        return web.json_response({"ok": True, "direct_off": int(direct), "wake_off": int(wake_off)}) if done else \
             web.json_response({"error": tr("this change has been undone already", "цю зміну вже скасовано")}, status=409)
 
     async def decisions(request: web.Request):

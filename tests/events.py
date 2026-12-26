@@ -444,6 +444,18 @@ async def taken_back(app: App, pool) -> None:
             await rounds()
             assert SITE.told() == [], SITE.told()   # and that message is one of before
     assert await pool.fetchval("SELECT count(*) FROM acc_2.wake_chats") == 0   # hidden is hidden in both accounts
+    # nor when he undoes in the journal that he has let it be saved, or opened
+    async def undone(path: str, off: dict, on: dict) -> tuple:
+        for body in (off, on):
+            assert (await app.set(path, **body)).status_code == 200
+        n = await pool.fetchval("SELECT max(id) FROM audit WHERE kind IS NOT NULL")
+        assert (await app.set(f"chats/{IVAN}/wake", on=True)).status_code == 200
+        r, left = (await app.set(f"journal/{n}/undo")).json(), await pool.fetchval("SELECT count(*) FROM wake_chats WHERE chat_id = $1", IVAN)
+        assert (await app.set(path, **on)).status_code == 200 and not await pool.fetchval("SELECT count(*) FROM wake_chats WHERE chat_id = $1", IVAN)
+        return r["direct_off"], r["wake_off"], left
+    assert await undone(f"chats/{IVAN}", {"save": False}, {"save": True}) == (0, 1, 0)
+    assert await undone(f"chats/{IVAN}/close", {"closed": True}, {"closed": False}) == (0, 1, 1)   # it goes when he opens the chat: reopen()
+    assert (await app.set(f"chats/{IVAN}/wake", on=True)).status_code == 200
     await app.set(f"chats/{TEAM}/wake", on=True)
 
 
