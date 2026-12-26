@@ -226,7 +226,7 @@ it("tells of a chat in whole sentences", () => {
   expect(purgeText(chat)).toBe(`"Chat 1": 1,200 messages and files, 5 MB. This is deleted from the database for good, nothing changes in Telegram itself.${backups}`)
   expect(purgeText({ ...chat, n: 1, files: 0, gone: true }))
     .toBe(`"Chat 1": 1 message. This is deleted from the database for good and cannot be downloaded again: the chat is no longer in Telegram.${backups}`)
-  expect(writeQuestion(chat, true).text).toMatch(/^"Chat 1": when you ask, .* at once\. For now this changes nothing: messages are turned off, you can allow them on the "Settings" page\.$/)
+  expect(writeQuestion(chat, true).text).toMatch(/^"Chat 1": when you ask, .* at once\. For now this changes nothing: messages are turned off, you can allow them on the Settings page\.$/)
 })
 
 it("sorts names as the English do, Latin before Cyrillic", () => {

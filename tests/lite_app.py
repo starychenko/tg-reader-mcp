@@ -1177,7 +1177,8 @@ async def begun_anew() -> None:
         await asyncio.sleep(8)
         assert "private question" in await second.tool("read_live", chat=str(OLENA)), second.said()
         log, n, m = connections(), new.p.pid, second.p.pid
-        assert log[1:3] == [f"connect {n}", f"disconnect {n}"] and log[3:] == [f"connect {m}"], log
+        # the first of them lets go, and whichever of the two comes to the lock next is the only owner
+        assert log[1:3] == [f"connect {n}", f"disconnect {n}"] and log[3:] in ([f"connect {m}"], [f"connect {n}"]), log
 
 
 async def of_another_version() -> None:

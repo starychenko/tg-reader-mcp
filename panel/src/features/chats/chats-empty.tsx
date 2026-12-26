@@ -37,7 +37,7 @@ export function ChatsEmpty({ none, noLogin, noSend, view, query, onView, onClear
     <Nothing icon={PenLineIcon} title={tr("No such chats yet", "Таких чатів ще немає")}
       text={tr('To let the agent write in a chat without a confirmation each time, choose "Allow writing at once" in the menu next to it.',
         'Щоб агент писав у чат без окремого підтвердження, вибери в меню біля нього "Дозволити писати одразу".')
-        + (noSend ? tr(' Also allow messages on the "Settings" page.', ' І ввімкни повідомлення на сторінці "Налаштування".') : "")} />
+        + (noSend ? tr(' Also allow messages on the Settings page.', ' І ввімкни повідомлення на сторінці "Налаштування".') : "")} />
   )
   if (view === "saved") return (
     <Nothing icon={InboxIcon} title={tr("No chats are saved yet", "Поки жоден чат не зберігається")}

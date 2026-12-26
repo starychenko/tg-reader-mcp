@@ -104,7 +104,7 @@ export function SettingsPage({ accounts, onConnect }: { accounts: AccountsState;
       about={tr("What the agent may do, recognition, alerts, what is saved.", "Що агент може робити, розпізнавання, сповіщення, зберігання.")}>
       {list && !own ? <NoAccount list={list} onConnect={onConnect} /> : (
         <>
-          {failure && <LoadError title={tr("Could not get the settings", "Не вдалося отримати налаштування")} text={failure.message} onRetry={retry} busy={busy} />}
+          {failure && <LoadError title={tr("Could not load the settings", "Не вдалося отримати налаштування")} text={failure.message} onRetry={retry} busy={busy} />}
           {ready ? (
             <div className="flex flex-col gap-8">
               {settings.groups.slice(0, 3).map(groupOf)}

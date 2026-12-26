@@ -46,7 +46,7 @@ export function SettingRow({ setting: s, raw: typed, tried, folders, onChange, o
         {none && (
           <p role="status" className="flex gap-2 text-sm text-warning">
             <InfoIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {tr('No folder: only the chats that you turn on one by one on the page "Chats" will be saved.',
+            {tr('No folder: only the chats that you turn on one by one on the Chats page will be saved.',
               'Жодної папки: зберігатимуться лише чати, які ти ввімкнеш по одному на сторінці "Чати".')}
           </p>
         )}

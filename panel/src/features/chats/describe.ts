@@ -60,7 +60,7 @@ export const writeQuestion = (c: Chat, noSend: boolean): Question => ({
   text: tr(
     `"${c.title}": when you ask, the agent will send, edit and forward messages here, react and mark the chat as read without a confirmation each time. You still confirm deletions, except of messages the agent itself wrote here at once.`,
     `"${c.title}": коли попросиш, агент надсилатиме, правитиме й пересилатиме сюди повідомлення, ставитиме реакції та "прочитано" без окремого підтвердження. Видалення й далі підтверджуєш ти, крім того, що агент сам тут написав одразу.`)
-    + (noSend ? tr(' For now this changes nothing: messages are turned off, you can allow them on the "Settings" page.',
+    + (noSend ? tr(' For now this changes nothing: messages are turned off, you can allow them on the Settings page.',
       ' Поки що це нічого не змінить: повідомлення вимкнено, дозволити їх можна на сторінці "Налаштування".') : ""),
 })
 

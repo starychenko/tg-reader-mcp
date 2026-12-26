@@ -31,7 +31,7 @@ export const VIEWS: { id: ViewId; name: string; test: (c: Chat) => boolean; abou
   },
   {
     id: "direct", name: tr("Writes at once", "Пише одразу"), test: (c) => c.direct && canAllow(c),
-    about: (_, noSend) => noSend ? tr('The permission to write here at once is not active yet: messages are turned off, you can allow them on the "Settings" page.',
+    about: (_, noSend) => noSend ? tr('The permission to write here at once is not active yet: messages are turned off, you can allow them on the Settings page.',
       'Дозвіл писати сюди одразу ще не діє: повідомлення вимкнено, дозволити їх можна на сторінці "Налаштування".')
       : tr("The agent writes here at once when you ask. In other chats you confirm each message.",
         "Сюди агент пише одразу, коли ти попросиш. В інших чатах кожне повідомлення підтверджуєш ти."),

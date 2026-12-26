@@ -24,7 +24,7 @@ export const LEVELS: { id: WritesLevel; name: string; about: string }[] = [
 export function withLevel({ writes, ...settings }: Awaited<ReturnType<typeof api.settings>>): Settings {
   const level: Setting = {
     key: LEVEL, kind: "level", value: writes, label: tr("Allowed", "Дозволено"), min: 0, max: 0, unit: "",
-    help: tr('The chats where the agent writes at once are chosen on the page "Chats", in the menu next to a chat.',
+    help: tr('The chats where the agent writes at once are chosen on the Chats page, in the menu next to a chat.',
       'Чати, у які агент пише одразу, вибираєш на сторінці "Чати" в меню біля чату.'),
   }
   return { ...settings, groups: [{ id: LEVEL, title: tr("What the agent may do in Telegram", "Що агент може робити в Telegram"), shared: false, items: [level] }, ...settings.groups] }

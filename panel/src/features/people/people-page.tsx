@@ -84,7 +84,7 @@ export function PeoplePage({ accounts, onConnect }: { accounts: AccountsState; o
     }>
       {accounts.list && !accounts.own ? <NoAccount list={accounts.list} onConnect={onConnect} /> : (
         <>
-          {failure && <LoadError title={tr("Could not get the list", "Не вдалося отримати список")} text={failure.message} onRetry={retry} busy={busy} />}
+          {failure && <LoadError title={tr("Could not load the list", "Не вдалося отримати список")} text={failure.message} onRetry={retry} busy={busy} />}
           <div ref={box} className="flex flex-col gap-3">
             {(people || !failure) && (
               <>
