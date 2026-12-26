@@ -297,7 +297,9 @@ Services, networks, roles and data flows: [docs/architecture.md](https://github.
 ## Server: quick start
 
 ```bash
-# passwords and tokens: openssl rand -hex 24; TG_API_ID, TG_API_HASH: my.telegram.org; your time zone, folders and language
+# as root, on the server. Fill in .env after the first line, before the rest:
+#   every password and token: openssl rand -hex 24; TG_API_ID, TG_API_HASH: my.telegram.org; your time zone, folders and language
+#   BOT_TOKEN, OWNER_ID: a bot from @BotFather and your Telegram id, required; ADMIN_ORIGIN, ADMIN_EMAILS: the panel lets nobody in without them
 cp .env.example .env && chmod 600 .env
 mkdir -p backups data media
 chown 70:70 backups && chown 10002:10002 data media && chmod 700 backups data media
