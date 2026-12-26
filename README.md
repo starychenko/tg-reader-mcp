@@ -208,8 +208,8 @@ and a model can be wrong; what holds it is your list of chats, which the server 
 
 What is done lands in the journal, and most of it can be put back from there: a draft, a folder, an edit, a reaction; a message that was
 sent is deleted for everybody. An agent can put back its own changes too, when you ask for it, and of what others see only where it writes
-at once. A deletion and a read mark cannot be taken back. A scheduled message is sent by Telegram itself, so when you take writing away or
-close a chat, you are told how many of them are still to go, and they are cancelled unless you say to leave them. No more than 30 changes go out in 10 minutes. There are no
+at once. A deletion and a read mark cannot be taken back. A scheduled message is sent by Telegram itself, so when you take writing away, or
+close or hide a chat, you are told how many of them are still to go, and they are cancelled unless you say to leave them. No more than 30 changes go out in 10 minutes. There are no
 mass mailings, no administrator's rights, no blocking, no payments, and there will not be.
 
 After you change the level, start a new chat in the AI client, or restart it: it reads the list of tools when it connects.
