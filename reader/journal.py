@@ -166,7 +166,7 @@ async def change(con, text: str, kind: str, ref, to, **about) -> int:
 async def change_setting(con, key: str, now, then, note: str = "", **about) -> int:
     """note: of which account, on whose word."""
     s = settings.SETTINGS[key]
-    return await change(con, tr(f'setting "{s.name}"{note}: {now} -> {then}', f'налаштування "{s.name}"{note}: {now} -> {then}'),
+    return await change(con, tr(f'setting "{s.label}"{note}: {now} -> {then}', f'налаштування "{s.label}"{note}: {now} -> {then}'),
                         "setting", key, {"value": then}, **about)
 
 
@@ -183,7 +183,7 @@ async def beyond(con, r) -> str:
         s, c = settings.SETTINGS[r["ref"]], await settings.values(con)
         then = was["value"] if was else settings.DEFAULTS[s.key]
         if settings.needs_owner(s.key, then, c):
-            return f"{s.name}: {plain(settings.written(s, getattr(c, s.key)))} -> {plain(settings.written(s, then))}"
+            return f"{s.label}: {plain(settings.written(s, getattr(c, s.key)))} -> {plain(settings.written(s, then))}"
     return ""
 
 
