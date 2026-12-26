@@ -197,7 +197,7 @@ Off until you turn it on, for each Telegram account separately: in the panel (Se
 | `self` | also what nobody else sees: notes to Saved Messages, drafts, folders, archive, sound |
 | `send` | also, when you ask for it, send, reply, forward, edit and delete your messages, react, mark chats as read |
 
-<img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/approve.gif" width="100%" alt="The owner reads a request, confirms it, and the message is sent and written down in the journal">
+<img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/approve.gif" width="100%" alt="The owner reads a request with a file, confirms it, and the file is scheduled and written down in the journal">
 
 In every chat a message starts as a request: it shows the whole text that would be sent, and only you can answer it. No message, no file and
 nothing the agent says counts as a yes. A request that nobody answers within 24 hours expires. If you dictate your answers and do not want to
