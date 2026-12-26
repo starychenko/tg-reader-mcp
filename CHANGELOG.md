@@ -1,6 +1,83 @@
-# Зміни
+# Changelog
 
-Формат - [Keep a Changelog](https://keepachangelog.com/uk/1.1.0/), версії - [SemVer](https://semver.org/lang/uk/).
+The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions are [SemVer](https://semver.org/). Entries up to
+1.1.0 are in Ukrainian.
+
+## [Unreleased]
+
+You can now show agents only the chats you choose. Messages may have formatting, a file and a time to be sent. The light edition is set up by one
+command and turns voice messages into text. ChatGPT, Claude and other apps connect to the server by OAuth, and a new message can wake them.
+The panel, the digest and the documents are in English too. The program is called **Unofficial Telegram MCP** now; the command and the
+repository are `tg-reader-mcp` as before.
+
+**When updating**
+
+- Light edition: close the AI clients and `tg-reader-mcp serve`, then run the line of step 2 in the [README](README.md#light-edition-start-in-five-minutes)
+  again. Version 1.1.0 does not open the database after that: if you may want to go back, copy `~/.tg-reader` first.
+- Server: `./deploy.sh` as usual. There is a new container, `courier`, and `deploy.sh` makes the password for it, `COURIER_DB_PASSWORD`. If you
+  update by hand, put your own in `.env`: letters and digits, 16 or more.
+- `AGENT_LANG` is the language of the panel and the digest too: with `en` they turn English. What is stored already (labels of attachments, the
+  journal) keeps its language.
+- Your proxy in front of the agents' domain has to let `POST /upload` through, with a body of up to 10 MB, if agents are to send files from their
+  computers. If you turn OAuth on, also `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`,
+  `/.well-known/oauth-authorization-server`, `/oauth/token` and `/oauth/revoke`.
+- Start the AI clients anew: they read the list of tools when they connect.
+- To go back to 1.1.0, take all the services back together: the new `mcp` with the old collector would send a scheduled message at once. Version
+  1.1.0 does not know of "Only chosen" and shows agents every chat but the closed ones. See [operations](docs/operations.md).
+
+### Added
+- **Only chosen chats.** As before, agents see all chats but the closed ones; now you can turn that round, and they see only the chats and the
+  folders of Telegram you have chosen: in the archive, live, in lists and in `sql`. `search_telegram` is not there for them then. In the panel
+  this is "What the agent sees" on the Chats page and "Show to the agent" in the menu next to a chat, in the light edition the commands
+  `tg-reader-mcp sees` and `choose`. Before a folder is shown you see which chats that opens; those an agent has moved there come first.
+- **One command for the light edition**: `tg-reader-mcp setup` installs the program, signs you in, asks which folders to save and which chats
+  agents see, and connects Claude Code, Claude Desktop, Cursor and Codex, each only after your yes. It changes only its own entry in the settings
+  of a client; a file with comments or mistakes in it is left alone, and you are shown the text to paste. `setup --remove` takes the entries out.
+  `tg-reader-mcp connect` also prints the settings for VS Code and Copilot CLI.
+- **Voice messages as text in the light edition**, video notes too; they are then found by search. Off until you turn it on with
+  `tg-reader-mcp voice`: through Telegram Premium or your own key of ElevenLabs, OpenAI or Groq, with a limit of hours a month. `status` and
+  `service_status` show the cost and what waits; `v_messages` has the column `recognized`, as on the server.
+- **Formatting**: with `markdown=true` `send_message`, `save_draft`, `change_message` and `change_scheduled` turn marks into bold, italic,
+  strikethrough, code, quotes and links under words. The request shows you every hidden address whole; in a draft a link is written out.
+- **Files**: `send_message` can carry one file or picture of up to 10 MB, written by the agent, uploaded to `POST /upload` of the server or taken
+  from `~/.tg-reader/outbox` of the light edition. The request shows its name, size, type and the beginning of a text, and warns when the
+  contents are not what the name says; in the panel you can download it first. Your yes is to these very bytes: a changed file is not sent.
+- **Scheduled messages**: `send_message` takes `at`, from a minute to a year ahead, and Telegram sends it then. The new tools `scheduled_messages`
+  and `change_scheduled` show what waits in a chat, change it or cancel it. When you take writing away, or close or hide a chat, you are told how
+  many are still to go, and they are cancelled unless you say to leave them.
+- **ChatGPT, Claude and other apps by OAuth** (server), without `MCP_TOKEN`: set `MCP_ORIGIN` in `.env`. You allow each app on a page of the panel that
+  shows which site asks and what it would get; "Connected apps" on the Agent page tells when each was last used and has a button to revoke it,
+  which works from the next call. Keys are stored only as hashes and change at every refresh. Built to the published pages of OpenAI and
+  Anthropic, not tried with the real ones yet.
+- **A new message can wake a connected app** (server; MCP Events by webhook, after the draft SEP-3415). You choose the chats. The event has only the
+  numbers of the account, the chat and the message and the time: no text, title or name. Such an app writes nothing at once: each of its
+  messages waits for your yes, in every chat, until a day after its last subscription. Not tried with the real ChatGPT yet.
+- **English everywhere**: the panel, the daily digest, the reasons why a sign-in or recognition stopped, and the documents (`docs/`; the Ukrainian ones
+  are in `docs/uk/`).
+- A benchmark beside two other Telegram servers, in one Docker image without network: [bench/README.md](bench/README.md) has the numbers and says
+  where the others are better.
+
+### Changed
+- There are 38 tools instead of 36, and 9 of them an agent sees only while writing is allowed. Each has a title for people.
+- The list of tools takes less of a model's context: in English about 5,600 tokens instead of 8,100 while writing is off, and 7,500 instead of 9,800 with
+  everything.
+- Search knows the word forms of English: "company" finds "companies", "paid" finds "pay". A query may have up to 30 words instead of 10.
+- `sql`: a query with a wrong column is answered with the columns of the views it names.
+- After closing a chat the panel says that writing there at once is taken back too; opening the chat again does not bring it back.
+- Daily backups leave out connected apps, so that a restored copy brings back no access you have revoked, and files that wait to be sent.
+
+### Fixed
+- Recognition: a busy database or a full disk no longer loses a text that was paid for. Before, the same file was sent and paid for again and again,
+  and the limit of the month did not count it.
+- Panel: a double click in a question no longer does the thing twice.
+- Panel: on a phone a message no longer covers the question under it.
+
+### Security
+- Recognition sends nothing more from a chat as soon as you close it to the agent. Before, a voice message or a photo could still go out until the
+  collector had looked at the rules.
+- The program can send Telegram 16 kinds of requests that change something instead of 13: the new ones are for files and for cancelling what is
+  scheduled. Each still passes only by a permit made for that very request.
+- The keys of connected apps and of their webhooks are masked in answers, like other secrets.
 
 ## [1.1.0] - 2026-12-26
 
@@ -223,4 +300,5 @@
 - Щоденні резервні копії, `deploy.sh` з тестами і перевіркою, обмеження памʼяті процесів Postgres, CI з чотирма
   наборами тестів.
 
+[Unreleased]: https://github.com/starychenko/tg-reader-mcp/compare/v1.1.0...HEAD
 [1.1.0]: https://github.com/starychenko/tg-reader-mcp/releases/tag/v1.1.0
