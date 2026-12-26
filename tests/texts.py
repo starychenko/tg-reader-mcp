@@ -1,5 +1,6 @@
 """The texts in two languages, offline: python tests/texts.py"""
 import ast
+import json
 import os
 import re
 import subprocess
@@ -166,5 +167,13 @@ for _admin, _ok in (("https://tg-admin.example.com", True), ("", False), ("http:
     _run = subprocess.run([sys.executable, "-c", "import reader.config"], capture_output=True, text=True,
                           env={**os.environ, "MCP_ORIGIN": "https://tg-mcp.example.com", "ADMIN_ORIGIN": _admin})
     assert (_run.returncode == 0) is _ok and ("ValueError: MCP_ORIGIN needs ADMIN_ORIGIN" in _run.stderr) is not _ok, (_admin, _run)
+
+# the tables of bench/README.md are what the last run gave, and the benchmark goes neither into the package nor into the server's image
+sys.path.insert(0, str(_root / "bench"))
+import run  # noqa: E402
+_bench = (_root / "bench" / "README.md").read_text(encoding="utf-8")
+assert run.with_tables(_bench, json.loads((_root / "bench" / "results.json").read_text(encoding="utf-8"))) == _bench, "run the benchmark again"
+for _name in ("pyproject.toml", "Dockerfile"):
+    assert not re.search(r"bench|COPY \. ", (_root / _name).read_text(encoding="utf-8")), _name
 
 print("texts checks passed")

@@ -325,7 +325,11 @@ uv run --with anthropic==2.17.0 python tests/lite_suites.py tools   # перев
 `reader/lite/` - легкий варіант: SQLite з інтерфейсом asyncpg, тож збирач та інструменти - той самий код; запити до Postgres
 перекладаються на ходу (`translate.py`), а невідоме слово - помилка, а не здогад.
 
-Усі йдуть у CI (`.github/workflows/check.yml`) на кожен pull request і на кожен push у `main` (перевірки легкого варіанта в
+Скільки контексту забирають інструменти і чи правильні відповіді поруч із двома іншими MCP-серверами для Telegram -
+[bench/README.md](bench/README.md), одна команда Docker. Після зміни описів інструментів `bench/choose.py` питає модель, чи бере вона
+потрібний інструмент (50 запитань, платно, вручну).
+
+Усі тести йдуть у CI (`.github/workflows/check.yml`) на кожен pull request і на кожен push у `main` (перевірки легкого варіанта в
 приватному репозиторії - лише на pull request); там же перевіряються панель (`cd panel && npm ci && npm run typecheck &&
 npm run lint && npm test && npm run build`) і зібраний образ. Не в CI лише репетиція міграції на згенерованому обсязі,
 `tests/rehearse_migration.py`. Обидва скрипти `bash` працюють і в Git Bash на Windows.
