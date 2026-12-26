@@ -78,7 +78,7 @@ Telegram, уже підключений цим користувачем, не з
 ## Підключення застосунків (OAuth)
 
 Лише з `MCP_ORIGIN` у `.env`. ChatGPT, Claude чи інший застосунок підключається сам, а дозволяє власник у панелі (`reader/oauth.py`).
-Зі справжніми ChatGPT і Claude ще [не перевірено](roadmap.md#не-перевірено).
+Зі справжніми ChatGPT і Claude ще [не перевірено](roadmap.md#що-вміє-агент).
 
 ```mermaid
 sequenceDiagram

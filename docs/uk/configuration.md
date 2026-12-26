@@ -127,8 +127,8 @@
 
 ## Дайджест (профіль `digest`, вимкнений)
 
-`DIGEST_MODEL`, `DIGEST_EFFORT`, `DIGEST_TIMES` (`09:00,14:00`), `DIGEST_DAYS` (`1,2,3,4,5`), `MY_ALIASES`,
-`MAX_WINDOW_H` (72), `ITEM_TTL_DAYS` (7). Увімкнути: `COMPOSE_PROFILES=digest`.
+`DIGEST_MODEL` (`claude-sonnet-5-5`), `DIGEST_EFFORT` (`low`), `DIGEST_TIMES` (`09:00,14:00`), `DIGEST_DAYS` (`1,2,3,4,5`), `MY_ALIASES` (як ще
+тебе називають у чатах), `MAX_WINDOW_H` (72), `ITEM_TTL_DAYS` (7). Увімкнути: `COMPOSE_PROFILES=digest`.
 
 Вручну: `docker compose run --rm digest python -m reader digest --dry` лише показує дайджест (запит до Claude API робить):
 нічого не надсилає і пунктів не змінює, у базі лишається тільки рядок у `digests` з `sent = false`.
