@@ -18,6 +18,10 @@ _RULES = [(re.compile(pattern), new) for pattern, new in (
     (r"= ANY ?\(ARRAY(\(SELECT [^()]*\))\)", r"IN \1"),
     (r"<> ALL ?\(ARRAY(\(SELECT [^()]*\))\)", r"NOT IN \1"),
     (r"\bunnest\((\?\d+)(?:::\w+\[\])?\) AS (\w+)", r"(SELECT value AS \2 FROM json_each(\1))"),
+    (r"\bunnest\((\w+\.\w+)\) AS (\w+)\(value\)", r"json_each(\1) AS \2"),
+    (r"\bunnest\((\?\d+)::\w+\[\], (\?\d+)::\w+\[\], (\?\d+)::\w+\[\]\) AS (\w+) \((\w+), (\w+), (\w+)\)",
+     r"(SELECT a.value AS \5, b.value AS \6, c.value AS \7 FROM json_each(\1) a JOIN json_each(\2) b ON b.key = a.key "
+     r"JOIN json_each(\3) c ON c.key = a.key) AS \4"),
     *((rf"\bmake_interval\({unit} => ([^()]+)\)", rf"((\1) * {sec * 1_000_000})")
       for unit, sec in (("secs", 1), ("mins", 60), ("hours", 3600), ("days", 86400))),
     (r"(?<![?\w.])((?:\w+\.)?\w+)::text\b", r"CAST(\1 AS TEXT)"),

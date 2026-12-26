@@ -198,3 +198,4 @@ GRANT USAGE ON SCHEMA {usr} TO recognizer_app;
 GRANT SELECT ON user_settings TO recognizer_app;
 GRANT SELECT, UPDATE (status, checked_at) ON secrets TO recognizer_app;
 GRANT SELECT, INSERT, UPDATE ON recognition_usage TO recognizer_app;
+GRANT SELECT (chat_id) ON closed_chats TO recognizer_app;   -- nothing of them is sent anywhere

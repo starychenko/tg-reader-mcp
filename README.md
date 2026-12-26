@@ -31,7 +31,8 @@ There are two editions of the same code:
 | The agent's 36 tools, 29 of them while writing is off | the same | the same |
 | You confirm what the agent asks for | in the AI client itself, if it can ask you, or in a terminal | in the web panel, or by a button of the bot |
 | Telegram accounts | one per folder | several |
-| Voice and photos as text, web panel, bot with urgent messages, daily digest | no | yes |
+| Voice messages as text | through Telegram Premium or your own key | by your own key |
+| Photos as text, web panel, bot with urgent messages, daily digest | no | yes |
 
 ## Light edition: start in five minutes
 
@@ -67,6 +68,7 @@ much there is; until then the agent is told that the history is still being read
 | `tg-reader-mcp choose "Team"` | choose a chat for agents to see, `--folder "Work"`: a folder with all that is in it, `--no`: not any more |
 | `tg-reader-mcp writes self` | what agents may do in Telegram: `off`, `self` or `send`, see [below](#writing-in-telegram); without a level it shows the present one |
 | `tg-reader-mcp allow "Team"` | let agents write in this chat at once, `--no`: not any more; without a chat it lists such chats |
+| `tg-reader-mcp voice telegram` | voice messages and video notes as text: `telegram`, `elevenlabs`, `openai`, `groq` or `off`, see [recognition](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/recognition.md) |
 | `tg-reader-mcp approve` | answer what agents ask you to confirm |
 | `tg-reader-mcp serve` | the server over HTTP on 127.0.0.1 with a bearer token; keeps reading while no client is open |
 
@@ -160,10 +162,11 @@ These 7 appear once you allow [writing](#writing-in-telegram):
 
 </details>
 
-On the server voice messages, video notes and photos can be turned into text (ElevenLabs, OpenAI, Groq or Claude). That is off
-until you add a key in the panel.
+Voice messages and video notes can be turned into text and are then found like any other. That is off until you turn it on: in the
+light edition with `tg-reader-mcp voice`, through Telegram Premium or your own key of ElevenLabs, OpenAI or Groq; on the server by adding
+such a key in the panel, where Claude can read photos too.
 
-There you also get a web panel (which chats are saved, which are closed to the agent, what it asks and what it has changed, decisions,
+On the server you also get a web panel (which chats are saved, which are closed to the agent, what it asks and what it has changed, decisions,
 people, accounts, settings) and a bot that tells you about urgent messages, problems, requests of the agent and every change it makes to
 your data. Several Telegram accounts of one owner work
 side by side.
@@ -234,8 +237,8 @@ On the server also:
 
 The light edition runs under your own user, so its walls stand between the agent's *tools* and your Telegram, not between other
 programs of yours and its folder: **an agent that may also run commands on this computer can read and change `~/.tg-reader` itself**, the
-session, the level of writing and your answers included. The commands `writes`, `allow`, `approve`, `open` and `close --delete` ask for a
-real terminal, but that stops a mistake, not a determined program. Give such an agent the server, or do not allow it to touch that folder.
+session, the level of writing and your answers included. The commands `writes`, `allow`, `approve`, `voice`, `open` and `close --delete`
+ask for a real terminal, but that stops a mistake, not a determined program. Give such an agent the server, or do not allow it to touch that folder.
 
 What it does not protect from is written down too: [docs/security.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/security.md) (Ukrainian), in short in
 [SECURITY.md](https://github.com/starychenko/tg-reader-mcp/blob/main/SECURITY.md).

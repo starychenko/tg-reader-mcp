@@ -43,7 +43,7 @@ _ANY = "NOT EXISTS (SELECT 1 FROM FILE.chosen_only)"   # as in reader/schema.py
 VIEWS = {
     "v_messages": f"""SELECT m.chat_id, c.title AS chat, m.msg_id, local(m.date) AS date, m.sender_id, m.sender_name, m.mentioned, m.text, m.media,
         m.reply_to, m.topic_id, t.title AS topic, m.fwd_from, CASE WHEN NOT m.edit_hide THEN local(m.edited_at) END AS edited_at, m.out, m.media_kind, m.media_size,
-        m.media_status, m.media_name, m.links, m.quote, m.reactions
+        m.media_status, m.media_name, m.recognized, m.links, m.quote, m.reactions
         FROM FILE.messages m JOIN FILE.chats c ON c.id = m.chat_id AND {_OPEN}
         LEFT JOIN FILE.topics t ON t.chat_id = m.chat_id AND t.topic_id = m.topic_id WHERE NOT m.deleted""",
     "v_chats": f"SELECT c.id, c.title, c.kind FROM FILE.chats c WHERE {_OPEN}",
@@ -73,7 +73,7 @@ VIEWS = {
 TOLD = ("""Any SELECT, read-only, for counts and summaries. The database is SQLite. Views:
     v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id,
     topic: the title of the forum topic, fwd_from, edited_at, out, media_kind, media_size, media_status, media_name,
-    links: lines "<address> <words>", quote, reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
+    recognized: words of a voice message, links: lines "<address> <words>", quote, reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
     v_chats, v_dialogs, v_directory (groups: of people, not chats, a JSON list), v_decisions; v_tool_calls: the log of tool calls (at, tool, args,
     ms, chars, head/tail of the answer, error);
     files: v_files (chat_id, chat, msg_id, date, sender_name, name, kind, sheets: JSON, rows, cut, notes, error),
@@ -91,7 +91,7 @@ TOLD = ("""Any SELECT, read-only, for counts and summaries. The database is SQLi
     """Довільний SELECT лише на читання - для підрахунків і зведень. База - SQLite. Views:
     v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id,
     topic: назва теми форуму, fwd_from, edited_at, out, media_kind, media_size, media_status, media_name,
-    links: рядки "<адреса> <слова>", quote: цитата, reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
+    recognized: слова голосового, links: рядки "<адреса> <слова>", quote: цитата, reactions: JSON [{"emoji", "count", "mine", "by": [{"id", "name"}]}]),
     v_chats, v_dialogs, v_directory (groups: людей, не чатів, список JSON), v_decisions; v_tool_calls: журнал викликів інструментів (at, tool, args,
     ms, chars, head/tail відповіді, error);
     файли: v_files (chat_id, chat, msg_id, date, sender_name, name, kind, sheets: JSON, rows, cut, notes, error),

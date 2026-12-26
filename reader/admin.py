@@ -691,7 +691,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         value = value.strip() if value is not None else None
-        if value is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{20,300}", value):
+        if value is not None and not settings.KEY_RE.fullmatch(value):
             return web.json_response({"error": tr("this does not look like a key: copy the whole of it once more",
                                                   "це не схоже на ключ: скопіюй його ще раз повністю")}, status=400)
         pool = request["db"]

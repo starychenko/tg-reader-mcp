@@ -38,11 +38,11 @@ from pydantic import BaseModel, Field, ValidationError
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
-from .common import PANEL_NOTE, REGULAR_NOTE, setup_logging
+from .common import PANEL_NOTE, REGULAR_NOTE, month, setup_logging
 from . import chats, confirm, content, docs, groups as people_groups, journal, oauth, parse_file, permits, schema, scope, settings
 from .accounts import media_dir
 from .chats import link as msg_link
-from .config import SERVICE_CHATS, cfg, internal_port
+from .config import SERVICE_CHATS, Config, cfg, internal_port
 from .docs import Doc, col_letter, parse_columns, parse_rows
 from .groups import as_seen
 from .lang import ALLOWING, ANSWER_AT, CHOOSING, CLOSING, OPENING, RUN, SIGN_IN, STATE, tr
@@ -2973,11 +2973,39 @@ def number(v: float) -> str:
     return s if cfg.lang == "en" else s.replace(".", ",")
 
 
+async def recognition(pool: asyncpg.Pool, c: Config) -> list[str]:
+    """A line for each kind of files: whether it is on, what it has done and cost this month, what waits and why."""
+    used = {r["kind"]: r for r in await pool.fetch("SELECT kind, sum(n) AS n, sum(seconds) AS sec, sum(usd) AS usd FROM recognition_usage "
+                                                   "WHERE month = $1 GROUP BY kind", month())}
+    queue, out = json.loads(await pool.fetchval("SELECT value FROM v_admin_state WHERE key = 'recognizer'") or "{}"), []
+    kinds = (("voice", c.stt_on, tr("voice", "голосові")), ("photo", c.img_on, tr("photos", "фото")))
+    for kind, on, name in kinds[:1] if cfg.lite else kinds:
+        n, sec, usd = (used[kind]["n"], used[kind]["sec"], used[kind]["usd"]) if kind in used else (0, 0, 0)
+        spent = tr(f", {number(sec / 3600)} h of {c.stt_month_hours}, {number(usd)} $", f", {number(sec / 3600)} год з {c.stt_month_hours}, {number(usd)} $") \
+            if kind == "voice" else tr(f", {number(usd)} $ of {c.img_month_usd}", f", {number(usd)} $ з {c.img_month_usd}")
+        left, is_on = queue.get(kind) or {}, tr("on", "увімкнено") if on else tr("off", "вимкнено")
+        if cfg.lite:   # the settings, where the model is, do not tell of it here
+            if not on:
+                out.append(tr(f"Recognition, {name}: {is_on}; the owner turns it on in a terminal: tg-reader-mcp voice",
+                              f"Розпізнавання, {name}: {is_on}; вмикає власник у терміналі: tg-reader-mcp voice"))
+                continue
+            is_on += f", {settings.STT[c.stt_model][0]}"
+            if c.stt_model.startswith("telegram/"):
+                spent = ""
+        line = tr(f"Recognition, {name}: {is_on}; this month {n}{spent}", f"Розпізнавання, {name}: {is_on}; за місяць {n}{spent}")
+        if left.get("waiting"):
+            line += tr(f"; waiting {left['waiting']}", f"; чекають {left['waiting']}")
+        out.append(line + (f"; {one_line(left['note'])}" if left.get("note") else ""))
+    return out
+
+
 @tool(READ, "all", title=("State of the service", "Стан сервісу"),
       uk="""Стан сервісу: чи працює збирач і вхід у Telegram, скільки збережено, строки, резервна копія, розпізнавання і його витрати за
     місяць, скільки запитів чекають власника.""", lite=(
-    """The state of the service: whether it reads Telegram, how much is saved and for how long, how many requests wait for the owner.""",
-    """Стан сервісу: чи читається Telegram, скільки й на який строк збережено, скільки запитів чекають власника."""))
+    """The state of the service: whether it reads Telegram, how much is saved and for how long, whether voice messages are turned into
+    text and what that has cost this month, how many requests wait for the owner.""",
+    """Стан сервісу: чи читається Telegram, скільки й на який строк збережено, чи перетворюються голосові на текст і скільки це коштувало
+    за місяць, скільки запитів чекають власника."""))
 async def service_status(account: AccountArg = None) -> str:
     """The state of the service: whether the collector and the session of Telegram work, how much is saved and for how long, the
     backup, the recognition and what it has cost this month, how many requests wait for the owner."""
@@ -2999,18 +3027,7 @@ async def service_status(account: AccountArg = None) -> str:
         copy = await pool.fetchval(f"SELECT updated_at FROM {schema.schema_name('account', scope.FIRST_ACCOUNT)}.v_admin_state WHERE key = 'backup:last'")
         copied = local(copy) if copy else tr("none yet", "ще не було")
         out.append(tr(f"The last backup: {copied}", f"Остання резервна копія: {copied}"))
-        used = {r["kind"]: r for r in await pool.fetch("SELECT kind, sum(n) AS n, sum(seconds) AS sec, sum(usd) AS usd FROM recognition_usage "
-                                                       "WHERE month = date_trunc('month', now())::date GROUP BY kind")}
-        queue = json.loads(st["recognizer"]["value"]) if "recognizer" in st else {}
-        for kind, on, name in (("voice", c.stt_on, tr("voice", "голосові")), ("photo", c.img_on, tr("photos", "фото"))):
-            n, sec, usd = (used[kind]["n"], used[kind]["sec"], used[kind]["usd"]) if kind in used else (0, 0, 0)
-            spent = tr(f"{number(sec / 3600)} h of {c.stt_month_hours}, {number(usd)} $", f"{number(sec / 3600)} год з {c.stt_month_hours}, {number(usd)} $") \
-                if kind == "voice" else tr(f"{number(usd)} $ of {c.img_month_usd}", f"{number(usd)} $ з {c.img_month_usd}")
-            left, is_on = queue.get(kind) or {}, tr("on", "увімкнено") if on else tr("off", "вимкнено")
-            line = tr(f"Recognition, {name}: {is_on}; this month {n}, {spent}", f"Розпізнавання, {name}: {is_on}; за місяць {n}, {spent}")
-            if left.get("waiting"):
-                line += tr(f"; waiting {left['waiting']}", f"; чекають {left['waiting']}")
-            out.append(line + (f"; {one_line(left['note'])}" if left.get("note") else ""))
+    out += await recognition(pool, c)
     if n := await pool.fetchval(f"SELECT count(*) FROM requests WHERE account_id = $1 AND {confirm.OPEN} AND {REQUESTS_SEEN}", chosen().id):
         out.append(tr(f"Requests waiting for the owner: {n} (changes lists them)", f"Запитів чекають власника: {n} (перелік - changes)"))
     return (await health() or tr("Everything works.\n", "Усе працює.\n")) + "\n".join(out)

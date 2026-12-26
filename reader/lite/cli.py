@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import json
+import logging
 import os
 import re
 import secrets
@@ -679,11 +680,108 @@ async def cmd_approve(_args) -> None:
     await _with_db(approve)
 
 
+def _asked(source: str, model: str, days: int, hours: int) -> str:
+    """What the owner agrees to: where the sound goes, and what it costs."""
+    from .. import settings
+    from ..lang import tr
+    from ..mcp_server import number
+    if source == "telegram":
+        return tr("Telegram itself will turn into text the voice messages and round videos of all saved chats: new ones and those of the last "
+                  f"{days} days. This program tells it only which message. By its privacy policy Telegram may pass the sound to Google for this. "
+                  "With Telegram Premium it costs nothing more, without it Telegram does only a few short ones a week.",
+                  "Сам Telegram перетворюватиме на текст голосові й відеокружечки всіх збережених чатів: нові й за останні "
+                  f"{days} днів. Програма каже йому лише, яке це повідомлення. За політикою приватності Telegram може передати звук для цього Google. "
+                  "З Telegram Premium це без доплати, без нього Telegram розшифровує лише кілька коротких на тиждень.")
+    service, price = settings.PROVIDERS[source], settings.STT[model][1]
+    return tr("The sound of voice messages and round videos of all saved chats, new ones and those of the last "
+              f"{days} days, will leave this computer for {service}. You pay {service}: about {number(price)} $ an hour, up to {hours} h a month, "
+              f"about {number(price * hours)} $. The key is kept in {home.DATABASE}: whoever can read that folder can read it.",
+              "Звук голосових і відеокружечків усіх збережених чатів, нових і за останні "
+              f"{days} днів, ітиме з цього компʼютера до {service}. Платиш {service} ти: близько {number(price)} $ за годину, до {hours} год на місяць, "
+              f"близько {number(price * hours)} $. Ключ лежить у {home.DATABASE}: хто може читати цю теку, може прочитати і його.")
+
+
+async def _key_of(source: str, saved: str | None) -> tuple[str, str]:
+    """What the owner types, or the one saved before, and what the service says of it: "ok", "" when it cannot be asked now."""
+    from .. import recognizer, settings
+    from ..lang import tr
+    from . import login
+    service = settings.PROVIDERS[source]
+    ask = tr(f"The key of {service} (not shown; Enter - the saved one): ", f"Ключ {service} (не видно; Enter - збережений): ") if saved else \
+        tr(f"The key of {service} (not shown): ", f"Ключ {service} (не видно): ")
+    key = await login.typed(ask, hidden=True) or saved or ""
+    if not settings.KEY_RE.fullmatch(key):
+        raise login.Stop(tr("This does not look like a key: copy the whole of it once more. Nothing is changed.",
+                            "Це не схоже на ключ: скопіюй його ще раз повністю. Нічого не змінено."))
+    logging.getLogger("httpx").setLevel(logging.WARNING)   # the library of the tools turns the log on: a line of it for every request
+    async with recognizer.web() as http:
+        said = await recognizer.check_key(http, source, key)
+    if said not in ("ok", ""):
+        raise login.Stop(tr(f"{service}: {said}. Nothing is changed.", f"{service}: {said}. Нічого не змінено."))
+    return key, said
+
+
+async def cmd_voice(args) -> None:
+    from .. import journal, settings
+    from ..lang import tr
+    from ..mcp_server import recognition
+    from .login import Stop
+
+    async def voice(pool) -> None:
+        c, source = await settings.values(pool), args.source
+        if args.hours is not None and source not in settings.PROVIDERS:
+            raise Stop(tr("--hours is for elevenlabs, openai and groq: only they are paid for.",
+                          "--hours - для elevenlabs, openai і groq: платні лише вони."))
+        if source:
+            saved = {r["name"]: r["value"] for r in await pool.fetch("SELECT name, value FROM secrets")}
+            new, key = {"stt_on": source != "off"}, None
+            if source != "off":   # to turn it off needs nobody
+                _person("voice")
+                new["stt_model"] = model = next(m for m in settings.STT if m.startswith(source + "/"))
+                try:
+                    hours = settings.check(settings.SETTINGS["stt_month_hours"], c.stt_month_hours if args.hours is None else args.hours)
+                except ValueError as e:
+                    raise Stop(str(e)) from None
+                await _agreed(_asked(source, model, c.retention_days, hours))
+                if source != "telegram":
+                    key, said = await _key_of(source, saved.get(source))
+                    new["stt_month_hours"] = hours
+            async with pool.acquire() as con, con.transaction():
+                await con.execute("DELETE FROM secrets")
+                if key:
+                    await con.execute("INSERT INTO secrets (name, value, hint, status) VALUES ($1, $2, $3, $4)", source, key, key[-4:], said)
+                for k, v in new.items():
+                    await con.execute("INSERT INTO user_settings (key, value) VALUES ($1, $2) "
+                                      "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", k, json.dumps(v))
+                # what was said of the last source: the queue will say its own
+                await con.execute("DELETE FROM state WHERE key IN ('hear:until', 'recognizer')")
+                if new["stt_on"]:
+                    await con.execute("DELETE FROM recognition WHERE status = 'error'")   # too long without Premium, for one: tried anew
+                    by = settings.STT[model][0] + (tr(f", up to {hours} h a month", f", до {hours} год на місяць") if key else "")
+                    await journal.told(con, tr(f"voice messages as text: {by}", f"голосові як текст: {by}"), owner=True)
+                elif c.stt_on:
+                    await journal.told(con, tr("voice messages as text: off", "голосові як текст: вимкнено"), owner=True)
+            # what is deleted is wiped from the file at once, but from the journal of SQLite beside it only by this. 1: somebody reads it
+            if set(saved.values()) - {key} and await pool.change(lambda con: con.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()[0]):
+                print(tr("The old key leaves the disk once the AI clients and serve are closed.",
+                         "Старий ключ зникне з диска, коли закриються AI-клієнти й serve."))
+            if key and not said:
+                print(tr("There was no connection to check the key: it is checked when the program works.",
+                         "Ключ не перевірено, бо немає звʼязку: його буде перевірено, коли програма працюватиме."))
+        print("\n".join(await recognition(pool, await settings.values(pool))))
+        if source == "off":
+            print(tr("What is text already stays.", "Те, що вже стало текстом, лишається."))
+        elif source:
+            print(tr("It works while an AI client or tg-reader-mcp serve is running.",
+                     "Працює, поки відкрито AI-клієнт або tg-reader-mcp serve."))
+    await _with_db(voice)
+
+
 async def cmd_status(_args) -> None:
     from .. import confirm, permits, settings
     from ..config import cfg
     from ..lang import tr
-    from ..mcp_server import local
+    from ..mcp_server import local, recognition
 
     async def status(pool) -> None:
         await settings.load(pool)
@@ -698,6 +796,7 @@ async def cmd_status(_args) -> None:
                  f"Чатів зберігається: {n['chats']}, повідомлень {n['messages']}, історія ще дочитується: {n['left']}\nЗакрито для агента: {n['closed']}"))
         print(await _seen(pool))
         print(tr("Writing in Telegram: ", "Запис у Telegram: ") + _level(await permits.level(pool)))
+        print("\n".join(await recognition(pool, cfg)))
         if waiting := await pool.fetchval(f"SELECT count(*) FROM requests WHERE {confirm.OPEN}"):
             print(tr(f"Waiting for your answer: {waiting}. To answer: {home.RUN} approve", f"Чекає твоєї відповіді: {waiting}. Відповісти: {home.RUN} approve"))
         for text in json.loads(st["problems"]["value"] or "[]") if "problems" in st else ():
@@ -774,6 +873,11 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("chat", nargs="?", help="number, @name or title")
     c.add_argument("--no", action="store_true", help="not any more")
     sub.add_parser("approve", help="answer what agents ask you to confirm")
+    c = sub.add_parser("voice", help="turn voice messages into text; without a source: show whether it is on")
+    c.add_argument("source", nargs="?", choices=("telegram", "elevenlabs", "openai", "groq", "off"),
+                   help="telegram: Telegram itself does it, with Telegram Premium for nothing more; elevenlabs, openai, groq: that service, "
+                        "by your own key; off: not any more")
+    c.add_argument("--hours", type=int, help="how many hours of sound a month a service may be paid for")
     sub.add_parser("status", help="what is saved, and what is wrong")
     c = sub.add_parser("serve", help="the MCP server over HTTP on this computer, for several clients; keeps reading while they are closed")
     c.add_argument("--port", type=int, default=home.PORT)

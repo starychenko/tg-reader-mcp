@@ -1,7 +1,7 @@
 -- The tables of schema/user.sql and schema/account.sql for the light edition: one user, one account, one SQLite file.
 -- Applied when PRAGMA user_version is lower than VERSION of store.py: raise that with every change here, and write into CHANGES what a file that exists needs. Moments are whole microseconds since 1970 (UTC), days are texts "2026-12-25", lists are JSON;
 -- which column holds which is told by its name (reader/lite/db.py). The marks in braces: schema.visible() and CHOSEN of store.py.
--- What the light edition has no use for is left out: digests, recognition, roles, the settings of the panel.
+-- What the light edition has no use for is left out: digests, roles, the settings of the panel.
 
 CREATE TABLE IF NOT EXISTS chats (
     id            INTEGER PRIMARY KEY,
@@ -25,7 +25,7 @@ CREATE TABLE IF NOT EXISTS messages (
     out          INTEGER NOT NULL DEFAULT 0,
     text         TEXT NOT NULL DEFAULT '',
     media        TEXT,
-    recognized   TEXT NOT NULL DEFAULT '',   -- always empty here: the search of the tools reads it
+    recognized   TEXT NOT NULL DEFAULT '',   -- the words of a voice message
     reply_to     INTEGER,
     topic_id     INTEGER,
     fwd_from     TEXT,
@@ -228,9 +228,39 @@ CREATE TABLE IF NOT EXISTS tool_calls (
 );
 CREATE INDEX IF NOT EXISTS tool_calls_at ON tool_calls (at);
 
+-- voice messages already handled; the words themselves are in messages.recognized
+CREATE TABLE IF NOT EXISTS recognition (
+    chat_id INTEGER NOT NULL,
+    msg_id  INTEGER NOT NULL,
+    status  TEXT NOT NULL,
+    model   TEXT NOT NULL,
+    error   TEXT,
+    tries   INTEGER NOT NULL DEFAULT 1,
+    at      INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER)),
+    PRIMARY KEY (chat_id, msg_id),
+    FOREIGN KEY (chat_id, msg_id) REFERENCES messages (chat_id, msg_id) ON DELETE CASCADE
+);
+-- the key of the service that recognizes them: one at most
+CREATE TABLE IF NOT EXISTS secrets (
+    name       TEXT PRIMARY KEY,
+    value      TEXT NOT NULL,
+    hint       TEXT NOT NULL,
+    status     TEXT NOT NULL DEFAULT '',
+    checked_at INTEGER,
+    updated_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER))
+);
+CREATE TABLE IF NOT EXISTS recognition_usage (
+    month   TEXT NOT NULL,
+    kind    TEXT NOT NULL,
+    model   TEXT NOT NULL,
+    n       INTEGER NOT NULL DEFAULT 0,
+    seconds REAL NOT NULL DEFAULT 0,
+    usd     REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (month, kind, model)
+);
+
 -- never filled here, but the cleaning and the settings the two editions share look into them
 CREATE TABLE IF NOT EXISTS items (chat_id INTEGER, msg_id INTEGER, kind TEXT, text TEXT, created_at INTEGER);
-CREATE TABLE IF NOT EXISTS recognition (chat_id INTEGER, msg_id INTEGER, PRIMARY KEY (chat_id, msg_id));
 CREATE TABLE IF NOT EXISTS digests (created_at INTEGER);
 CREATE TABLE IF NOT EXISTS alerts_sent (chat_id INTEGER, msg_id INTEGER, reason TEXT, sent_at INTEGER, PRIMARY KEY (chat_id, msg_id));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);

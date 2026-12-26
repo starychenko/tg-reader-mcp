@@ -12,7 +12,7 @@ from .db import Connection, Pool
 from .translate import translate
 
 log = logging.getLogger("lite.store")
-VERSION = 5          # of schema.sql: PRAGMA user_version
+VERSION = 7          # of schema.sql: PRAGMA user_version
 # what a file of an earlier version needs before schema.sql, which makes only the tables that are missing. A new file gets none of it
 CHANGES = {2: """
 ALTER TABLE messages ADD COLUMN quote TEXT;
@@ -32,7 +32,9 @@ ALTER TABLE audit ADD COLUMN undone_by TEXT;
 ALTER TABLE audit ADD COLUMN by_collector INTEGER NOT NULL DEFAULT 0;
 """, 4: """
 DROP TABLE IF EXISTS writable_chats;
-"""}   # 4: there the owner confirmed each message, and direct_chats asks for a yes of its own
+""", 7: """
+DROP TABLE IF EXISTS recognition;
+"""}   # 4: there the owner confirmed each message, and direct_chats asks for a yes of its own. 7: nothing was ever in it
 # chosen_now of schema/account.sql. {at}: where the tables are, for the agent's sql (sql.py), whose guard would take a WITH for a view of its own
 _OWN = """(SELECT chat_id AS id FROM {at}chosen_chats UNION SELECT d.id FROM {at}dialogs d
     WHERE EXISTS (SELECT 1 FROM json_each(d.folders) f JOIN {at}chosen_folders c ON lower(c.name) = lower(f.value))) o"""
@@ -94,9 +96,14 @@ async def _indexer_alive(con: Connection) -> str:
     return await con.execute(_AT, "indexer:heartbeat", str(int(time.time())))
 
 
+async def _recognizer_report(con: Connection, report: str) -> str:
+    return await con.execute(_AT, "recognizer", report)
+
+
 SPECIAL = {"WITH was AS (SELECT updated_at": _beat, "WITH due AS (INSERT INTO state": _retry_failed,
            "WITH u AS (UPDATE chats": _read_further, "FROM unnest($1::bigint[], $2::bigint[]) AS o": _evicted,
-           "SELECT request_rules_refresh()": _rules_changed, "SELECT indexer_heartbeat()": _indexer_alive}
+           "SELECT request_rules_refresh()": _rules_changed, "SELECT indexer_heartbeat()": _indexer_alive,
+           "SELECT recognizer_report($1)": _recognizer_report}
 
 
 def _upgrade(con: sqlite3.Connection) -> int:
