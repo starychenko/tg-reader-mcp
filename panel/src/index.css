@@ -160,6 +160,10 @@
 [data-sonner-toaster][data-x-position="right"] {
   margin-right: var(--removed-body-scroll-bar-size, 0);
 }
+/* A question comes over the messages, or on a phone one would cover its title, and it cannot be closed while the question is open. */
+body:has([role="alertdialog"]) [data-sonner-toaster] {
+  z-index: 40;
+}
 
 /* what Radix Select would add by itself (build/csp-styles.ts) */
 [data-radix-select-viewport] {
