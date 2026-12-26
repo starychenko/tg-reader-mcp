@@ -223,6 +223,11 @@ class Telegram(collect.ReadOnlyClient):
         """The entities as they come, from what was sent."""
         return [T.MessageEntityMentionName(e.offset, e.length, e.user_id.user_id) if isinstance(e, T.InputMessageEntityMentionName) else e for e in entities or ()]
 
+    @staticmethod
+    def _header(r):
+        """What a message answers and the topic it is in, as they come."""
+        return r.reply_to and T.MessageReplyHeader(reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id))
+
     def _updates(self, *updates):
         return T.Updates(updates=list(updates), users=[], chats=[], date=NOW, seq=1)
 
@@ -233,7 +238,7 @@ class Telegram(collect.ReadOnlyClient):
         there = self.queue.setdefault(self._id(r.peer), [])
         n = self.random[r.random_id] = max([m.id for m in there] or [4]) + 1
         there.append(T.Message(id=n, peer_id=utils.get_peer(self._id(r.peer)), date=r.schedule_date, message=r.message, out=True, from_id=T.PeerUser(ME),
-                               entities=self._come(r.entities), **more))
+                               entities=self._come(r.entities), reply_to=self._header(r), **more))
         return self._updates(T.UpdateMessageID(id=n, random_id=r.random_id), T.UpdateNewScheduledMessage(copy.deepcopy(there[-1])))
 
     def messages_GetScheduledHistoryRequest(self, r):
@@ -253,8 +258,7 @@ class Telegram(collect.ReadOnlyClient):
     def messages_SendMessageRequest(self, r):
         if r.schedule_date:
             return self._later(r)
-        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), entities=self._come(r.entities), reply_to=r.reply_to and T.MessageReplyHeader(
-            reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id)))
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), entities=self._come(r.entities), reply_to=self._header(r))
         if self._id(r.peer) == OLENA:   # in private Telegram answers in short
             return T.UpdateShortSentMessage(id=mid, pts=1, pts_count=1, date=NOW, out=True)
         return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
@@ -271,8 +275,7 @@ class Telegram(collect.ReadOnlyClient):
         media = photo(len(data)) if isinstance(r.media, T.InputMediaUploadedPhoto) else doc(len(data), r.media.attributes[0].file_name)
         if r.schedule_date:
             return self._later(r, media=media)
-        mid = self._put(self._id(r.peer), r.message, r.random_id, media=media, entities=self._come(r.entities), reply_to=r.reply_to and T.MessageReplyHeader(
-            reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id)))
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=media, entities=self._come(r.entities), reply_to=self._header(r))
         self.files[mid] = data
         return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
 
@@ -3618,6 +3621,21 @@ async def write_files_broken_off() -> None:
             assert not await w.answer() and await rows_held() == [len(data)]
             assert await w.answer() and await ended(n) == ("done", f"[{OLENA}/{only()[-1].id}]") and [m.message for m in only()].count(name) == 1, await ended(n)
         assert await rows_held() == []
+    # without Premium Telegram asks to wait between the parts: a little is waited out, and more than that is told at once
+    pauses, real = [], asyncio.sleep
+
+    async def pause(sec, *_):
+        pauses.append(sec)
+        await real(0)
+    with patch.object(writes.asyncio, "sleep", pause):
+        failing(tg, "upload.SaveFilePartRequest", errors.FloodPremiumWaitError(None, 6), times=writes.TRIES)
+        n = await approved(tg, "send", OLENA, text="повільно", **await held(PDF, "a.pdf"))
+        assert await w.answer() and (await ended(n))[0] == "done" and pauses == [6] * writes.TRIES and tg.files[only()[-1].id] == PDF, (await ended(n), pauses)
+        for seconds, times in ((collect.AGENT_WAITS + 1, 1), (9, 3)):
+            pauses.clear()
+            failing(tg, "upload.SaveFilePartRequest", errors.FloodWaitError(None, seconds), times)
+            n = await approved(tg, "send", OLENA, text="ні", **await held(PDF, "a.pdf"))
+            assert await w.answer() and "зачекати" in (await ended(n))[1] and pauses == [seconds] * (times - 1) and only()[-1].message == "повільно", (await ended(n), pauses)
 
     # the owner thinks better of it in the middle
     let = w._let
@@ -4526,6 +4544,10 @@ async def write_scheduled() -> None:
         got = (await ask("/scheduled", chat=OLENA, quote=300)).json()["messages"]
         assert [(x["msg_id"], x["own"]) for x in got] == [(6, True), (5, True), (9, False)] and got[1]["date"] == day, got
         assert got[1]["said"] == f's5, {permits.clock(day)}: "Добрий ранок"' and got[2]["said"] == 's9, коли адресат буде в мережі, повторюється: "моє"' and len(got[0]["mark"]) == 64, got
+        assert [x["repeats"] for x in got] == [False, False, True], got
+        del col.peers[TEAM]   # of a forum that is saved the server of the tools has the names
+        [there] = (await ask("/scheduled", chat=TEAM)).json()["messages"]
+        assert (there["topic_id"], there["topic"]) == (7, "Ціни"), there
         assert "said" not in (await ask("/scheduled", chat=OLENA)).json()["messages"][0]
         await permits.set_level(DB, "self")
         assert (await ask("/scheduled", chat=OLENA)).status_code == 403
@@ -4580,6 +4602,11 @@ async def write_scheduled() -> None:
     failing(tg, "messages.SendMessageRequest", LOST_ON_THE_WAY[0], taken=True)
     r = await w.act({"action": "send", "chat": OLENA, "text": "одне", "at": day})
     assert [x.id for x in tg.queue[OLENA] if x.message == "одне"] == [r["scheduled"]] and (await journal_of(r["change"]))["ref"], r
+    # nor found there: it waits all the same, and nobody hears that it was sent
+    failing(tg, "messages.SendMessageRequest", LOST_ON_THE_WAY[0], taken=True)
+    with patch.object(w, "_queue", AsyncMock(side_effect=PermissionError)):
+        r = await w.act({"action": "send", "chat": OLENA, "text": "без номера", "at": day})
+    assert r["text"] == f"відкладено, повідомлення на {permits.clock(day)}" and r["change"] is None and tg.queue[OLENA][-1].message == "без номера", r
     # Telegram has sent it at once, and one of which it says nothing is none of both kinds
     for more, want in (([T.UpdateNewMessage(message(OLENA, 77), 1, 1)], (77, None)), ([], (None, None))):
         assert writes._number(tg._updates(T.UpdateMessageID(id=77, random_id=3), *more), 3, True) == want
@@ -4665,7 +4692,7 @@ async def write_scheduled_confirmed() -> None:
         return confirm.text(await DB.fetchrow("SELECT * FROM requests WHERE id = $1", n))
     n, result = await done("send", text="Добрий ранок", at=day)
     m = tg.queue[OLENA][0]
-    assert result == "[s5]" and m.date.isoformat() == day and len(tg.chats[OLENA]) == 1
+    assert result == "відкладено [s5]" and m.date.isoformat() == day and len(tg.chats[OLENA]) == 1
     assert (await words(n)).endswith(f" {permits.clock(day)}\n\nДобрий ранок") and (await words(n)).startswith("Написати в"), await words(n)
     j = await DB.fetchrow("SELECT * FROM audit ORDER BY id DESC LIMIT 1")
     assert j["made_by"] == "owner" and "[s5]" in j["text"], tuple(j)

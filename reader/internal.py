@@ -507,13 +507,14 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
 
     async def scheduled(request):
         """What waits for its time in a chat, the owner's own too, the first to go on top. said, mark: as in message(). own: an agent has
-        scheduled it itself and nobody has touched it since."""
+        scheduled it itself and nobody has touched it since. repeats: once sent, it waits again."""
         b = await request.json()
         peer = await peer_for(b["chat"])
         await permits.check(col.pool, "send")
-        return web.json_response({"messages": [
-            {**msg_dict(m, id_of(peer), me_id=me_id), "own": own} | ({"said": line_of(m, me_id, int(b["quote"]), later=True), "mark": mark_of(m)} if b.get("quote") else {})
-            for m, own in await writer.queue(peer)]})
+        return web.json_response({"messages": await with_topics([
+            {**msg_dict(m, id_of(peer), me_id=me_id), "own": own, "repeats": bool(m.schedule_repeat_period)}
+            | ({"said": line_of(m, me_id, int(b["quote"]), later=True), "mark": mark_of(m)} if b.get("quote") else {})
+            for m, own in await writer.queue(peer)])})
 
     async def act(request):
         try:

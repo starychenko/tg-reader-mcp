@@ -539,8 +539,8 @@ def links_of(m: dict, full: bool, text: str) -> str:
     return "; ".join(out)
 
 
-def fmt(m: dict, show_chat: bool, full: bool = False, compact: bool = False, cap: int = MSG_MAX) -> str:
-    """One message on one line. compact: inside one chat - only [msg_id] (the header names the chat).
+def fmt(m: dict, show_chat: bool, full: bool = False, compact: bool = False, cap: int | None = MSG_MAX) -> str:
+    """One message on one line. compact: inside one chat - only [msg_id] (the header names the chat). cap: None for what get_message cannot show.
     Roles of senders go to a legend above the list (legend()), links only with full (get_message)."""
     if m.get("chat_id") in SERVICE_CHATS:
         return tr(f"[{m['chat_id']}/{m['msg_id']}] a service message of Telegram, hidden",
@@ -574,10 +574,10 @@ def fmt(m: dict, show_chat: bool, full: bool = False, compact: bool = False, cap
         if link:
             head += f" {link}"
     text = mask(m.get("text") or "")   # before cutting: a number cut in half would no longer look like one
-    links = links_of(m, full, text)
+    links = links_of(m, full or cap is None, text)
     if as_seen(text[:100]).startswith("["):   # tags of ours stand before the text, and one written in it would pass for them
         text = "\\" + text
-    if len(text) > cap and not full:
+    if cap and len(text) > cap and not full:
         text = text[:cap] + tr(f"... [{len(text) - cap} characters cut, in full: get_message]",
                                f"... [обрізано {len(text) - cap} симв., повністю: get_message]")
     body = text if full else text.replace("\n", " ⏎ ")
@@ -594,7 +594,7 @@ def fmt(m: dict, show_chat: bool, full: bool = False, compact: bool = False, cap
             heard = mask(m["recognized"])
             if not full:
                 heard = heard.replace("\n", " ⏎ ")
-                if len(heard) > cap:
+                if cap and len(heard) > cap:
                     heard = heard[:cap] + tr(f"... [{len(heard) - cap} characters cut, in full: get_message]",
                                              f"... [обрізано {len(heard) - cap} симв., повністю: get_message]")
             tag += tr(f", recognized: {heard}", f", розпізнано: {heard}")
@@ -3428,8 +3428,9 @@ async def scheduled_messages(chat: str | int, account: AccountArg = None) -> str
     chat_id, title = await to_change(chat, "send")
     lines = []
     for m in await waiting_there(chat_id):
-        line, time = fmt(m | {"msg_id": f"s{m['msg_id']}"}, False, compact=True, cap=permits.MESSAGE), local(m["date"])
-        lines.append(line.replace(time, permits.clock(m["date"]) if datetime.fromisoformat(m["date"]) == permits.ONLINE else time, 1))
+        line, time = fmt(m | {"msg_id": f"s{m['msg_id']}"}, False, compact=True, cap=None), local(m["date"])
+        then = (permits.clock(m["date"]) if datetime.fromisoformat(m["date"]) == permits.ONLINE else time) + (tr(", repeated", ", повторюється") if m.get("repeats") else "")
+        lines.append(line.replace(time, then, 1))
     return where(title) + (tr("scheduled\n", "відкладені\n") + fit(lines, tr("The rest is in Telegram itself.", "Решта - у самому Telegram."), unit=tr("messages", "повідомлень"))
                            if lines else tr("nothing is scheduled.", "нічого не відкладено."))
 

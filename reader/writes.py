@@ -32,7 +32,7 @@ from telethon.tl.types import (
 )
 
 from . import ahead, confirm, content, journal, markup, outgoing, permits
-from .collect import CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
+from .collect import AGENT_WAITS, CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
 from .lang import tr
 from .scope import NOT_CHOSEN, OWNER_CLOSED
 
@@ -396,20 +396,27 @@ class Writer:
         """The bytes, before the message that names them. Nobody sees a part of a file: it is no change to be counted, and one that fails
         has done nothing. Asked before every part: what the owner forbids meanwhile goes no further."""
         data, number = await outgoing.take(self.pool, p), int.from_bytes(os.urandom(8), "big", signed=True)
-        parts = range(0, len(data), PART)
+        parts, patience = range(0, len(data), PART), AGENT_WAITS
         for i, start in enumerate(parts):
-            for left in range(TRIES - 1, -1, -1):
+            left = TRIES
+            while True:
                 await self._allowed("send")
                 try:
                     await self._let(upload.SaveFilePartRequest(number, i, data[start:start + PART]), "send")
                     break
                 except LOST:
                     raise
+                except FLOOD as e:   # without Premium Telegram asks for it in the middle of any file
+                    patience -= e.seconds
+                    if patience < 0:
+                        raise
+                    await asyncio.sleep(e.seconds)
                 except BROKEN as e:
                     log.warning("a part of a file: %r", e)
+                    left -= 1
                     if not left:
                         raise Over from e
-                await asyncio.sleep(BREATH)
+                    await asyncio.sleep(BREATH)
         return InputFile(number, len(parts), f"picture.{p['looks']}" if p["picture"] else p["file_name"], hashlib.md5(data, usedforsecurity=False).hexdigest())
 
     async def _saying(self, p: dict, peer, text: str, found: list, **more) -> tuple:
@@ -810,7 +817,7 @@ class Writer:
             await self._message(peer, to)
         request, same, what = await self._saying(b, peer, text, found, reply_to=_reply(topic, to))
         done = await self._new(peer, request, request.random_id, chat, same, what, said=text, needed="send", quote=_quoted(text, found, b))
-        return self._sent(done, chat)
+        return self._sent(done, chat, "at" in b)
 
     async def _pass(self, b: dict) -> dict:
         """A message of any open chat: to Saved Messages, where nobody sees it, or on to a chat where agents write at once."""
@@ -831,11 +838,15 @@ class Writer:
                                tr(f"a message from {title}", f"повідомлення з {title}"), said=m.message, about=source)
 
     @staticmethod
-    def _sent(done: dict, chat: int) -> dict:
-        if done.get("scheduled"):
-            return {**done, "text": tr(f"scheduled, {done['text']} [s{done['scheduled']}]", f"відкладено, {done['text']} [s{done['scheduled']}]")}
-        where = f" [{chat}/{done['msg_id']}]" if done["msg_id"] else ""
-        return {**done, "text": tr(f"sent, {done['text']}{where}", f"надіслано, {done['text']}{where}")}
+    def _went(done: dict, chat: int, timed: bool) -> tuple[str, str]:
+        """In one word, and its number, if Telegram has said it: what waits for its time is never called sent."""
+        if done["msg_id"] or not timed:
+            return tr("sent", "надіслано"), f" [{chat}/{done['msg_id']}]" if done["msg_id"] else ""
+        return tr("scheduled", "відкладено"), f" [s{done['scheduled']}]" if done.get("scheduled") else ""
+
+    def _sent(self, done: dict, chat: int, timed: bool = False) -> dict:
+        how, number = self._went(done, chat, timed)
+        return {**done, "text": f"{how}, {done['text']}{number}"}
 
     async def _mend(self, b: dict) -> dict:
         """The owner's own message gets another text, or any message his reaction."""
@@ -1105,7 +1116,8 @@ class Writer:
             request = messages.ForwardMessagesRequest(source, [m.id], peer, random_id=[random_id])
             said_there, same, words = m.message, _copy_of(m), tr(f"a forwarded message, {note}", f"переслане повідомлення, {note}")
         done = await self._new(peer, request, random_id, chat, same, words, said=said_there, needed="send", owner=True, since=r["at"])
-        return f"[s{done['scheduled']}]" if done.get("scheduled") else f"[{chat}/{done['msg_id']}]" if done["msg_id"] else ""
+        how, number = self._went(done, chat, "at" in p)
+        return how + number if "at" in p else number.strip()   # "done" alone an agent would take for "sent"
 
     async def _change(self, kind: str, p: dict, peer, ref: dict, note: str) -> str:
         """A program that was stopped in the middle may have done it: what is so already is not done again."""

@@ -1246,7 +1246,8 @@ async def scheduled(pool) -> None:
     there = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).replace(second=0, microsecond=0, hour=10, minute=0) + timedelta(days=2)
     given, iso = f"{there:%Y-%m-%d %H:%M}", there.isoformat()
     m = {"chat_id": CHAT, "chat": "Команда", "sender": "Власник", "sender_id": 111, "out": True, "text": "Доброго\nдня", "media": None}
-    asked, queue = [], [{**m, "msg_id": 12, "date": iso, "own": True}, {**m, "msg_id": 5, "date": permits.ONLINE.isoformat(), "text": "моє " + "х" * 1500, "own": False}]
+    asked, queue = [], [{**m, "msg_id": 12, "date": iso, "own": True}, {**m, "msg_id": 5, "date": permits.ONLINE.isoformat(), "text": "моє " + "х" * 4000, "own": False, "repeats": True,
+                                                                        "links": "\n".join(f"https://shop.example/{i}" for i in range(5))}]
 
     async def telegram(path, payload, binary=False):
         asked.append((path, payload))
@@ -1279,7 +1280,8 @@ async def scheduled(pool) -> None:
         assert "РРРР-ММ-ДД" in await failure(M.send_message(CHAT, "Доброго дня", at="завтра")) and not asked
         # his own is shown too, and none of the numbers is one of a message
         r = await M.scheduled_messages(CHAT)
-        assert f"\n[s12] {M.local(iso)} | Я: Доброго ⏎ дня\n" in r and "\n[s5] коли адресат буде в мережі | Я: моє ххх" in r and "get_message" not in r and "2038" not in r, r
+        assert f"\n[s12] {M.local(iso)} | Я: Доброго ⏎ дня\n" in r and "\n[s5] коли адресат буде в мережі, повторюється | Я: [посилання: " in r and "2038" not in r, r
+        assert "get_message" not in r and "/4] моє х" in r and r.endswith("х" * 4000), "that tool does not know these numbers: all is here"
         assert asked == [("/scheduled", {"chat": CHAT})]
         for n in (12, "12", "s", "s12; s5", "-100/12"):
             assert "s12" in await failure(M.change_scheduled(CHAT, n, "cancel")), n
