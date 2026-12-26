@@ -391,14 +391,19 @@ for _q, _text in (("meeting", "we met"), ("met", "the meeting"), ("company", "Co
                   ("price", "pricing"), ("shipped", "shipping"), ("cancelled", "cancel"), ("movies", "movie"), ("boxes", "box"),
                   ("lenses", "lens"), ("cases", "case"), ("agreed", "agree"), ("studies", "studied"), ("people", "one person"),
                   ("children", "child"), ("using", "used"), ("try", "tried"), ("photos", "photo"), ("status", "statuses"),
-                  ("ship", "shipment"), ("LEGO", "Legos"), ("airpods", "AirPod"), ("deliver", "delivery"), ("звіт meetings", "meeting, звіти")):
+                  ("ship", "shipment"), ("adding", "we add"), ("fees", "a fee"), ("bees", "a bee"), ("LEGO", "Legos"),
+                  ("airpods", "AirPod"), ("deliver", "delivery"), ("звіт meetings", "meeting, звіти")):
     assert _hit(_q, _text), (_q, _text, parse_query(_q)[1])
     for _word in _re.findall("[a-z]{3,}", _q.lower()):   # whatever was found before the forms
         assert _hit(_word, f"x{_word}x"), (_word, parse_query(_word)[1])
 for _q, _text in (("LEGO", "legal"), ("meeting", "metal"), ("company", "companion"), ("supply", "supplier"), ("delivery", "delivered"),
                   ("news", "new"), ("goods", "good"), ("cars", "care"), ("rats", "rate"), ("planned", "plane"), ("filled", "file"),
-                  ("called", "cal"), ('"meeting"', "we met"), ("meetings", "we met"), ("paid", "repay"), ("e-mails", "e-mail")):
+                  ("called", "cal"), ('"meeting"', "we met"), ("meetings", "we met"), ("paid", "repay"), ("e-mails", "e-mail"),
+                  ("adding", "an ad, ads"), ("inning", "in"), ("fees", "a feed"), ("bees", "being"), ("seeing", "a seed"), ("wedding", "Wed 5 June"),
+                  ("herring", "her"), ("canned", "I can"), ("willing", "I will"), ("canvas", "Canva"), ("mars", "5 Mar"), ("leads", "LED"),
+                  ("LED", "a lead"), ("sitting", "Sat 10:00")):
     assert not _hit(_q, _text), (_q, _text, parse_query(_q)[1])
+assert parse_query("ab" * 20 + "ing")[1] == [["ab" * 20 + "ing"]]   # no word: the forms of 40,000 letters took the database minutes
 # 30 words, however they are grouped; one more is refused with their number, and none is left out in silence
 for _sep in (" ", " | "):
     assert sum(map(len, parse_query(_sep.join(f"слово{i}" for i in range(30)))[1])) == 30

@@ -336,7 +336,7 @@ async def main() -> None:
         plan = "\n".join(r[0] for r in await con.fetch(
             f"EXPLAIN SELECT 1 FROM messages m WHERE {M.SEARCH_DOC} ~ 'годинник'"))
         assert "messages_words_trgm" in plan, plan
-        for word in ("companies", "met"):   # a choice of forms leaves it something to go by
+        for word in ("companies", "met", "adding"):   # a choice of forms leaves it something to go by
             [[pattern]] = M.parse_query(word)[1]
             plan = "\n".join(r[0] for r in await con.fetch(f"EXPLAIN ANALYZE SELECT 1 FROM messages m WHERE {M.SEARCH_DOC} ~ '{pattern}'"))
             assert "messages_words_trgm" in plan and "Rows Removed by Index Recheck" not in plan, plan
