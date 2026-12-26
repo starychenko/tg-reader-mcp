@@ -13,7 +13,7 @@
 | Змінна | Що це |
 |---|---|
 | `POSTGRES_PASSWORD` | Пароль власника БД (`reader`). Задається при першому створенні бази; змінити потім - лише вручну в Postgres |
-| `MCP_DB_PASSWORD`, `AGENT_RO_PASSWORD`, `INDEXER_DB_PASSWORD`, `ADMIN_DB_PASSWORD`, `RECOGNIZER_DB_PASSWORD`, `CONNECTOR_DB_PASSWORD` | Паролі ролей БД. Лише літери й цифри, від 16 символів. Збирач ставить їх у базі при кожному старті; `deploy.sh` генерує відсутні й слабкі |
+| `MCP_DB_PASSWORD`, `AGENT_RO_PASSWORD`, `INDEXER_DB_PASSWORD`, `ADMIN_DB_PASSWORD`, `RECOGNIZER_DB_PASSWORD`, `CONNECTOR_DB_PASSWORD`, `COURIER_DB_PASSWORD` | Паролі ролей БД. Лише літери й цифри, від 16 символів. Збирач ставить їх у базі при кожному старті; `deploy.sh` генерує відсутні й слабкі |
 | `MCP_TOKEN` | Bearer-токен, з яким агент підключається до `/mcp`. Обовʼязково свій: з порожнім або прикладом `deploy.sh` нічого не деплоїть, а `mcp` не стартує |
 | `INTERNAL_TOKEN` | Токен внутрішнього API збирача. `deploy.sh` генерує відсутній і слабкий |
 | `CONNECTOR_TOKEN` | Токен між панеллю і `connector`. Порожній - `connector` відмовляє на всі запити. `deploy.sh` генерує відсутній і слабкий |
@@ -64,6 +64,7 @@
 | `EDGE_GATEWAY_IP`, `EDGE_ADMIN_IP` | `10.203.14.10`, `.11` | Адреси `gateway` і `admin` у ній |
 | `ADMIN_ORIGIN` | - | Адреса панелі (`https://tg-admin.example.com`): зміни приймаються лише зі сторінки з цього origin |
 | `ADMIN_EMAILS` | порожньо | Хто може зайти в панель, через кому. Порожньо - ніхто |
+| `MCP_ORIGIN` | порожньо | Адреса агента (`https://tg-agent.example.com`): маленькими літерами, без порту, шляху і `/` в кінці. З нею ChatGPT, Claude та інші [підключаються через OAuth](operations.md#підключити-chatgpt-чи-claude-через-oauth), без `MCP_TOKEN`; сам він діє й далі. Потрібен `ADMIN_ORIGIN` з `https://`. Порожньо - лише `MCP_TOKEN`. З неправильною адресою `mcp`, `admin` і `courier` не стартують |
 
 ## `.env`: запис у Telegram
 

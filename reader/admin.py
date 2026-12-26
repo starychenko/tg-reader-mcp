@@ -12,6 +12,8 @@ Every request names the Telegram account it is about (?account=<id>, by default 
 accounts. Signing in to Telegram is the work of the connector (connector.py): the panel passes the steps on, says itself
 who the user is, and neither keeps nor logs what was typed.
 
+Here the owner also allows an app to be connected (oauth.py) and takes it back. The page of that is /oauth/authorize, where the app sends him.
+
 Who enters: Pangolin signs the user in and sets Remote-Email (it overwrites whatever the client sent). The panel
 listens only on the edge address (ADMIN_BIND), where nothing but Pangolin and the gateway lives, and lets in only
 ADMIN_EMAILS. A change must be JSON sent from the panel's own page (Origin), so another site cannot click for the owner.
@@ -21,7 +23,9 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
+import time
 import traceback
 from pathlib import Path
 
@@ -29,7 +33,7 @@ import aiohttp
 import asyncpg
 from aiohttp import web
 
-from . import accounts, chats as chat_actions, confirm, groups, journal, permits, schema, settings
+from . import accounts, chats as chat_actions, confirm, groups, journal, oauth, permits, schema, settings
 from .accounts import Account
 from .common import PANEL_NOTE, REGULAR_NOTE
 from .config import SERVICE_CHATS, Config, cfg
@@ -52,6 +56,8 @@ ASSETS_CACHE = "private, max-age=31536000, immutable"
 PACKED = ("text/", "application/json", "image/svg+xml")   # what gets smaller on the way; the fonts already are
 LABEL = 40            # characters of the owner's own name for an account
 CONNECT_SEC = 60.0    # the connector answers a step within 20 s, ending a session it no longer needs takes longer
+APP_SEC = 12.0        # the courier gives an app 10 s to say who it is
+ASK_SEC = 600.0       # the owner may take that long to allow it
 AUDIT_SEC = 5.0       # the note about a sign-in that has already begun never holds back its answer for longer
 NO_CONNECTOR = tr("the sign-in service does not answer now, try again in a minute", "сервіс входу зараз не відповідає, спробуй за хвилину")
 BAD = tr("the request is wrong, reload the page", "неправильний запит, онови сторінку")
@@ -148,6 +154,7 @@ def load_pages(folder: Path) -> dict[str, tuple[bytes, str]]:
     better than a blank page."""
     names = {"/": "index.html", "/theme.js": "theme.js", "/icon.svg": "icon.svg"}
     names |= {ASSETS + f.name: "assets/" + f.name for f in sorted(folder.glob("assets/*")) if f.is_file()}
+    names |= {oauth.AUTHORIZE: "index.html"} if cfg.mcp_origin else {}
     missing = [n for n in names.values() if not (folder / n).is_file()]
     if not missing:
         html = (folder / "index.html").read_text(encoding="utf-8")
@@ -199,7 +206,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             res = web.json_response({"error": tr("the request did not come from a page of the panel", "запит прийшов не зі сторінки адмінки")}, status=403)
         else:
             try:
-                if request.path.startswith("/api/") and not request.path.startswith(("/api/accounts", "/api/connect/")):
+                if request.path.startswith("/api/") and not request.path.startswith(("/api/accounts", "/api/apps", "/api/connect/")):
                     await choose(request)
                 res = await handler(request)
             except web.HTTPException as e:
@@ -773,6 +780,86 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             return web.json_response({"error": str(e)}, status=409)
         return web.json_response({"ok": True})
 
+    asks: dict[str, tuple[float, oauth.Ask]] = {}   # what waits for the owner's word: checked once, and it is that very thing he answers
+
+    async def said_by(client_id: str) -> str:
+        """What an app says of itself: the courier fetches it, the panel has no way out."""
+        db = await pools.user(user_id())
+        async with db.acquire() as con, con.transaction():   # and not once it is read: another page may be waiting for the same answer
+            await con.execute("DELETE FROM core.app_clients WHERE client_id = $1 OR asked_at < now() - interval '1 minute'", client_id)
+            await con.execute("INSERT INTO core.app_clients (client_id) VALUES ($1) ON CONFLICT DO NOTHING", client_id)
+        until, r = time.monotonic() + APP_SEC, None
+        while r is None and time.monotonic() < until:
+            await asyncio.sleep(0.2)
+            r = await db.fetchrow("SELECT document, error FROM core.app_clients WHERE client_id = $1 AND (document IS NOT NULL OR error <> '')", client_id)
+        if r is None or r["document"] is None:
+            raise oauth.Wrong(r["error"] if r else tr("nobody has gone to look who it is: is the service courier running?",
+                                                      "ніхто не пішов дізнатися, хто це: чи працює сервіс courier?"))
+        return r["document"]
+
+    async def ask(request: web.Request):
+        """Who wants to be connected, where the answer goes, and what it would get."""
+        try:
+            query = (await request.json())["query"]
+            if not cfg.mcp_origin or not isinstance(query, str):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest(reason=BAD) from None
+        try:
+            it = oauth.asked(query, await said_by(oauth.client_of(query)))
+        except oauth.Wrong as e:
+            return web.json_response({"error": str(e)}, status=400)
+        now = time.monotonic()
+        for old in [k for k, (at, _) in asks.items() if now - at > ASK_SEC]:
+            del asks[old]
+        asks[number := secrets.token_urlsafe(16)] = now, it
+        accs = []
+        for a in await mine():
+            db = await pools.get(a)
+            accs.append({"title": a.title, "writes": await permits.level(db), "direct": await db.fetchval(
+                "SELECT count(*) FROM direct_chats WHERE chat_id NOT IN (SELECT chat_id FROM closed_chats)")})
+        return web.json_response({
+            "id": number, "name": it.name, "host": oauth.host_of(it.client_id), "to": it.redirect_host, "loopback": it.loopback, "accounts": accs,
+            "closed": await (await pools.user(user_id())).fetchval("SELECT count(*) FROM closed_chats")})
+
+    async def answer_app(request: web.Request):
+        try:
+            b = await request.json()
+            number, yes = b["id"], b["allow"]
+            if not isinstance(number, str) or not isinstance(yes, bool):
+                raise ValueError
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest(reason=BAD) from None
+        at, it = asks.pop(number, (0.0, None))   # before anything is waited for: one answer to one question
+        if it is None or time.monotonic() - at > ASK_SEC:
+            return web.json_response({"error": tr("this has waited for too long or is answered already: connect the app once more, from the app itself",
+                                                  "це чекало задовго або вже має відповідь: підключи застосунок ще раз, із самого застосунку")}, status=409)
+        if yes:
+            async with (await pools.user(user_id())).acquire() as con, con.transaction():
+                code = await oauth.allow(con, it)
+                await audit(con, of_app(it.client_id, it.name) + tr("connected", "підключено"))
+        return web.json_response({"to": oauth.back(it, code=code) if yes else oauth.back(it, error="access_denied")})
+
+    def of_app(client_id: str, name: str) -> str:
+        return tr(f'app {oauth.host_of(client_id)} ("{name}"): ', f'застосунок {oauth.host_of(client_id)} ("{name}"): ')
+
+    async def apps(_request: web.Request):
+        rows = await (await pools.user(user_id())).fetch(   # one that has not come for its tokens, or not for so long that they are over, is not connected
+            "SELECT id, client_id, name, created_at, used_at FROM core.app_grants WHERE resource = $1 AND used_at > now() - $2::interval "
+            "ORDER BY created_at DESC, id DESC", oauth.RESOURCE, oauth.REFRESH) if cfg.mcp_origin else []
+        return web.json_response({"on": bool(cfg.mcp_origin), "url": oauth.RESOURCE, "apps": [
+            {"id": r["id"], "host": oauth.host_of(r["client_id"]), "name": r["name"], "connected_at": r["created_at"].isoformat(),
+             "used_at": r["used_at"].isoformat()} for r in rows]})
+
+    async def revoke(request: web.Request):
+        async with (await pools.user(user_id())).acquire() as con, con.transaction():
+            r = await con.fetchrow("DELETE FROM core.app_grants WHERE id = $1 RETURNING client_id, name", int(request.match_info["id"]))
+            if r is None:
+                return web.json_response({"error": tr("this app is not connected any more, reload the page",
+                                                      "цей застосунок уже не підключено, онови сторінку")}, status=404)
+            await audit(con, of_app(r["client_id"], r["name"]) + tr("revoked", "відкликано"))
+        return web.json_response({"ok": True})
+
     async def note_start(account_id: int | None) -> None:
         if accs := await mine():
             again = next((tr(f' for the account "{plain(a.title)[:60]}"', f' в акаунт "{plain(a.title)[:60]}"') for a in accs if a.id == account_id), "")
@@ -835,6 +922,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                     web.get("/api/decisions", decisions), web.post("/api/decisions/{id:[0-9]{1,9}}", decision),
                     web.get("/api/settings", get_settings), web.post("/api/settings", put_settings),
                     web.post("/api/keys", put_key), web.get("/api/accounts", get_accounts),
+                    web.get("/api/apps", apps), web.post("/api/apps/ask", ask), web.post("/api/apps/answer", answer_app),
+                    web.post("/api/apps/{id:[0-9]{1,9}}/revoke", revoke),
                     web.post("/api/accounts/{id:[0-9]{1,9}}", put_account), web.post("/api/connect/{step}", connect)])
     return app
 

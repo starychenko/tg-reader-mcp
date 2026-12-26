@@ -178,8 +178,8 @@ async def schemas() -> None:
             await denied(c, "UPDATE core.accounts SET label = ''")
         await c.close()
     limits = {r[0]: r[1] for r in await pool.fetch("SELECT rolname, rolconnlimit FROM pg_roles")}
-    assert [limits[r] for r in ("mcp_app", "indexer_app", "recognizer_app", "admin_app", "connector_app", "agent_ro")] \
-        == [20, 4, 6, 12, 4, 2]
+    assert [limits[r] for r in ("mcp_app", "indexer_app", "recognizer_app", "admin_app", "connector_app", "courier_app", "agent_ro")] \
+        == [20, 4, 6, 12, 4, 2, 2]
 
     # one Telegram account is one row; a failed attempt leaves nothing behind
     try:

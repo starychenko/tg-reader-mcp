@@ -25,7 +25,7 @@ rm -f /tmp/tgr-deploy.tgz
 ssh "$HOST" DIR="$DIR" bash -s <<'REMOTE'
 set -euo pipefail
 cd "$DIR"
-APP="collector connector mcp notifier indexer admin recognizer"
+APP="collector connector mcp notifier indexer admin recognizer courier"
 give_up() {   # until the swap below: the files, image and services in use are as they were
     rm -rf .next /tmp/tgr-deploy.tgz
     echo "NOT DEPLOYED: $1; the version in use, if there is one, was not touched and keeps running" >&2
@@ -57,7 +57,7 @@ docker run --rm --network none --read-only --tmpfs /tmp --cap-drop ALL -e PYTHON
 # role passwords the collector sets on start, and the tokens between services: generated when missing or still the
 # .env.example placeholder
 for v in MCP_DB_PASSWORD INDEXER_DB_PASSWORD AGENT_RO_PASSWORD ADMIN_DB_PASSWORD RECOGNIZER_DB_PASSWORD \
-         CONNECTOR_DB_PASSWORD CONNECTOR_TOKEN INTERNAL_TOKEN; do
+         CONNECTOR_DB_PASSWORD COURIER_DB_PASSWORD CONNECTOR_TOKEN INTERNAL_TOKEN; do
     val="$(value "$v")"
     if ! [[ "$val" =~ ^[A-Za-z0-9]{16,}$ ]] || [[ "${val,,}" == changeme* ]]; then
         sed -i "/^$v=/d" .env

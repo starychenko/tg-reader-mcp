@@ -148,6 +148,7 @@ assert "5555" not in mask("карта 5555-5555-5555-4444")
 TOK = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw4"
 assert TOKEN_RE.sub("<hidden>", f"POST https://api.telegram.org/bot{TOK}/sendMessage") == \
     "POST https://api.telegram.org/<hidden>/sendMessage"
+assert TOKEN_RE.sub("<hidden>", f"refresh_token=tgr_{'aB3-_' * 8}abc&x tga_{'aB3-_' * 8}abc") == "refresh_token=<hidden>&x <hidden>"
 import logging
 try:
     raise RuntimeError(f"url https://api.telegram.org/bot{TOK}/x")

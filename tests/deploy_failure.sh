@@ -87,7 +87,7 @@ whole() {   # name, wanted exit code, commands run in the server's folder before
         && for f in reader/admin.py reader/web/app.js mcp/m panel/src/old.tsx docker-compose.yml data/session \
                     secrets/master.key secrets/master.pub; do echo old > "$f"; done
      for v in POSTGRES_PASSWORD MCP_DB_PASSWORD INDEXER_DB_PASSWORD AGENT_RO_PASSWORD ADMIN_DB_PASSWORD RECOGNIZER_DB_PASSWORD \
-              CONNECTOR_DB_PASSWORD CONNECTOR_TOKEN MCP_TOKEN INTERNAL_TOKEN TG_API_ID TG_API_HASH; do
+              CONNECTOR_DB_PASSWORD COURIER_DB_PASSWORD CONNECTOR_TOKEN MCP_TOKEN INTERNAL_TOKEN TG_API_ID TG_API_HASH; do
          echo "$v=$SECRET"; done > .env
      eval "$setup")
     before="$(files)"; env_before="$(cat "$T/server/.env")"
@@ -152,7 +152,7 @@ COMPOSE=2.20.3 deploy "Docker Compose is too old" 1 '' untouched 'says "Docker C
 deploy "passwords: example and missing ones" 0 \
     'sed -i "s/^MCP_DB_PASSWORD=.*/MCP_DB_PASSWORD=changeMeLettersDigitsOnly/; s/^CONNECTOR_TOKEN=.*/CONNECTOR_TOKEN=short/; /^AGENT_RO/d
              s/^INTERNAL_TOKEN=.*/INTERNAL_TOKEN=generate-with-openssl-rand-hex-32/" .env' \
-    '[ "$(grep -c "=$(openssl)$" "$T/server/.env")" = 4 ]' '[ "$(grep -c "=$SECRET$" "$T/server/.env")" = 8 ]' \
+    '[ "$(grep -c "=$(openssl)$" "$T/server/.env")" = 4 ]' '[ "$(grep -c "=$SECRET$" "$T/server/.env")" = 9 ]' \
     '[ "$(grep -c "^MCP_DB_PASSWORD=" "$T/server/.env")" = 1 ]'
 
 for token in generate-with-openssl-rand-hex-32 '"generate-with-openssl-rand-hex-32"' '' '""'; do

@@ -134,7 +134,7 @@ _compose = (_root / "docker-compose.yml").read_text(encoding="utf-8")
 _settings = re.search(r"(?ms)^x-settings:.*?(?=^\S)", _compose)[0]
 _services = dict(re.findall(r"(?m)^  (\w+):\n((?:    .*\n|\s*\n|  +#.*\n)+)", _compose[_compose.index("\nservices:"):]))
 _run_by_us = {k for k, v in _services.items() if "local/tg-reader" in v}
-assert _run_by_us == {"collector", "connector", "mcp", "notifier", "indexer", "admin", "recognizer", "digest", "login"}, _run_by_us
+assert _run_by_us == {"collector", "connector", "mcp", "notifier", "indexer", "admin", "recognizer", "digest", "login", "courier"}, _run_by_us
 for _word, _line in (("AGENT_LANG", r"(?m)^ +AGENT_LANG: \$\{AGENT_LANG:-uk\}"), ("TZ_NAME", r"(?m)^ +TZ_NAME: \$\{TZ_NAME:-Europe/Kyiv\}")):
     assert re.search(_line, _settings), _word
     for _service in _run_by_us - ({"connector", "login"} if _word == "TZ_NAME" else set()):   # signing in has no dates
@@ -144,10 +144,18 @@ for _word, _line in (("AGENT_LANG", r"(?m)^ +AGENT_LANG: \$\{AGENT_LANG:-uk\}"),
 # names the variable and not its value: a secret from the next line of .env may be there by mistake
 for _name, _value, _ok in (("AGENT_LANG", "en", True), ("AGENT_LANG", "uk", True), ("AGENT_LANG", "", True), ("AGENT_LANG", "enTG_API_HASH=0123", False),
                            ("TZ_NAME", "America/New_York", True), ("TZ_NAME", "", True), ("TZ_NAME", "Europe/KiewTG_API_HASH=0123", False),
-                           ("TZ_NAME", "Europe", False), ("TZ_NAME", "localtime", False), ("TZ_NAME", "../etc/passwd", False)):
+                           ("TZ_NAME", "Europe", False), ("TZ_NAME", "localtime", False), ("TZ_NAME", "../etc/passwd", False),
+                           ("MCP_ORIGIN", "", True), ("MCP_ORIGIN", "https://tg-mcp.example.com", True), ("MCP_ORIGIN", "https://tg-mcp.example.com:8443", True),
+                           ("MCP_ORIGIN", "https://tg-mcp.example.com/", False), ("MCP_ORIGIN", "https://tg-mcp.example.com/mcp", False),
+                           ("MCP_ORIGIN", "http://tg-mcp.example.com", False), ("MCP_ORIGIN", "tg-mcp.example.com", False),
+                           ("MCP_ORIGIN", "https://TG-mcp.example.com", False), ("MCP_ORIGIN", 'https://a.example" ; 0123', False)):
     _run = subprocess.run([sys.executable, "-c", "from reader.lang import tr; print(tr('yes', 'ok'))"], env={**os.environ, _name: _value},
                           capture_output=True, text=True)
     assert (_run.returncode == 0) is _ok and (f"ValueError: {_name} must be " in _run.stderr) is not _ok, (_name, _value, _run)
     assert "0123" not in _run.stderr, _run.stderr
+for _admin, _ok in (("https://tg-admin.example.com", True), ("", False), ("http://tg-admin.example.com", False)):   # where the owner is sent to allow an app
+    _run = subprocess.run([sys.executable, "-c", "import reader.config"], capture_output=True, text=True,
+                          env={**os.environ, "MCP_ORIGIN": "https://tg-mcp.example.com", "ADMIN_ORIGIN": _admin})
+    assert (_run.returncode == 0) is _ok and ("ValueError: MCP_ORIGIN needs ADMIN_ORIGIN" in _run.stderr) is not _ok, (_admin, _run)
 
 print("texts checks passed")

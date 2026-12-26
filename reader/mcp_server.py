@@ -39,7 +39,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 from .common import PANEL_NOTE, REGULAR_NOTE, setup_logging
-from . import chats, confirm, content, docs, groups as people_groups, journal, parse_file, permits, schema, scope, settings
+from . import chats, confirm, content, docs, groups as people_groups, journal, oauth, parse_file, permits, schema, scope, settings
 from .accounts import media_dir
 from .chats import link as msg_link
 from .config import SERVICE_CHATS, cfg, internal_port
@@ -3478,13 +3478,26 @@ def _sql_cell(v: str | None, kind: str = "string") -> str:
 
 
 class BearerAuth(BaseHTTPMiddleware):
+    def __init__(self, app, keyless: frozenset[str] = frozenset()) -> None:   # paths anybody may ask
+        super().__init__(app)
+        self.keyless = keyless
+
     async def dispatch(self, request, call_next):
         if request.url.path == "/healthz":
             return JSONResponse({"ok": True})
+        if request.url.path in self.keyless:
+            return await call_next(request)
         got = request.headers.get("authorization", "")
+        request.state.app = None   # which connected app it is (core.app_grants); None: whoever has MCP_TOKEN
         # as bytes: compare_digest takes no other text than ASCII
         if not cfg.mcp_token or not hmac.compare_digest(got.encode(), f"Bearer {cfg.mcp_token}".encode()):
-            return JSONResponse({"error": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
+            try:
+                request.state.app = await oauth.app_of(await user_db(), got.removeprefix("Bearer ")) if cfg.mcp_origin else None
+            except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as e:   # not 401: the app would ask the owner to connect it again
+                log.warning("app: %s", type(e).__name__)
+                return JSONResponse({"error": "temporarily unavailable"}, status_code=503)
+            if request.state.app is None:
+                return JSONResponse({"error": "unauthorized"}, status_code=401, headers={"WWW-Authenticate": "Bearer"})
         return await call_next(request)
 
 
@@ -3495,11 +3508,14 @@ def main() -> None:
     if not cfg.mcp_token.strip() or cfg.mcp_token.startswith("generate-with"):   # the example is known to everybody
         raise SystemExit("MCP_TOKEN is empty or still the one of .env.example: put your own (openssl rand -hex 24) in "
                          ".env and run docker compose up -d")
+    keyless = oauth.routes(user_db) if cfg.mcp_origin else []
+    for path, method, answer in keyless:
+        mcp.custom_route(path, methods=[method])(answer)
     app = mcp.streamable_http_app(
         streamable_http_path="/mcp", stateless_http=True, json_response=True, host="0.0.0.0",
         transport_security=TransportSecuritySettings(enable_dns_rebinding_protection=True,
                                                      allowed_hosts=["mcp", "mcp:8080"], allowed_origins=[]))
-    app.add_middleware(BearerAuth)
+    app.add_middleware(BearerAuth, keyless=frozenset(path for path, _, _ in keyless))
     uvicorn.run(app, host="0.0.0.0", port=8080, log_level="warning", proxy_headers=False)
 
 

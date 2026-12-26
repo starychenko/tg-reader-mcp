@@ -835,6 +835,10 @@ async def mistakes() -> None:
             for r in await asyncio.gather(told("status"), told()):
                 assert word in r and str(home.SETTINGS) in r and "a month" not in r, r
     home.write(home.SETTINGS, "")
+    with patch.dict(os.environ, {"MCP_ORIGIN": "http://localhost:3000"}):   # of another program: the word means nothing here
+        async with programs() as start:
+            p = start("status")
+            assert await asyncio.to_thread(p.p.wait, 20) in (0, 3), p.said()
     with contextlib.closing(__import__("socket").create_server(("127.0.0.1", 0))) as taken:
         r = await told("serve", "--port", str(taken.getsockname()[1]))
         assert "--port" in r, r

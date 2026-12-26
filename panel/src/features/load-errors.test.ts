@@ -44,7 +44,7 @@ const PAGES: Record<string, (accounts: AccountsState, status: StatusQuery) => Re
 }
 const DATA: Record<string, unknown> = {
   accounts: [{ id: 1, title: "Робочий" }], status: {}, chats: { chats: [] }, people: { people: [], groups: [] },
-  agent: { requests: [], journal: [] }, decisions: { decisions: [] },
+  agent: { requests: [], journal: [] }, apps: { on: true, url: "https://mcp.example.com/mcp", apps: [] }, decisions: { decisions: [] },
   settings: { groups: [], folders: [], used: {}, keys: [{ name: "openai", title: "OpenAI", hint: null, status: null }] },
 }
 
@@ -89,7 +89,7 @@ const settled = (name: string) => vi.waitFor(() => { draw(name); expect(client.i
 
 it.each([
   ["accounts", "accounts", ""], ["chats", "accounts", ""], ["people", "accounts", ""], ["settings", "accounts", ""],
-  ["agent", "accounts", ""], ["decisions", "accounts", ""], ["agent", "agent", "?account=1"], ["decisions", "decisions", "?account=1"],
+  ["agent", "accounts", ""], ["decisions", "accounts", ""], ["agent", "agent", "?account=1"], ["agent", "apps", "?account=1"], ["decisions", "decisions", "?account=1"],
   ["chats", "chats", "?account=1"], ["chats", "status", "?account=1"], ["people", "people", "?account=1"], ["settings", "settings", "?account=1"],
 ])("keeps the notice and the keyboard on its button while it asks again: the page %s without %s", async (name, without, search) => {
   broken = without
