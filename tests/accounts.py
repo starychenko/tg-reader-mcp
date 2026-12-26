@@ -208,7 +208,7 @@ async def schemas() -> None:
     await pool.execute("DROP VIEW core.account_titles CASCADE; ALTER TABLE core.accounts DROP COLUMN label; "
                        "DROP INDEX core.accounts_tg_id; DROP VIEW IF EXISTS u_1.v_decisions, acc_1.v_decisions, acc_2.v_decisions; DROP TABLE core.logins; "
                        "ALTER TABLE u_1.decisions DROP COLUMN account_id; "
-                       "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector; "
+                       "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector CASCADE; "
                        "INSERT INTO u_1.audit (text) VALUES ('адмінка, чат: зберігати'), ('чат: зберігати'); "
                        "GRANT SELECT ON acc_1.v_messages, acc_1.v_tool_calls, acc_2.v_messages TO agent_ro")
     await (await common.connect_db()).close()

@@ -1693,6 +1693,19 @@ async def closed_chats(pool) -> None:
             pass
     finally:
         await app.close()
+    # nor does anybody but the collector say of what was done in Telegram that it is undone: a scheduled message would go, and nobody would know
+    of_telegram, of_ours = [await journal.write(pool, "x", "telegram" if by else "rule", "1", None, {"at": "x"}, account_id=1, by_collector=by) for by in (True, False)]
+    for role in ("mcp_app", "admin_app"):
+        async with pool.acquire() as con, con.transaction():
+            await con.execute(f"SET LOCAL ROLE {role}")
+            await con.execute("UPDATE audit SET undone_at = now(), undone_by = 'agent' WHERE id = $1", of_ours)
+            try:
+                async with con.transaction():
+                    await con.execute("UPDATE audit SET undone_at = now(), undone_by = 'agent' WHERE id = $1", of_telegram)
+                raise AssertionError(role)
+            except asyncpg.InsufficientPrivilegeError:
+                pass
+    await pool.execute("DELETE FROM audit WHERE id = ANY($1::bigint[])", [of_telegram, of_ours])
     assert "permission denied" in await failure(M.sql("SELECT * FROM closed_chats"))
     await pool.execute("DELETE FROM closed_chats")
     assert "кодсейфа Сейф" in await M.read_saved(closed, account=1)   # open again

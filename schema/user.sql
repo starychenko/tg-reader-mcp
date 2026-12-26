@@ -79,6 +79,13 @@ ALTER TABLE audit ADD COLUMN IF NOT EXISTS kind text, ADD COLUMN IF NOT EXISTS r
     ADD COLUMN IF NOT EXISTS chat_id bigint, ADD COLUMN IF NOT EXISTS was text, ADD COLUMN IF NOT EXISTS became text,
     ADD COLUMN IF NOT EXISTS by_collector boolean NOT NULL DEFAULT false,
     ADD COLUMN IF NOT EXISTS undone_at timestamptz, ADD COLUMN IF NOT EXISTS undone_by text;
+-- and nobody else marks it as undone, whatever the grants below say: by that mark it is known what agents have scheduled and is still to be
+-- sent (reader/ahead.py). Whoever has taken over the server of the tools would hide it from the owner, and it would go
+CREATE OR REPLACE FUNCTION not_the_collector() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+    RAISE insufficient_privilege USING MESSAGE = 'only the collector undoes what was done in Telegram';
+END $$;
+CREATE OR REPLACE TRIGGER audit_of_collector BEFORE UPDATE ON audit FOR EACH ROW
+    WHEN (OLD.by_collector AND current_user IN ('mcp_app', 'admin_app')) EXECUTE FUNCTION not_the_collector();
 
 -- what an agent asks and only the owner may allow (reader/confirm.py). It can put a request here and never answer one: the panel
 -- and the bot do. payload: what is to be done, JSON; the words the owner reads before he says yes are made of it, wherever he reads
