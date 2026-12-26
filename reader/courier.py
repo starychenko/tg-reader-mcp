@@ -178,11 +178,12 @@ WHERE m.date > e.created_at AND m.date > now() - interval '1 hour' AND NOT EXIST
     SELECT 1 FROM core.app_deliveries d WHERE d.sub_id = e.id AND d.account_id = $1 AND d.chat_id = m.chat_id AND d.msg_id = m.msg_id)
 ON CONFLICT DO NOTHING"""
 # wake_messages once more: the owner may have closed the chat since. Two hours: the last try is long over by then, and it bounds what is read.
-# One of each subscription first, and so on: an address that is out of order does not hold up the others
+# One of each subscription first, and so on: an address that is out of order does not hold up the others. Which of them first is left to chance:
+# with more of them than go at once, the same ones would come first every time
 DUE = f"""SELECT d.*, e.url, e.secret FROM core.app_deliveries d JOIN {LIVE} ON e.id = d.sub_id
 JOIN {{acc}}.wake_messages m ON m.chat_id = d.chat_id AND m.msg_id = d.msg_id AND m.date > now() - interval '2 hours'
 WHERE d.account_id = $1 AND d.done_at IS NULL AND d.next_at <= now()
-ORDER BY row_number() OVER (PARTITION BY d.sub_id ORDER BY d.tries, d.next_at) LIMIT {AT_ONCE}"""
+ORDER BY row_number() OVER (PARTITION BY d.sub_id ORDER BY d.tries, d.next_at), random() LIMIT {AT_ONCE}"""
 
 
 async def deliver(pool, r) -> bool:

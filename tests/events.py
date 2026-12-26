@@ -389,7 +389,16 @@ async def failing(app: App, pool) -> None:
         await until(lambda: (1, TEAM, 1041) in SITE.told(), 4)
         assert len(SITE.events()) < 40, len(SITE.events())
     await until(lambda: len(SITE.events()) == 42)
-    await pool.execute("DELETE FROM core.app_events WHERE url <> $1", HOOK)
+    # nor do many of them, each with more to be told than goes at once: everybody has a turn, wherever it stands in the table
+    async def late(request, real=SITE.answer):
+        await asyncio.sleep(0.3 * ("late" in request.path_qs))
+        return await real(request)
+    with patch.object(SITE, "answer", late):
+        await pool.execute("INSERT INTO core.app_events (id, grant_id, url, chat_id, secret, expires_at, verified_at, created_at) SELECT 'sub_' || n, grant_id, url || CASE n WHEN 116 THEN 'soon' ELSE 'late' END, "
+                           "chat_id, secret, expires_at, now(), now() - interval '1 minute' FROM core.app_events, generate_series(100, 116) n WHERE url = $1 AND chat_id = $2", HOOK, IVAN)
+        await until(lambda: any("soon" in p and b'"account":1,' in b for p, _, b in SITE.got), 6)   # each account has a turn of its own
+        await pool.execute("DELETE FROM core.app_events WHERE url <> $1", HOOK)
+        await rounds()
 
 
 async def taken_back(app: App, pool) -> None:
@@ -570,19 +579,21 @@ async def main() -> None:
                 httpx.AsyncClient(transport=httpx.ASGITransport(app=server, raise_app_exceptions=False), base_url="http://mcp") as http:
             way = App(panel_http, http)
             way.start()
-            way.key = await way.connect()
-            for check in (offered, panel, subscribing, elsewhere, waking, failing, taken_back, again, writing):
-                await check(way, pool)
-                print(check.__name__, "ok")
-            await quiet(pool)
-            # off: nothing of it is there
-            with patch.object(cfg, "mcp_origin", ""):
-                assert (await way.rpc("events/list")) == {"error": "unauthorized"} and (await way.apps()) == []
-            # the owner takes the access away: the subscriptions go with it
-            for a in await way.apps():
-                assert (await way.post(f"{a['id']}/revoke", {})).status_code == 200
-            assert await pool.fetchval("SELECT (SELECT count(*) FROM core.app_events) + (SELECT count(*) FROM core.app_deliveries)") == 0
-            await way.stop()
+            try:
+                way.key = await way.connect()
+                for check in (offered, panel, subscribing, elsewhere, waking, failing, taken_back, again, writing):
+                    await check(way, pool)
+                    print(check.__name__, "ok")
+                await quiet(pool)
+                # off: nothing of it is there
+                with patch.object(cfg, "mcp_origin", ""):
+                    assert (await way.rpc("events/list")) == {"error": "unauthorized"} and (await way.apps()) == []
+                # the owner takes the access away: the subscriptions go with it
+                for a in await way.apps():
+                    assert (await way.post(f"{a['id']}/revoke", {})).status_code == 200
+                assert await pool.fetchval("SELECT (SELECT count(*) FROM core.app_events) + (SELECT count(*) FROM core.app_deliveries)") == 0
+            finally:   # else a check that fails is waited for: the courier is killed while its pool closes
+                await way.stop()
     for r in (runner, page):
         await r.cleanup()
     print("events checks passed")
