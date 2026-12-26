@@ -788,6 +788,29 @@ async def what_agents_see() -> None:
         assert "4321" in err and "not so yet" in err and "Close all AI clients" in err and await seen() == {"Family", "Work"}, err
         os.close(lock)   # it has ended, and only its file is left
         assert "chats: 2." in await told(sees("chosen"))
+        # one that is just starting has the lock and has not said yet who it is: nobody knows what it shows
+        owner.forget()
+        lock = owner.take(home.LOCK)
+        with patch.object(owner, "WAIT", 0.5):
+            err = await refused(sees("chosen"))
+        assert "not known" in err and "older version is running" not in err and "Close all AI clients" in err, err
+
+        async def meanwhile(what) -> tuple[dict | None, float]:
+            t, waiting = time.monotonic(), asyncio.ensure_future(owner.older(pool))
+            await asyncio.sleep(0.7)
+            assert not waiting.done()
+            what()
+            return await waiting, time.monotonic() - t
+        say = lambda db: lambda: home.write(home.OWNER, json.dumps({"pid": 4321, "port": 9, "token": "x", "db": db}))   # noqa: E731
+        with patch.object(owner, "WAIT", 2.0):
+            at, took = await meanwhile(say(store.VERSION - 1))
+            assert at["pid"] == 4321 and took > 2, (at, took)
+            owner.forget()
+            at, took = await meanwhile(say(store.VERSION))
+            assert at is None and took < 2, (at, took)
+            owner.forget()
+            at, took = await meanwhile(lambda: os.close(lock))
+            assert at is None and took < 2, (at, took)
         # the others of it have the database without a lock: they need a moment after the upgrade
         await pool.execute("INSERT INTO state (key, value) VALUES ('upgraded', '4')")
         t = time.monotonic()

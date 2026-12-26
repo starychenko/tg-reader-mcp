@@ -76,17 +76,19 @@ def address() -> dict | None:
 
 async def older(pool) -> dict | None:
     """Waits until no copy of an older version has the database: it does not know of what is new in this one. What is returned has not
-    ended: it holds the connection to Telegram."""
+    ended: it holds the connection to Telegram. An empty one has not said who it is: it is starting, or is not signed in."""
     began = time.monotonic()
     while True:
         new = await pool.fetchval("SELECT 1 FROM state WHERE key = 'upgraded' AND updated_at > now() - make_interval(secs => $1)", SETTLED)
         at = address()
         if at and at.get("db") == VERSION:
             at = None
-        elif at and (lock := take(home.LOCK)) is not None:
-            os.close(lock)   # it was killed, and only its file is left
+        elif (lock := take(home.LOCK)) is not None:
+            os.close(lock)   # nobody is connected, or it was killed, and only its file is left
             at = None
-        if not at and not new or time.monotonic() - began > WAIT:
+        else:
+            at = at or {}
+        if at is None and not new or time.monotonic() - began > WAIT:
             return at
         await asyncio.sleep(0.3)
 

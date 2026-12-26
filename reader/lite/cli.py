@@ -363,11 +363,15 @@ async def _only_chosen(pool) -> None:
     async with pool.acquire() as con, con.transaction():
         if await sight.only(con, True):
             await journal.told(con, tr("agents see only the chosen chats", "агенти бачать лише вибрані чати"), owner=True)
-    if at := await owner.older(pool):
-        raise Stop(tr(f"It is noted, but not so yet: a copy of an older version of the program is running, process {at.get('pid')}, and its agent sees all the chats. "
-                      f"Close all AI clients and {home.NAME} serve, then run {home.NAME} sees chosen again.",
-                      f"Записано, але ще не діє: працює копія старішої версії програми, процес {at.get('pid')}, і її агент бачить усі чати. "
-                      f"Закрий усі AI-клієнти і {home.NAME} serve, потім запусти {home.NAME} sees chosen ще раз."))
+    if (at := await owner.older(pool)) is not None:
+        why = tr(f"but not so yet: a copy of an older version of the program is running, process {at.get('pid')}, and its agent sees all the chats.",
+                 f"але ще не діє: працює копія старішої версії програми, процес {at.get('pid')}, і її агент бачить усі чати.") if at else \
+            tr("but it may be not so everywhere yet: a copy of the program is running whose version is not known, it is only starting or not signed in "
+               "to Telegram. The agent of an older version sees all the chats.",
+               "але чи вже діє всюди, невідомо: працює копія програми, версія якої невідома, вона щойно стартує або не ввійшла в Telegram. "
+               "Агент старішої версії бачить усі чати.")
+        raise Stop(tr(f"It is noted, {why} Close all AI clients and {home.NAME} serve, then run {home.NAME} sees chosen again.",
+                      f"Записано, {why} Закрий усі AI-клієнти і {home.NAME} serve, потім запусти {home.NAME} sees chosen ще раз."))
 
 
 async def _choose_folders(pool, names: list[str]) -> None:
