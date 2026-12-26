@@ -38,19 +38,19 @@ There are two editions of the same code:
 ## Light edition: start in five minutes
 
 1. Get your own `api_id` and `api_hash` at [my.telegram.org/apps](https://my.telegram.org/apps) (any name and platform).
-2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings Python along, and [Git](https://git-scm.com/downloads).
-   Then run this in a terminal of your own, not through an agent:
+2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings Python along. Then run this in a terminal of your own, not
+   through an agent:
 
    ```bash
-   uvx --from git+https://github.com/starychenko/tg-reader-mcp tg-reader-mcp setup
+   uvx tg-reader-mcp setup
    ```
    It installs the program, signs you in with a QR code (`--phone`: with your number and a code), asks which Telegram folders to save and
    whether agents see all your chats or only those in the folders you name, and connects Claude Code, Claude Desktop, Cursor and Codex: the
    ones installed on this computer, each only after you say yes.
 3. Restart the client and ask: "What in Telegram is waiting for my answer?"
 
-Without Git, put `https://github.com/starychenko/tg-reader-mcp/archive/refs/heads/main.zip` in the place of `git+https://...`. For any other
-client `tg-reader-mcp connect` prints the settings. If the terminal does not find `tg-reader-mcp`, run `uv tool update-shell` and open a new one.
+For any other client `tg-reader-mcp connect` prints the settings. If the terminal does not find `tg-reader-mcp`, run `uv tool update-shell` and
+open a new one.
 
 To close or choose single chats before an agent sees anything, answer "no" about every client and run `tg-reader-mcp serve` for a minute: the
 list of chats is read when the program connects. Then `close` or `choose` them and connect the clients with `tg-reader-mcp setup`.
@@ -82,9 +82,8 @@ name of its own. To have the agent send a file, put it in `~/.tg-reader/outbox` 
 Close the AI clients and `serve` before you update or remove the program, on any system: a new version changes the database, and Windows
 cannot replace a program while it is running. An older version does not open a changed database: if you may want to go back, copy `~/.tg-reader` first.
 
-- To update: the line of step 2 again. What was installed from the archive:
-  `uv tool install --force --refresh-package tg-reader-mcp <the same address>`; what you installed with `uv tool install git+...`
-  yourself: `uv tool upgrade tg-reader-mcp`.
+- To update: `uv tool upgrade tg-reader-mcp`. What was installed from Git or the archive moves to PyPI once:
+  `uv tool install --force tg-reader-mcp`.
 - To remove: `tg-reader-mcp setup --remove`, `uv tool uninstall tg-reader-mcp`, delete the folder and end the session "Reader" in Telegram,
   Settings > Devices.
 

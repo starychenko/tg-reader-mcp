@@ -35,19 +35,19 @@
 ## Легкий варіант: старт за пʼять хвилин
 
 1. Візьми свої `api_id` і `api_hash` на [my.telegram.org/apps](https://my.telegram.org/apps) (назва й платформа будь-які).
-2. Встанови [uv](https://docs.astral.sh/uv/getting-started/installation/) (Python він принесе сам) і [Git](https://git-scm.com/downloads). Потім
-   запусти у своєму терміналі, а не через агента:
+2. Встанови [uv](https://docs.astral.sh/uv/getting-started/installation/) (Python він принесе сам). Потім запусти у своєму терміналі, а не через
+   агента:
 
    ```bash
-   uvx --from git+https://github.com/starychenko/tg-reader-mcp tg-reader-mcp setup --lang uk
+   uvx tg-reader-mcp setup --lang uk
    ```
    Команда встановить програму, проведе вхід за QR-кодом (`--phone` - за номером і кодом), спитає, які папки Telegram зберігати і чи бачать
    агенти всі твої чати, чи лише чати названих папок, і підключить Claude Code, Claude Desktop, Cursor і Codex: ті, що є на компʼютері,
    і кожен лише після твого "так".
 3. Перезапусти клієнт і спитай: "Що в Telegram чекає моєї відповіді?"
 
-Без Git постав на місце `git+https://...` адресу `https://github.com/starychenko/tg-reader-mcp/archive/refs/heads/main.zip`. Для інших клієнтів
-готові налаштування показує `tg-reader-mcp connect`. Якщо термінал не знаходить `tg-reader-mcp`, виконай `uv tool update-shell` і відкрий новий.
+Для інших клієнтів готові налаштування показує `tg-reader-mcp connect`. Якщо термінал не знаходить `tg-reader-mcp`, виконай
+`uv tool update-shell` і відкрий новий.
 
 Щоб закрити чи вибрати окремі чати ще до того, як агент щось побачить, відповідай "ні" про кожен клієнт і запусти `tg-reader-mcp serve` на
 хвилину: список чатів читається, коли програма підключається. Потім виконай для них `close` або `choose` і підключи клієнти: `tg-reader-mcp setup`.
@@ -78,9 +78,8 @@
 Перед оновленням чи видаленням закрий AI-клієнти і `serve` на будь-якій системі: нова версія змінює базу, а Windows програму,
 що працює, взагалі не замінює. Стара версія зміненої бази не відкриє: якщо, можливо, захочеш повернутись, спершу скопіюй `~/.tg-reader`.
 
-- Оновити: ще раз рядок з кроку 2. Встановлене з архіву:
-  `uv tool install --force --refresh-package tg-reader-mcp <та сама адреса>`; те, що ставилось самостійно через
-  `uv tool install git+...`: `uv tool upgrade tg-reader-mcp`.
+- Оновити: `uv tool upgrade tg-reader-mcp`. Встановлене з Git чи архіву один раз переходить на PyPI:
+  `uv tool install --force tg-reader-mcp`.
 - Видалити: `tg-reader-mcp setup --remove`, `uv tool uninstall tg-reader-mcp`, стерти теку і завершити сесію "Reader" у Telegram, Налаштування >
   Пристрої.
 
