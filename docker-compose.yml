@@ -303,7 +303,7 @@ services:
         while true; do
           rm -f /backups/reader-*.dump.part   # of a container stopped in the middle of a dump
           f=/backups/reader-$$(date -u +%Y%m%d-%H%M).dump
-          if pg_dump -h db -U reader -d reader -Fc --exclude-table-data='u_*.secrets' --exclude-table-data='acc_*.doc_rows' --exclude-table-data='acc_*.doc_files' --exclude-table-data='core.app_*' -f "$$f.part" && mv "$$f.part" "$$f"; then
+          if pg_dump -h db -U reader -d reader -Fc --exclude-table-data='u_*.secrets' --exclude-table-data='u_*.outgoing' --exclude-table-data='acc_*.doc_rows' --exclude-table-data='acc_*.doc_files' --exclude-table-data='core.app_*' -f "$$f.part" && mv "$$f.part" "$$f"; then
             find /backups -name 'reader-*.dump' -mtime +$$KEEP_DAYS -delete   # only now: the old ones may be the last ones
             for i in 1 2 3 4 5; do   # the notifier reads this mark; the database may be restarting right now
               psql -h db -U reader -d reader -qc "INSERT INTO state (key, value, updated_at) VALUES ('backup:last', '$$f', now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()" && break

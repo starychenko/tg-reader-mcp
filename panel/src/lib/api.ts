@@ -175,6 +175,8 @@ export interface AgentRequest {
   decided_by: string | null
   /** what will be done, in words, with the text of the message: all of it is what the owner says yes to */
   text: string
+  /** what goes with the message, its size in words */
+  file: { name: string; size: string } | null
   at: string
   decided_at: string | null
   /** the title, when there are several accounts */
@@ -295,15 +297,16 @@ export const api = {
   chats: (account: string) => request<ChatList>("/api/chats", undefined, account),
   saveChat: (account: string, chat: Chat, save: boolean) =>
     request(`/api/chats/${chat.id}`, { save, regular: chat.hint === "add" }, account),
-  /** this and the three below are called through changeSight() alone (features/chats/change-sight.ts) */
-  closeChat: (account: string, chat: Chat, closed: boolean) => request<SightChanged>(`/api/chats/${chat.id}/close`, { closed }, account),
+  /** this and the three below are called through changeSight() alone (features/chats/change-sight.ts). `cancel`, here and in the two others
+   *  that have it: what to do with messages scheduled there, see stillAhead() */
+  closeChat: (account: string, chat: Chat, closed: boolean, cancel?: boolean) => request<SightChanged>(`/api/chats/${chat.id}/close`, { closed, cancel }, account),
   showChat: (account: string, chat: Chat, on: boolean) => request<SightChanged>(`/api/chats/${chat.id}/chosen`, { on }, account),
   showFolder: (account: string, name: string, on: boolean) => request<SightChanged>("/api/sight/folder", { name, on }, account),
   showOnlyChosen: (account: string, only: boolean) => request<SightChanged>("/api/sight", { only }, account),
   /** what the agent would see by this folder, or by the mode being turned on */
   opens: (account: string, folder?: string) =>
     request<Opens>(`/api/sight/opens${folder == null ? "" : `?folder=${encodeURIComponent(folder)}`}`, undefined, account),
-  allowWriting: (account: string, chat: Chat, on: boolean) => request(`/api/chats/${chat.id}/direct`, { on }, account),
+  allowWriting: (account: string, chat: Chat, on: boolean, cancel?: boolean) => request(`/api/chats/${chat.id}/direct`, { on, cancel }, account),
   purgeChat: (account: string, chat: Chat) => request(`/api/chats/${chat.id}/purge`, {}, account),
   people: (account: string) => request<Directory>("/api/people", undefined, account),
   savePerson: (account: string, person: PersonChange) => request("/api/people", person, account),
@@ -316,6 +319,8 @@ export const api = {
   /** what is only a change in the database is done at once, and may fail there */
   answerRequest: (account: string, id: number, approve: boolean) =>
     request<{ status: AgentRequest["status"]; result?: string }>(`/api/requests/${id}`, { approve }, account),
+  /** the address of the file of a request that waits; the browser downloads it itself */
+  fileOf: (r: AgentRequest) => `/api/requests/${r.id}/file`,
   /** without `sure` the server refuses what would delete stored data (409); pending: the collector does it in Telegram within seconds */
   undoChange: (account: string, id: number, sure: boolean) => request<{ pending?: boolean }>(`/api/journal/${id}/undo`, sure ? { sure } : {}, account),
   apps: () => request<Apps>("/api/apps"),
@@ -329,7 +334,7 @@ export const api = {
   settings: (account: string) => request<Settings & { writes: WritesLevel }>("/api/settings", undefined, account),
   /** without `sure` the server refuses what would delete stored messages or files (409) */
   saveSettings: (account: string, values: Record<string, SettingValue>, sure: boolean) => request("/api/settings", { values, sure }, account),
-  saveWrites: (account: string, level: WritesLevel) => request("/api/writes", { level }, account),
+  saveWrites: (account: string, level: WritesLevel, cancel?: boolean) => request("/api/writes", { level, cancel }, account),
   saveKey: (account: string, name: string, value: string | null) => request("/api/keys", { name, value }, account),
   signIn: {
     start: (accountId: number | null) => request<SignInView & { id: string }>("/api/connect/start", { account_id: accountId }),

@@ -2,17 +2,19 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 import { toast } from "sonner"
+import type { Question } from "@/components/confirm-dialog"
 import { useShown } from "@/hooks/use-shown"
 import type { Settings, SettingValue } from "@/lib/api"
 import { failed, failedAway } from "@/lib/failed"
 import { keepFocus } from "@/lib/keep-focus"
 import { tr } from "@/lib/lang"
 import { changesOf, isChanged, isLost, isTyped, rawOf, without, withValues, type Draft, type Raw } from "./draft"
+import { lessQuestion } from "./level"
 import { saveSettings, type Refusal } from "./save"
 import { controlId } from "./setting-control"
 
 type Values = Record<string, SettingValue>
-interface Refused { text: string; agree: () => Promise<Refusal | null>; values: Values; open: boolean }
+interface Refused { question: Question; agree: NonNullable<Refusal["agree"]>; values: Values; open: boolean }
 
 /** The changes of the page until they are saved or dropped; `onSaved` when they are saved and the page is still there. */
 export function useDraft(account: string | null, settings: Settings | undefined, onSaved: () => void) {
@@ -48,12 +50,15 @@ export function useDraft(account: string | null, settings: Settings | undefined,
     } else if (!shown.current) {   // nowhere to ask
       failedAway(tr("Settings", "Налаштування"), tr("saved", "збережено"), refusal.error, refusal.answered)
       void client.invalidateQueries({ queryKey })   // what is shown on the way back is what the server has
-    } else if (refusal.agree) setRefused({
-      text: tr(`The new values are smaller, so ${refusal.error}. This cannot be undone.`, `Нові значення менші, тож ${refusal.error}. Це назавжди.`),
-      agree: refusal.agree, values, open: true,
-    })
-    else {
-      failed(tr(`It did not work: ${refusal.error}`, `Не вийшло: ${refusal.error}`))
+    } else {
+      if (refusal.agree) setRefused({
+        question: refusal.ahead ? lessQuestion(refusal.ahead) : {
+          title: tr("Delete a part of what is saved?", "Видалити частину збереженого?"), yes: tr("Reduce and delete", "Зменшити і видалити"),
+          text: tr(`The new values are smaller, so ${refusal.error}. This cannot be undone.`, `Нові значення менші, тож ${refusal.error}. Це назавжди.`),
+        },
+        agree: refusal.agree, values, open: true,
+      })
+      else failed(tr(`It did not work: ${refusal.error}`, `Не вийшло: ${refusal.error}`))
       if (!refusal.answered) {
         // if that load shows it saved after all, the bar goes away with its button
         void client.invalidateQueries({ queryKey }).then(() => { if (shown.current) keepFocus() })
@@ -83,7 +88,7 @@ export function useDraft(account: string | null, settings: Settings | undefined,
       if (wrong) { setTried(true); document.getElementById(controlId(wrong.key))?.focus(); return }
       void send(() => saveSettings(account!, changes.values), changes.values)
     },
-    agree() { if (refused) void send(refused.agree, refused.values) },
+    agree(tick: boolean) { if (refused) void send(() => refused.agree(tick), refused.values) },
     disagree() { setRefused((now) => now && { ...now, open: false }) },
   }
 }

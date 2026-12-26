@@ -38,7 +38,7 @@ import asyncpg  # noqa: E402
 import httpx  # noqa: E402
 from aiohttp import web  # noqa: E402
 
-from reader import admin, common, confirm, journal, permits, schema, settings, sight  # noqa: E402
+from reader import admin, common, confirm, journal, outgoing, permits, schema, settings, sight  # noqa: E402
 from reader.config import cfg  # noqa: E402
 
 ORIGIN, ME = "https://panel.test", {"Remote-Email": "Owner@Example.com"}
@@ -471,6 +471,7 @@ async def main() -> None:
         await writing(c, pool)
         await sight_page(c, pool)
         await hidden_and_shown(c, pool)
+        await left_to_be_sent(c, pool)
     await runner.cleanup()
     print("admin checks passed")
 
@@ -545,6 +546,29 @@ async def agent_page(c, pool) -> None:
     assert (await post(f"/api/requests/{forget}", {"approve": True})).json()["status"] == "done" and await pool.fetchval("SELECT chat_id FROM purge_requests") == RARE
     no = await ask("purge", await purge(FRIEND), FRIEND)
     assert (await post(f"/api/requests/{no}", {"approve": False})).json()["status"] == "declined"
+
+    # the file that would go: he may look at it while he decides, and not when the request is over or says something else of it
+    csv = "назва;ціна\n".encode()
+    held = await outgoing.keep(pool, csv)
+    to = {"chat_id": FRIEND, "title": await pool.fetchval("SELECT title FROM dialogs WHERE id = $1", FRIEND), "which": "", "account": own, "text": ""}
+    asks = [await ask("send", {**to, "text": str(i), **outgoing.about('ціни "2".csv', held, False), **more}, FRIEND) for i, more in enumerate(({}, {}, {"size": 5}, {"head": 5}))]
+    files = {x["id"]: x["file"] for x in (await page())["requests"]}
+    assert [files[n] for n in asks] == [{"name": 'ціни "2".csv', "size": "20 байт"}] * 2 + [{"name": 'ціни "2".csv', "size": "5 байт"}, None] and files[no] is None, files
+    r = await c.get(f"/api/requests/{asks[0]}/file", headers=ME)
+    assert (r.status_code, r.content, r.headers["content-type"]) == (200, csv, "application/octet-stream") and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''%D1%86%D1%96%D0%BD%D0%B8%20%222%22.csv", r.headers
+    assert (await c.get(f"/api/requests/{asks[0]}/file")).status_code == 403
+    await post(f"/api/requests/{asks[1]}", {"approve": True})
+    for n in (*asks[1:], no, 999999):
+        r = await c.get(f"/api/requests/{n}/file", headers=ME)
+        assert r.status_code == 404 and "файлу немає" in r.json()["error"], (n, r.text)
+    for n in asks:
+        await post(f"/api/requests/{n}", {"approve": False})
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 1, "the one he has allowed is on its way"
+    await pool.execute("UPDATE requests SET status = 'done' WHERE id = $1", asks[1])
+    n = await ask("send", {**to, "text": "ще", **outgoing.about("a.csv", held, False)}, FRIEND)
+    await post(f"/api/requests/{n}", {"approve": False})
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 0
 
     # the journal: the click on the page and the change of an agent alike
     await pool.execute("DELETE FROM audit; DELETE FROM purge_requests")
@@ -778,7 +802,7 @@ async def sight_page(c, pool) -> None:
     r = await post(f"/api/chats/{left}/direct", {"on": True})
     assert r.status_code == 409 and "не бачать" in r.json()["error"] and not await said()
     assert (await post(f"/api/chats/{home}/direct", {"on": True})).status_code == 200 and (await page())[1][home]["direct"]
-    assert (await post(f"/api/chats/{home}/chosen", {"on": False})).json() == {"ok": True, "direct_off": 1} and not (await page())[1][home]["direct"]
+    assert (await post(f"/api/chats/{home}/chosen", {"on": False})).json() == {"ok": True, "direct_off": 1, "cancelled": 0} and not (await page())[1][home]["direct"]
     assert (await said())[1] == 'чат "Мама": прибрано з вибраних для агентів' and await seen() == {group, both}
 
     # closed is above it: it is not among what the folder shows, and is not chosen before it is opened
@@ -828,7 +852,7 @@ async def hidden_and_shown(c, pool) -> None:
 
     async def post(path: str, off: int | None = None, **body) -> None:
         r = await c.post("/api/" + path, json=body, headers={**ME, "Origin": ORIGIN})
-        assert r.status_code == 200 and (off is None or r.json() == {"ok": True, "direct_off": off}), (path, body, r.text)
+        assert r.status_code == 200 and (off is None or r.json() == {"ok": True, "direct_off": off, "cancelled": 0}), (path, body, r.text)
 
     async def direct(acc: int = 1) -> set[int]:
         """Where agents write at once now; nothing is left in the table but that and what is closed."""
@@ -897,6 +921,66 @@ async def hidden_and_shown(c, pool) -> None:
                            f"DELETE FROM {acc}.state WHERE key = 'folders' OR key LIKE 'migrated:%'")
         await pool.execute(f"DELETE FROM {acc}.dialogs WHERE id = ANY($1::bigint[])", [old, new, ivan, home, closed])
     await pool.execute("DELETE FROM audit")
+
+
+async def left_to_be_sent(c, pool) -> None:
+    """What agents have scheduled goes on waiting in Telegram when the owner takes something from them: nothing is taken before he has said what
+    to do with that, and then it is, together with that."""
+    group, both, home = -1001234567890, 7001, 7002
+
+    async def post(path, body):
+        return await c.post(path, json=body, headers={**ME, "Origin": ORIGIN})
+    for acc, cid, title, folder in ((1, group, "Відділ", "Робота"), (1, both, "Іван", "Дім"), (1, home, "Мама", "Дім"), (2, both, "Іван", "")):
+        await pool.execute(f"INSERT INTO acc_{acc}.dialogs (id, title, kind, folders) VALUES ($1, $2, 'user', $3) ON CONFLICT (id) DO UPDATE SET folders = EXCLUDED.folders", cid, title, [folder])
+    await common.set_state(pool, "folders", '["Робота", "Дім"]')
+    await pool.execute("DELETE FROM audit; DELETE FROM requests")
+    entries = {}
+    for acc, cid, n, days, undone in ((1, both, 5, 200, False), (1, both, 6, 1, False), (1, group, 5, 1, False), (2, both, 5, 1, False), (1, both, 7, 1, True), (1, both, 8, -1, False)):
+        entries[acc, cid, n] = await journal.write(pool, f"відкладено [s{n}]", "telegram", json.dumps({"chat": cid, "msg": n, "what": "scheduled"}), None,
+                                                   {"said": "", "at": (datetime.now(timezone.utc) + timedelta(days=days)).isoformat()}, account_id=acc, chat_id=cid, by_collector=True)
+        if undone:
+            await pool.execute("UPDATE audit SET undone_at = now() WHERE id = $1", entries[acc, cid, n])
+    state = lambda: pool.fetch("SELECT 'level' AS a, value AS b FROM owner_settings UNION ALL SELECT 'direct', chat_id::text FROM direct_chats UNION ALL SELECT 'closed', chat_id::text FROM closed_chats "  # noqa: E731
+                               "UNION ALL SELECT 'only', '' FROM chosen_only UNION ALL SELECT 'chosen', chat_id::text FROM chosen_chats UNION ALL SELECT 'folder', name FROM chosen_folders ORDER BY 1, 2")
+    both_here = [(1, both, 5), (1, both, 6)]
+    for path, body, back, gone in (
+            ("/api/writes", {"level": "self"}, {"level": "send"}, [*both_here, (1, group, 5)]), ("/api/writes", {"level": "off"}, {"level": "send"}, [*both_here, (1, group, 5)]),
+            (f"/api/chats/{both}/direct", {"on": False}, {"on": True}, both_here), (f"/api/chats/{both}/close", {"closed": True}, {"closed": False}, [*both_here, (2, both, 5)]),
+            ("/api/sight", {"only": True}, {"only": False}, [(2, both, 5)]), (f"/api/chats/{both}/chosen", {"on": False}, {"on": True}, both_here),
+            ("/api/sight/folder", {"name": "Робота", "on": False}, {"name": "Робота", "on": True}, [(1, group, 5)])):
+        await permits.set_level(pool, "send")
+        await permits.allow(pool, both, "Іван", True)
+        await pool.execute("DELETE FROM chosen_only; DELETE FROM chosen_chats; DELETE FROM chosen_folders")
+        await pool.execute("INSERT INTO chosen_chats (chat_id, title) VALUES ($1, 'Іван')", both)
+        await pool.execute("INSERT INTO chosen_folders (name) VALUES ('Робота')")
+        if "chosen" in path or "folder" in path:
+            await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+        before, told = await state(), await pool.fetchval("SELECT count(*) FROM audit")
+        for wrong in ("так", 1, []):
+            assert (await post(path, {**body, "cancel": wrong})).status_code == 400, path
+        r = await post(path, body)
+        assert r.status_code == 409 and r.json() == {"error": f"відкладено агентом і ще не надіслано: {len(gone)}", "scheduled": len(gone)}, (path, r.text)
+        assert await state() == before and await pool.fetchval("SELECT count(*) FROM audit") == told and not await pool.fetchval("SELECT count(*) FROM requests"), path
+        r = await post(path, {**body, "cancel": False})
+        assert (r.status_code, r.json()["cancelled"]) == (200, 0) and await state() != before and not await pool.fetchval("SELECT count(*) FROM requests"), (path, r.text)
+        assert (await post(path, back)).json()["cancelled"] == 0, path
+        await permits.allow(pool, both, "Іван", True)
+        r = await post(path, {**body, "cancel": True})
+        # what the chat has lost with being hidden is told next to that
+        assert (r.status_code, r.json()["cancelled"], r.json().get("direct_off")) == (200, len(gone), {"chosen": 1, "sight": 0, "folder": 0}.get(path.rsplit("/", 1)[1])), (path, r.text)
+        asked = await pool.fetch("SELECT account_id, chat_id, payload, status, decided_by FROM requests WHERE kind = 'undo' ORDER BY account_id, id")
+        assert sorted((x["account_id"], x["chat_id"], json.loads(x["payload"])["change"]) for x in asked) == sorted((a, cid, entries[a, cid, n]) for a, cid, n in gone), path
+        assert all(json.loads(x["payload"])["scheduled"] is True and (x["status"], x["decided_by"]) == ("approved", "panel") for x in asked)
+        await post(path, back)
+        await pool.execute("DELETE FROM requests")
+    # nothing there: nothing to ask of. And his click in the journal is the same cancellation
+    assert (await post(f"/api/chats/{home}/close", {"closed": True})).status_code == 200 == (await post(f"/api/chats/{home}/close", {"closed": False})).status_code
+    n = entries[1, both, 5]
+    assert (await post(f"/api/journal/{n}/undo", {})).json() == {"ok": True, "pending": True}
+    assert json.loads(await pool.fetchval("SELECT payload FROM requests")) == {"change": n, "scheduled": True, "text": "відкладено [s5]"}
+    await pool.execute("DELETE FROM audit; DELETE FROM requests; DELETE FROM owner_settings; DELETE FROM direct_chats; DELETE FROM chosen_only; DELETE FROM chosen_chats; "
+                       "DELETE FROM chosen_folders; DELETE FROM state WHERE key = 'folders'; DELETE FROM acc_2.dialogs WHERE id = 7001")
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", [group, both, home])
 
 
 async def decisions_page(c, pool) -> None:

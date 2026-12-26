@@ -3,6 +3,7 @@ import type { Question } from "@/components/confirm-dialog"
 import type { Chat } from "@/lib/api"
 import { day, messages, plural, size } from "@/lib/format"
 import { tr } from "@/lib/lang"
+import { aheadQuestion } from "@/lib/scheduled"
 
 const KIND: Record<string, string> = {
   user: tr("private chat", "особистий"), group: tr("group", "група"), supergroup: tr("group", "група"), channel: tr("channel", "канал"), bot: tr("bot", "бот"),
@@ -72,6 +73,11 @@ export const writeQuestion = (c: Chat, noSend: boolean): Question => ({
     + (noSend ? tr(' For now this changes nothing: messages are turned off, you can allow them on the Settings page.',
       ' Поки що це нічого не змінить: повідомлення вимкнено, дозволити їх можна на сторінці "Налаштування".') : ""),
 })
+
+/** `n`: how many messages agents have scheduled in the chat that is being closed to them, or where they write at once no more. */
+export const takeQuestion = (what: "close" | "take", c: Chat, n: number) => what === "close"
+  ? aheadQuestion(tr("Close the chat to the agent?", "Закрити чат для агента?"), tr("Close", "Закрити"), n, c.title)
+  : aheadQuestion(tr("Take back writing at once?", "Зняти дозвіл писати одразу?"), tr("Take back", "Зняти"), n, c.title)
 
 /** The numbers of a chat in words, line by line, for a narrow screen. */
 export function factsOf(c: Chat) {

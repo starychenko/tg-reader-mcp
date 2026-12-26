@@ -34,7 +34,7 @@ ALTER TABLE audit ADD COLUMN by_collector INTEGER NOT NULL DEFAULT 0;
 DROP TABLE IF EXISTS writable_chats;
 """, 7: """
 DROP TABLE IF EXISTS recognition;
-"""}   # 4: there the owner confirmed each message, and direct_chats asks for a yes of its own. 7: nothing was ever in it
+"""}   # 4: there the owner confirmed each message, and direct_chats asks for a yes of its own. 5 and 6 are but new tables. 7: nothing was ever in it
 # chosen_now of schema/account.sql. {at}: where the tables are, for the agent's sql (sql.py), whose guard would take a WITH for a view of its own
 _OWN = """(SELECT chat_id AS id FROM {at}chosen_chats UNION SELECT d.id FROM {at}dialogs d
     WHERE EXISTS (SELECT 1 FROM json_each(d.folders) f JOIN {at}chosen_folders c ON lower(c.name) = lower(f.value))) o"""

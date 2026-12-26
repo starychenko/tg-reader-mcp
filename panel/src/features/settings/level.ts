@@ -2,6 +2,7 @@
 import type { Question } from "@/components/confirm-dialog"
 import type { api, Setting, Settings, SettingValue, WritesLevel } from "@/lib/api"
 import { tr } from "@/lib/lang"
+import { aheadQuestion } from "@/lib/scheduled"
 
 /** Its key among the settings of the page: it is changed, saved and put back with them, only the address on the server is its own. */
 export const LEVEL = "writes"
@@ -33,6 +34,10 @@ export function withLevel({ writes, ...settings }: Awaited<ReturnType<typeof api
 export const levelOf = (settings: Settings) => settings.groups.flatMap((g) => g.items).find((s) => s.kind === "level")?.value as WritesLevel | undefined
 
 export const letsWrite = (values: Record<string, SettingValue>) => values[LEVEL] === "send"
+
+/** `n`: how many messages agents have scheduled that are to be sent when they may write no more. */
+export const lessQuestion = (n: number) =>
+  aheadQuestion(tr("Stop the agent from writing messages?", "Заборонити агенту повідомлення?"), tr("Save", "Зберегти"), n)
 
 export const WRITE_QUESTION: Question = {
   title: tr("Allow the agent to write messages?", "Дозволити агенту повідомлення?"), yes: tr("Allow", "Дозволити"), calm: true,

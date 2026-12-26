@@ -160,6 +160,21 @@ it("lets the agent write to a chat and takes that back, and says when the permis
   expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe("Не вийшло: чату вже немає")
 })
 
+it("asks what to do with scheduled messages before anything is done, and sends the answer", async () => {
+  const { close, allow } = actionsOf("2"), reload = vi.spyOn(QueryClient.prototype, "invalidateQueries"), direct = { ...chat("8", true), direct: true }
+  vi.stubGlobal("fetch", async (url: string, { body }: RequestInit) => {
+    const said = JSON.parse(String(body)) as { cancel?: boolean }
+    sent.push([url, said])
+    return said.cancel == null ? Response.json({ error: "відкладено агентом і ще не надіслано: 3", scheduled: 3 }, { status: 409 }) : Response.json({ ok: true, cancelled: 3 })
+  })
+  expect([await close(chat("7", true), false), await allow(direct, false)]).toEqual([3, 3])
+  expect([vi.mocked(toast.success).mock.calls, vi.mocked(toast.error).mock.calls, reload.mock.calls]).toEqual([[], [], []])
+  expect([await close(chat("7", true), false, true), await allow(direct, false, false)]).toEqual([0, 0])
+  expect(sent.map(([, body]) => body)).toEqual([{ closed: true }, { on: false }, { closed: true, cancel: true }, { on: false, cancel: false }])
+  expect([vi.mocked(toast.success).mock.calls.length, reload.mock.calls.length]).toEqual([2, 2])
+  reload.mockRestore()
+})
+
 it("does not try to save closed chats and says that they were passed over", async () => {
   const closed = { ...chat("5", false), closed: true }
   expect(await actionsOf("1").saveMany([chat("4", false), closed], true)).toEqual({ changed: ["4"], complete: true })

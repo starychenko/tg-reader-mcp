@@ -133,9 +133,7 @@ export function SettingsPage({ accounts, onConnect }: { accounts: AccountsState;
       )}
       <ConfirmDialog open={allowing} question={WRITE_QUESTION} onYes={edit.save} onClose={() => setAllowing(false)} onCloseAutoFocus={focus.onCloseAutoFocus} />
       <ConfirmDialog open={!!edit.refused?.open} onClose={edit.disagree} onYes={edit.agree} onCloseAutoFocus={focus.onCloseAutoFocus}
-        question={edit.refused && {
-          title: tr("Delete a part of what is saved?", "Видалити частину збереженого?"), text: edit.refused.text, yes: tr("Reduce and delete", "Зменшити і видалити"),
-        }} />
+        question={edit.refused?.question ?? null} />
       <ConfirmDialog open={!!deleting?.open} onClose={() => setDeleting((now) => now && { ...now, open: false })} onYes={() => void deleteKey(deleting!.key)}
         onCloseAutoFocus={focus.onCloseAutoFocus}
         question={deleting && {
