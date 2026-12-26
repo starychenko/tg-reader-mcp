@@ -292,7 +292,8 @@ flowchart LR
 ```bash
 # від root, на сервері. Заповни .env після першого рядка, до решти:
 #   кожен пароль і токен: openssl rand -hex 24; TG_API_ID, TG_API_HASH: my.telegram.org; твій часовий пояс, папки й мова (AGENT_LANG=uk)
-#   BOT_TOKEN, OWNER_ID: бот від @BotFather і твій Telegram id, обовʼязково; ADMIN_ORIGIN, ADMIN_EMAILS: без них панель не пустить нікого
+#   BOT_TOKEN, OWNER_ID: бот від @BotFather і твій Telegram id, обовʼязково
+#   ADMIN_EMAILS: хто може відкрити панель (порожньо - ніхто); ADMIN_ORIGIN: її адреса, з іншою вона не прийме змін
 cp .env.example .env && chmod 600 .env
 mkdir -p backups data media
 chown 70:70 backups && chown 10002:10002 data media && chmod 700 backups data media
