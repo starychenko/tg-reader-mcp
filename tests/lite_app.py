@@ -1274,6 +1274,9 @@ async def mistakes() -> None:
             for r in await asyncio.gather(told("status"), told()):
                 assert word in r and str(home.SETTINGS) in r and "a month" not in r, r
     home.write(home.SETTINGS, "")
+    with patch.dict(os.environ, {"TG_READER_HOME": str(home.SETTINGS)}):   # a file, for one
+        r = await told("status")
+        assert "TG_READER_HOME" in r and str(home.SETTINGS) in r, r
     # the bare name, typed: it waits for a client, and says so
     said = []
     with patch("reader.lite.run.main", AsyncMock()) as ran, patch("builtins.print", lambda *a, file=None: said.append((file, *a))):

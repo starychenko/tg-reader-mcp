@@ -961,7 +961,10 @@ def _leave() -> None:
 def main() -> None:
     args = parser().parse_args()
     _terminal() if args.cmd else None   # over stdio the library has the streams
-    home.make()
+    try:
+        home.make()
+    except OSError as e:   # in English alone: the language is one of the settings, and they are in that folder
+        raise SystemExit(f"The folder {home.HOME} cannot be made or used ({e.strerror or type(e).__name__}). Check TG_READER_HOME.") from None
     if getattr(args, "lang", None):
         home.remember(AGENT_LANG=args.lang)
         os.environ["AGENT_LANG"] = args.lang
