@@ -1135,6 +1135,20 @@ async def writing(pool) -> None:
                                                           "said": msgs[5][1], "mark": "m5"}, CHAT, "waiting"), payload
         assert text.endswith("Доброго дня\nПоставка завтра") and '"Команда"' in text and "Коли буде поставка?" in text and "Ціни" in text, text
         assert "Ще не зроблено" in r and "підтвердження власника" in r and "Доброго" not in r, r
+        # the marks are shown as they are written, and where words lead stands above them, the address first
+        await pool.execute("DELETE FROM requests")
+        source = "**Ціни**: [наш \"сайт\"](https://shop.example/a) чи [тут](https://bank.example)"
+        await M.send_message(CHAT, source, markdown=True)
+        await M.change_message(CHAT, 6, "edit", source, markdown=True)
+        await M.send_message(CHAT, source)
+        where = "\nПосилань: 2\nhttps://shop.example/a <- \"наш 'сайт'\"\nhttps://bank.example <- \"тут\"\n\n"
+        (_, sent, first, *_), (_, edited, second, *_), (_, as_is, third, *_) = await requests()
+        assert sent == {**named, "text": source, "markdown": True} and as_is == {**named, "text": source} and edited["markdown"] is True, (sent, edited)
+        assert first == f'Написати в "Команда" (з форматуванням){where}{source}' and third == f'Написати в "Команда"\n\n{source}', (first, third)
+        assert second == f'Змінити в "Команда" повідомлення {msgs[6][1]}{where}Новий текст (з форматуванням):\n{source}', second
+        for call in (M.send_message, M.save_draft):
+            assert "ASCII" in await failure(call(CHAT, "[тут](https://bank.example@shop.example)", markdown=True)), call.__name__
+        assert "ASCII" in await failure(M.change_message(CHAT, 6, "edit", "[тут](https://ма\u0433азин.example)", markdown=True)) and len(await requests()) == 3
         for args, kind, more, words in (
                 ((CHAT, 6, "edit", "Післязавтра"), "edit", {"text": "Післязавтра"}, ("Завтра", "Післязавтра")),
                 ((CHAT, 6, "delete"), "delete", {}, ("Завтра", "у всіх")),
@@ -1185,6 +1199,9 @@ async def writing(pool) -> None:
         for call, body in (
                 (M.send_message(CHAT, " Доброго дня ", reply_to=5, topic="Ціни"), {"action": "send", "text": "Доброго дня", "reply_to": 5, "topic": 7}),
                 (M.send_message(CHAT, "так"), {"action": "send", "text": "так", "reply_to": None, "topic": None}),
+                (M.send_message(CHAT, "**так**", markdown=True), {"action": "send", "text": "**так**", "markdown": True, "reply_to": None, "topic": None}),
+                (M.save_draft(CHAT, "**так**", markdown=True), {"action": "draft", "text": "**так**", "markdown": True, "reply_to": None, "topic": None, "replace": False}),
+                (M.change_message(CHAT, 6, "edit", "**так**", markdown=True), {"action": "edit", "msg_id": 6, "text": "**так**", "markdown": True}),
                 (M.change_message(CHAT, 6, "edit", "Післязавтра"), {"action": "edit", "msg_id": 6, "text": "Післязавтра"}),
                 (M.change_message(CHAT, 5, "react", "❤\ufe0f"), {"action": "react", "msg_id": 5, "emoji": "❤"}),
                 (M.mark_read(CHAT), {"action": "read", "topic": 0})):

@@ -32,6 +32,8 @@ jobs:
         run: pip install --require-hashes -r requirements.lock
       - name: Offline checks
         run: PYTHONPATH=. python tests/check.py
+      - name: Marks in the messages of agents
+        run: PYTHONPATH=. python tests/markup.py
       - name: Texts in both languages
         run: PYTHONPATH=. python tests/texts.py
       - name: Failures of deploy.sh (a stub docker, no server)

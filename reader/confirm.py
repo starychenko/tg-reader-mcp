@@ -9,7 +9,7 @@ import asyncio
 import json
 import time
 
-from . import chats, journal, settings
+from . import chats, journal, markup, settings
 from .config import cfg
 from .lang import tr
 from .permits import message, plain
@@ -38,8 +38,8 @@ CHAT = {"chat_id": int, "title": str, "which": str, "account": str}
 ONE = {"msg_id": int, "said": str, "mark": str}   # the message it is about, writes.py
 # all that is needed, and what may be there. Nothing else: what is not in the words must not be in the act either
 PARTS: dict[str, tuple[dict, dict]] = {
-    "send": ({**CHAT, "text": str}, {"reply_to": int, "said": str, "mark": str, "topic": int, "topic_title": str}),
-    "edit": ({**CHAT, **ONE, "text": str}, {}), "delete": ({**CHAT, **ONE}, {}), "react": ({**CHAT, **ONE, "emoji": str}, {}),
+    "send": ({**CHAT, "text": str}, {"markdown": bool, "reply_to": int, "said": str, "mark": str, "topic": int, "topic_title": str}),
+    "edit": ({**CHAT, **ONE, "text": str}, {"markdown": bool}), "delete": ({**CHAT, **ONE}, {}), "react": ({**CHAT, **ONE, "emoji": str}, {}),
     "forward": ({**CHAT, **ONE, "from_chat": int, "from_title": str, "from_which": str}, {}),
     "purge": ({**CHAT, "n": int}, {}), "setting": ({"set": dict, "account": str}, {}), "undo": ({"change": int, "text": str}, {})}
 
@@ -92,18 +92,33 @@ def _chat(p: dict) -> str:
     return _named(p["title"], p["which"]) + _of(p["account"])
 
 
+def _marked(p: dict) -> str:
+    """The text is shown as the agent has written it: these say whether its marks are characters or formatting."""
+    return tr(" (with formatting)", " (з форматуванням)") if p.get("markdown") else ""
+
+
+def _links(p: dict) -> str:
+    """Where the words of the text lead. Above it, for a long text not to push them out of sight, and the address first: a client that
+    draws the marks would show the words alone."""
+    text, found = markup.of(p)
+    there = [f"\n{url} <- {name(markup.words(text, start, n))}" for kind, start, n, url in found if kind == "link"]
+    return tr(f"\nLinks: {len(there)}", f"\nПосилань: {len(there)}") + "".join(there) if there else ""
+
+
 def _send(p: dict) -> str:
     about = tr(f"Write to {_chat(p)}", f"Написати в {_chat(p)}")
     if p.get("topic"):
         about += tr(f", topic {name(p['topic_title'])}", f", тема {name(p['topic_title'])}")
+    about += _marked(p) + _links(p)
     if p.get("reply_to"):
         about += tr(f"\nin reply to {plain(p['said'])}", f"\nу відповідь на {plain(p['said'])}")
     return f"{about}\n\n{message(p['text'])}"
 
 
 def _edit(p: dict) -> str:
-    text = message(p["text"])
-    return tr(f"Edit in {_chat(p)} message {plain(p['said'])}\n\nNew text:\n{text}", f"Змінити в {_chat(p)} повідомлення {plain(p['said'])}\n\nНовий текст:\n{text}")
+    text, marked, links = message(p["text"]), _marked(p), _links(p)
+    return tr(f"Edit in {_chat(p)} message {plain(p['said'])}{links}\n\nNew text{marked}:\n{text}",
+              f"Змінити в {_chat(p)} повідомлення {plain(p['said'])}{links}\n\nНовий текст{marked}:\n{text}")
 
 
 def _delete(p: dict) -> str:

@@ -223,7 +223,7 @@ class Telegram(collect.ReadOnlyClient):
         return T.Updates(updates=list(updates), users=[], chats=[], date=NOW, seq=1)
 
     def messages_SendMessageRequest(self, r):
-        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), reply_to=r.reply_to and T.MessageReplyHeader(
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), entities=self._come(r.entities), reply_to=r.reply_to and T.MessageReplyHeader(
             reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id)))
         if self._id(r.peer) == OLENA:   # in private Telegram answers in short
             return T.UpdateShortSentMessage(id=mid, pts=1, pts_count=1, date=NOW, out=True)
@@ -3437,6 +3437,61 @@ async def write_brings_back_whole() -> None:
     assert mine.message == "Слова" and not mine.entities
 
 
+async def write_formatted() -> None:
+    """Marks become formatting only where that is asked for, and the same whatever way it goes: confirmed, at once, a new text, a draft.
+    What was before comes back, and other formatting is another text."""
+    tg, col, w = await written(OLENA, TEAM)
+    A = "https://shop.example/a_b"
+    source, text = f"\U0001f389 **Ціни** і [тут *все*]({A})", "\U0001f389 Ціни і тут все"
+    formatted = [T.MessageEntityBold(3, 4), T.MessageEntityTextUrl(10, 7, A), T.MessageEntityItalic(14, 3)]
+    n = await approved(tg, "send", OLENA, text=source, markdown=True)
+    as_is = await approved(tg, "send", OLENA, text=source)
+    assert await w.answer() and (await ended(n))[0] == (await ended(as_is))[0] == "done", await ended(n)
+    assert [(m.message, m.entities) for m in tg.chats[OLENA][1:]] == [(text, formatted), (source, [])], tg.chats[OLENA]
+    # what a tool would have refused comes from somebody who has taken over their server: nothing goes
+    for more in ({"text": "[тут](https://ма\u0433азин.example)", "markdown": True}, {"text": "так", "markdown": "так"}):
+        n, had = await approved(tg, "send", OLENA, **more), len(tg.wrote)
+        await w.answer()
+        assert await ended(n) == ("failed", confirm.BROKEN) and len(tg.wrote) == had, await ended(n)
+
+    await permits.allow(DB, TEAM, "", True)
+
+    async def told(r: dict) -> str:
+        return await DB.fetchval("SELECT text FROM audit WHERE id = $1", r["change"])
+    r = await w.act({"action": "send", "chat": TEAM, "text": source, "markdown": True})
+    assert (tg.chats[TEAM][-1].message, tg.chats[TEAM][-1].entities) == (text, formatted)
+    assert f'"[посилання: {A}] {text}"' in await told(r), "nobody has confirmed where the words lead"
+    assert await w.act({"action": "undo", "change": r["change"]}) and len(tg.chats[TEAM]) == 1
+
+    mine = tg.chats[TEAM][0]
+    mine.out, mine.entities, before = True, [T.MessageEntitySpoiler(0, 5)], mine.message
+    change = {"action": "edit", "chat": TEAM, "msg_id": mine.id, "text": source, "markdown": True}
+    r = await w.act(change)
+    assert (mine.message, mine.entities) == (text, formatted) and A in await told(r), mine
+    # Telegram gives it back in pieces, in another order, with a mark of its own: it is so already
+    mine.entities = [T.MessageEntityItalic(14, 3), T.MessageEntityHashtag(0, 2), T.MessageEntityBold(3, 1), T.MessageEntityBold(4, 3), T.MessageEntityTextUrl(10, 7, A.replace("shop", "Shop"))]
+    assert (await w.act(change))["change"] is None
+    assert await w.act({"action": "undo", "change": r["change"]}) and (mine.message, mine.entities) == (before, [T.MessageEntitySpoiler(0, 5)]), mine
+    r = await w.act(change)
+    mine.entities = [*formatted[:1], T.MessageEntityTextUrl(10, 7, "https://other.example/"), *formatted[2:]]   # the owner has mended the address
+    await refused(w.act({"action": "undo", "change": r["change"]}), "змінилось")
+    n = await approved(tg, "edit", TEAM, msg_id=mine.id, text="**Ціни**", markdown=True)
+    await w.answer()
+    assert (await ended(n))[0] == "done" and (mine.message, mine.entities) == ("Ціни", [T.MessageEntityBold(0, 4)]), (await ended(n), mine)
+
+    # in the input field nobody sees where words lead: the address stands beside them
+    draft = {"action": "draft", "chat": OLENA, "text": source, "markdown": True, "reply_to": 5}
+    r = await w.act(draft)
+    got = tg.unread[OLENA]["draft"]
+    assert (got.message, got.entities, got.no_webpage) == (f"{text} ({A})", [formatted[0], formatted[2]], True) and got.reply_to.reply_to_msg_id == 5, got
+    assert (await w.act(draft))["change"] is None
+    await refused(w.act({**draft, "text": got.message, "markdown": False}), "replace")
+    assert await w.act({"action": "undo", "change": r["change"]}) and isinstance(tg.unread[OLENA]["draft"], T.DraftMessageEmpty)
+    tg.unread[OLENA] = {"draft": T.DraftMessage(message="Своє", date=NOW, entities=[T.MessageEntityBold(0, 4)])}
+    r = await w.act({**draft, "replace": True})
+    assert await w.act({"action": "undo", "change": r["change"]}) and tg.unread[OLENA]["draft"].entities == [T.MessageEntityBold(0, 4)]
+
+
 async def write_refused() -> None:
     """Whatever the agent asks: nothing below its level, in a closed or a service chat, or too often."""
     tg, col, w = await written(OLENA, TEAM, level="off")
@@ -4297,7 +4352,7 @@ CHECKS = (which_chats, closed_chats, closed_group_grew, reading, quiet_chats, to
           silence_busy_chat, file_trouble, seen_once, limits_raised, stored_while_cleaning, changed_while_downloading, downloaded_and_changed_at_once, full_disk, asked_once, flood, unreadable_chats, unreadable_again, database_away, telegram_away,
           new_chat_hiccup, asked_in_the_pause, list_refused, lost_login, account_process, foreign_session, login_gone, without_login, busy_start,
           whose_log, login_folder, live_reads, public_search, chosen_live, media_search, one_topic, unread_everywhere,
-          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
+          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_formatted, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
           write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_forgotten, write_asked)
 
 

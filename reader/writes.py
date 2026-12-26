@@ -22,12 +22,13 @@ from telethon.extensions import BinaryReader
 from telethon.tl.functions import account, channels, folders, messages
 from telethon.tl.types import (
     DialogFilter, DialogFilterChatlist, DraftMessage, InputChannel, InputFolderPeer, InputMessageEntityMentionName, InputNotifyPeer, InputPeerChannel,
-    InputPeerNotifySettings, InputPeerSelf, InputReplyToMessage, MessageEntityBankCard, MessageEntityBotCommand, MessageEntityCashtag,
-    MessageEntityEmail, MessageEntityHashtag, MessageEntityMention, MessageEntityMentionName, MessageEntityPhone, MessageEntityTonAddress, MessageEntityUrl, MessageMediaPoll,
-    MessageMediaToDo, MessageMediaWebPage, ReactionCustomEmoji, ReactionEmoji, UpdateMessageID, UpdateShortSentMessage,
+    InputPeerNotifySettings, InputPeerSelf, InputReplyToMessage, MessageEntityBankCard, MessageEntityBlockquote, MessageEntityBold, MessageEntityBotCommand,
+    MessageEntityCashtag, MessageEntityCode, MessageEntityEmail, MessageEntityHashtag, MessageEntityItalic, MessageEntityMention, MessageEntityMentionName,
+    MessageEntityPhone, MessageEntityPre, MessageEntityStrike, MessageEntityTextUrl, MessageEntityTonAddress, MessageEntityUrl, MessageMediaPoll, MessageMediaToDo,
+    MessageMediaWebPage, ReactionCustomEmoji, ReactionEmoji, UpdateMessageID, UpdateShortSentMessage,
 )
 
-from . import confirm, content, journal, permits
+from . import confirm, content, journal, markup, permits
 from .collect import CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
 from .lang import tr
 from .scope import NOT_CHOSEN
@@ -90,6 +91,9 @@ def said(e: Exception) -> str:
 # ---------- a message the owner is asked about ----------
 FOUND = (MessageEntityUrl, MessageEntityEmail, MessageEntityPhone, MessageEntityMention, MessageEntityHashtag, MessageEntityCashtag, MessageEntityBotCommand,
          MessageEntityBankCard, MessageEntityTonAddress)   # Telegram marks these in plain words by itself
+FORMATS = {"bold": MessageEntityBold, "italic": MessageEntityItalic, "strike": MessageEntityStrike, "code": MessageEntityCode, "pre": MessageEntityPre,
+           "quote": MessageEntityBlockquote, "link": MessageEntityTextUrl}   # those of markup.py
+KINDS = {v: k for k, v in FORMATS.items()}
 
 
 def _file(m, me_id: int = 0) -> str | None:
@@ -102,13 +106,16 @@ def _file(m, me_id: int = 0) -> str | None:
     return media_info(m, me_id, names)[0]
 
 
+def _under(links: str) -> str:
+    """The addresses that words hide. They come before the words: a long message is cut, and one at its end would not be seen."""
+    return tr(f"[links: {links}]", f"[посилання: {links}]") if links else ""
+
+
 def line_of(m, me_id: int, most: int) -> str:
     """In one line: the number, whose it is and what is in it, a file and the addresses under its words too."""
     who = tr("the owner's own", "власника") if m.out else confirm.name(permits.plain(person_name(m.sender) or "")[:60])   # in quotation marks: anybody may be called "the owner's own"
     text, links = content.text_links(m)
-    under = ", ".join(line.split(" ", 1)[0] for line in links.split("\n") if line)
-    # the addresses come before the words: a long message is cut, and one at its end would not be seen
-    parts = [_file(m, me_id), tr(f"[links: {under}]", f"[посилання: {under}]") if under else "", text]
+    parts = [_file(m, me_id), _under(", ".join(line.split(" ", 1)[0] for line in links.split("\n") if line)), text]
     words = permits.plain(" ".join(x for x in parts if x))
     left = len(words) - most
     return f'{m.id} ({who}): "{words[:most]}' + ('"' if left <= 0 else tr(f'…" ({left} characters more)', f'…" (і ще символів: {left})'))
@@ -172,9 +179,9 @@ def _line(title: str) -> str:
     return permits.plain(title).replace("|", "/")
 
 
-def _quoted(text: str) -> str:
+def _quoted(text: str, found: list = ()) -> str:
     """What nobody has confirmed the owner is told, on a line of its own: with the archive of the chat that line goes too (Collector.purge)."""
-    words = permits.plain(text)
+    words = permits.plain(f"{_under(', '.join(extra for kind, *_, extra in found if kind == 'link'))} {text}")
     return f"\n{confirm.name(words[:QUOTED] + '…' * (len(words) > QUOTED))}"
 
 
@@ -183,9 +190,22 @@ def _sum(text: str | None) -> str:
     return hashlib.sha256((text or "").encode()).hexdigest()[:8]
 
 
-def _new_text(text: str, now: dict) -> dict:
-    """The text of an agent as a state: plain, and the picture stands where it stood."""
-    return {"text": text, "plain": True, "raw": {"entities": [], "page": False, "above": now["raw"]["above"]}}
+def _entities(found: list) -> list:
+    """The formatting of markup.py as Telegram takes it."""
+    return [FORMATS[kind](start, n, *([extra or ""] if kind in ("link", "pre") else ())) for kind, start, n, extra in found]
+
+
+def _marks(entities) -> dict:
+    """The formatting in a state; nothing for plain words, for which there is nothing either in the entries of the journal made before."""
+    found = [(KINDS.get(type(e)) or type(e).__name__, e.offset, e.length, next((str(v) for k, v in e.to_dict().items() if v and k not in ("_", "offset", "length")), None))
+             for e in entities or () if not isinstance(e, FOUND)]
+    return {"marks": markup.ranges(found)} if found else {}
+
+
+def _new_text(text: str, found: list, now: dict) -> dict:
+    """The text of an agent as a state: the picture stands where it stood."""
+    entities = _entities(found)
+    return {"text": text, "plain": not found, **_marks(entities), "raw": {"entities": [_kept(e) for e in entities], "page": False, "above": now["raw"]["above"]}}
 
 
 def _copy_of(source):
@@ -343,20 +363,20 @@ class Writer:
         to = to if to != topic else None
         if not (d.message or to or d.media or d.rich_message):
             return None
-        return {"text": d.message, "reply_to": to, "raw": _kept(d)} | ({"rich": True} if d.rich_message else {})
+        return {"text": d.message, "reply_to": to, "raw": _kept(d), **_marks(d.entities)} | ({"rich": True} if d.rich_message else {})
 
     async def _put_draft(self, ref: dict, peer, to: dict | None) -> None:
-        """The owner's own comes back whole; that of an agent is plain words, and opens no page."""
+        """The owner's own comes back whole, and so does formatting; that of an agent opens no page."""
         to = to or {"text": "", "reply_to": None}
         reply = _reply(ref.get("topic"), to["reply_to"])
         if d := _thing(to["raw"]) if to.get("raw") else None:
             request = messages.SaveDraftRequest(peer, d.message, no_webpage=d.no_webpage, invert_media=d.invert_media, reply_to=d.reply_to or reply,
-                                                entities=await self._entities(d.entities), media=d.media, effect=d.effect, suggested_post=d.suggested_post)
+                                                entities=await self._sent_so(d.entities), media=d.media, effect=d.effect, suggested_post=d.suggested_post)
         else:
             request = messages.SaveDraftRequest(peer, to["text"], no_webpage=True if to["text"] else None, reply_to=reply)
         await self.write(request, "self")
 
-    async def _entities(self, got) -> list | None:
+    async def _sent_so(self, got) -> list | None:
         """As they are sent: a person mentioned without a @name is named there in another way than in what comes."""
         out = []
         for e in got or ():
@@ -496,15 +516,15 @@ class Writer:
         if m.rich_message is not None:
             raise PermissionError(tr("a message laid out as a page is edited only in Telegram itself", "повідомлення, зверстане як сторінка, правлять лише в самому Telegram"))
         page = isinstance(m.media, MessageMediaWebPage)
-        return {"text": m.message or "", "plain": not page and all(isinstance(e, FOUND) for e in m.entities or ()),
+        return {"text": m.message or "", "plain": not page and all(isinstance(e, FOUND) for e in m.entities or ()), **_marks(m.entities),
                 "raw": {"entities": [_kept(e) for e in m.entities or ()], "page": page, "above": bool(m.invert_media)}}
 
     async def _put_text(self, ref: dict, peer, to: dict) -> None:
-        """The agent's text is plain, and shows no page: the owner has not seen one. What he had written comes back as it was."""
+        """The agent's text shows no page: the owner has not seen one. What he had written comes back as it was."""
         raw = to["raw"]
         entities = [e for kept in raw["entities"] if (e := _thing(kept))]
         await self.write(messages.EditMessageRequest(peer, ref["msg"], no_webpage=None if raw["page"] else True, invert_media=raw["above"] or None, message=to["text"],
-                                                     entities=await self._entities(entities)), "send")
+                                                     entities=await self._sent_so(entities)), "send")
 
     async def _is_reaction(self, ref: dict, peer) -> dict:
         r = (await self._message(peer, ref["msg"])).reactions
@@ -635,14 +655,14 @@ class Writer:
         return peer, chat
 
     async def _say(self, b: dict) -> dict:
-        text, topic, to = permits.message(b.get("text")), int(b.get("topic") or 0) or None, int(b.get("reply_to") or 0) or None
+        (text, found), topic, to = markup.of(b), int(b.get("topic") or 0) or None, int(b.get("reply_to") or 0) or None
         peer, chat = await self._direct(b["chat"])
         if topic:
             await self._topic(peer, topic)
         if to:
             await self._message(peer, to)
-        request = messages.SendMessageRequest(peer, text, no_webpage=True, reply_to=_reply(topic, to))
-        done = await self._new(peer, request, request.random_id, chat, lambda m: m.message == text, tr("a message", "повідомлення"), said=text, needed="send", quote=_quoted(text))
+        request = messages.SendMessageRequest(peer, text, no_webpage=True, reply_to=_reply(topic, to), entities=_entities(found) or None)
+        done = await self._new(peer, request, request.random_id, chat, lambda m: m.message == text, tr("a message", "повідомлення"), said=text, needed="send", quote=_quoted(text, found))
         return self._sent(done, chat)
 
     async def _pass(self, b: dict) -> dict:
@@ -670,16 +690,16 @@ class Writer:
 
     async def _mend(self, b: dict) -> dict:
         """The owner's own message gets another text, or any message his reaction."""
-        text = permits.message(b.get("text")) if b["action"] == "edit" else ""
+        text, found = markup.of(b) if b["action"] == "edit" else ("", [])
         peer, chat = await self._direct(b["chat"])
         n = int(b["msg_id"])
         ref = {"what": "text" if text else "reaction", "chat": chat, "msg": n}
         if text:
-            words, to = tr(f"message {n} edited", f"змінено повідомлення {n}"), _new_text(text, await self.state(ref, peer))
+            words, to = tr(f"message {n} edited", f"змінено повідомлення {n}"), _new_text(text, found, await self.state(ref, peer))
         else:
             emoji = str(b.get("emoji") or "").replace("\ufe0f", "")
             words, to = tr(f"reaction {emoji or '-'} to message {n}", f"реакція {emoji or '-'} на повідомлення {n}"), {"emoji": [emoji] if emoji else []}
-        return self._told(words, await self.change(ref, peer, to, words + (_quoted(text) if text else "")))
+        return self._told(words, await self.change(ref, peer, to, words + (_quoted(text, found) if text else "")))
 
     async def _new(self, peer, request, random_id: int, chat: int, same, text: str, *, said: str, needed: str = "self", owner: bool = False,
                    since: datetime | None = None, about: int | None = None, quote: str = "") -> dict:
@@ -720,12 +740,14 @@ class Writer:
 
     async def _draft(self, b: dict) -> dict:
         replace, topic, to = bool(b.get("replace")), int(b.get("topic") or 0) or None, int(b.get("reply_to") or 0) or None
-        text = str(b.get("text") or "").strip()
-        if text or not replace:   # an empty one takes the draft away
-            text = permits.message(text)
+        # an empty one takes the draft away. In the input field nobody sees where words lead: an address is written out there
+        text, found = markup.of(b, links=False) if str(b.get("text") or "").strip() or not replace else ("", [])
         peer = await open_peer(self.col, b["chat"])
         ref = {"what": "draft", "chat": self.col.peer_id(peer)} | ({"topic": topic} if topic else {})
         new, was = {"text": text, "reply_to": to} if text else None, await self.state(ref, peer)
+        if found:
+            whole = DraftMessage(text, datetime.now(timezone.utc), no_webpage=True, reply_to=_reply(topic, to), entities=_entities(found))
+            new |= {**_marks(whole.entities), "raw": _kept(whole)}
         if was and not _same(was, new) and not replace:
             there = was["text"][:500] or tr("no words, a reply or a file", "без слів, відповідь або файл")
             raise PermissionError(tr(f'there is a draft already: "{there}". To write over it: replace=true, if the owner wants that',
@@ -862,8 +884,8 @@ class Writer:
         if r["kind"] == "send":
             if p.get("reply_to"):
                 await self._as_shown("send", p, peer, p["reply_to"])
-            text = permits.message(p["text"])   # without a page an address leads to: the owner has seen none
-            request = messages.SendMessageRequest(peer, text, no_webpage=True, reply_to=_reply(topic, p.get("reply_to")), random_id=random_id)
+            text, found = markup.of(p)   # without a page an address leads to: the owner has seen none
+            request = messages.SendMessageRequest(peer, text, no_webpage=True, reply_to=_reply(topic, p.get("reply_to")), random_id=random_id, entities=_entities(found) or None)
             said_there, same, words = text, lambda m: m.message == text, tr(f"a message, {note}", f"повідомлення, {note}")
         else:
             source = await open_peer(self.col, p["from_chat"])
@@ -897,7 +919,7 @@ class Writer:
             ref, to, words = {"what": "reaction", **ref}, {"emoji": [emoji] if emoji else []}, tr(f"reaction to message {n}, {note}", f"реакція на повідомлення {n}, {note}")
         now = await self.state(ref, peer)
         if kind == "edit":
-            to = _new_text(permits.message(p["text"]), now)
+            to = _new_text(*markup.of(p), now)
         if not _same(now, to):
             await self._as_shown(kind, p, peer, n)
             await self.change(ref, peer, to, words, owner=True)
