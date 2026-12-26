@@ -27,7 +27,7 @@ export function ViewSwitch<Id extends string>({ label, panel, views, counts, val
     <>
       <Tabs value={value} onValueChange={(v) => onChange(v as Id)} className={cn("hidden", tabs)}>
         <TabsList aria-label={label}>
-          {views.map(({ id, name }) => <TabsTrigger key={id} value={id} aria-controls={panel} className="px-2">{name}<Count n={counts?.[id]} active={id === value} /></TabsTrigger>)}
+          {views.map(({ id, name }) => <TabsTrigger key={id} value={id} aria-controls={panel} className={n > 8 ? "px-1.5" : "px-2"}>{name}<Count n={counts?.[id]} active={id === value} /></TabsTrigger>)}
         </TabsList>
       </Tabs>
       <Select {...menu} value={value} onValueChange={(v) => onChange(v as Id)}>
