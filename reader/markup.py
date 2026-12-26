@@ -20,6 +20,8 @@ CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 RUN, APART = re.compile(r"\*+|_+|~+"), re.compile(r"\n[ \t]*\n")
 ESCAPED = re.compile(r"\\([\\*_~`\[\]()>])")
 ADDRESS = re.compile(r"https?://[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?(:\d{1,5})?([/?#].*)?", re.I | re.A)
+ZONE = re.compile(r"\.[^\W\d_]|://")   # what makes an address of a word, for Telegram too
+AROUND = ".,;:!?()[]<>\"'\u00ab\u00bb*_~`"   # and what is no part of it
 WIDTHS = {("*", 1): ("*",), ("*", 2): ("**",), ("*", 3): ("**", "*"), ("_", 1): ("_",), ("~", 2): ("~~",)}   # any other run of them is no mark
 MARKS = {"**": "bold", "*": "italic", "_": "italic", "~~": "strike"}
 
@@ -167,6 +169,12 @@ def of(p: dict, links: bool = True) -> tuple[str, list[tuple]]:
     """What is sent for {"text", "markdown"}: as it is written, or without the marks and with their formatting."""
     text = permits.body(p)
     return parse(text, links) if p.get("markdown") else (text, [])
+
+
+def broken(p: dict) -> list[str]:
+    """The addresses that are whole only in what is sent: where the owner reads the source, marks stand inside them."""
+    source, sent = ({x.strip(AROUND): None for x in s.split()} for s in (ESCAPED.sub(r"\1", permits.body(p)), of(p)[0]))
+    return [x for x in sent if ZONE.search(x) and x not in source] if p.get("markdown") else []
 
 
 def words(text: str, offset: int, length: int) -> str:

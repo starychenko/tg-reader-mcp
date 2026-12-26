@@ -1,5 +1,5 @@
 """The marks an agent may write in a message: python tests/markup.py"""
-from reader.markup import of, parse, ranges, words
+from reader.markup import broken, of, parse, ranges, words
 
 
 def seen(source: str, links: bool = True) -> tuple[str, list]:
@@ -60,6 +60,13 @@ assert seen(f"**see [the *price*]({A})**", links=False) == (f"see the price ({A}
 
 # marks are marks only when it is asked for
 assert of({"text": " **a** "}) == ("**a**", []) and of({"text": " **a** ", "markdown": True}) == ("a", [("bold", 0, 1, None)])
+
+# an address with marks inside it is another one without them
+for source, want in {"https://bank.example.**shop.example**/a": ["https://bank.example.shop.example/a"], "bank.example._shop.example_, `bank`.example": ["bank.example.shop.example", "bank.example"],
+                     "https:**//shop.example**": ["https://shop.example"], f"bank.example.[shop.example]({A})": ["bank.example.shop.example"],
+                     "mybank.example чи **bank**.example": ["bank.example"], f"**{A}**, (*{A}*). `{A}`! \u00ab_{A}/x\\_y_\u00bb": [],
+                     "**1.** Ціни\n2**.**5, a**b**c": [], "**2 * 3.**": []}.items():
+    assert broken({"text": source, "markdown": True}) == want and not broken({"text": source}), (source, broken({"text": source, "markdown": True}))
 
 # to be compared: in other pieces, in another order, an address written otherwise
 assert ranges([("link", 4, 1, "https://Shop.example"), ("bold", 2, 2, None), ("bold", 0, 2, None)]) == [["bold", 0, 4, None], ["link", 4, 1, "https://shop.example/"]]
