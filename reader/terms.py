@@ -4,6 +4,8 @@ import re
 
 from .lang import tr
 
+WORDS = 30      # of one query, in all its groups
+
 # Letters that differ between Ukrainian and Russian spelling of the same word (акція / акции, телевізор / телевизор).
 _LETTERS = {"і": "[іиїы]", "и": "[іиїы]", "ї": "[іиїы]", "ы": "[іиїы]", "е": "[еєэ]", "є": "[еєэ]", "э": "[еєэ]",
             "г": "[гґ]", "ґ": "[гґ]", "'": "['ʼ’]?", "ʼ": "['ʼ’]?", "’": "['ʼ’]?"}
@@ -30,6 +32,60 @@ _START, _END = f"(?<!{_WORD_CHAR})", f"(?!{_WORD_CHAR})"
 _GAP = re.compile(r"(?:(?<![сц]в)(?<=[бпвмф])|(?<=\bз)|(?<=\B[аеєиіїоуюя][рнз])|(?<=\b(?:ар|ін|юр))|(?<=[аеі]д))(?=[яюєї])")
 _WHOLE = {"лего", "лєго"}                 # never declined, and what is left of it would find "легко"
 
+# English. What its endings do not give: the first word of a line and its other forms. Without left, saw, fell, felt, lay and rose:
+# they are common words of their own
+_FORMS = {form: line.split() for line in (
+    "beat beaten|become became|begin began begun|blow blew blown|break broke broken|bring brought|build built|burn burnt|buy bought|"
+    "catch caught|choose chose chosen|come came|deal dealt|die died dying|draw drew drawn|drink drank drunk|drive drove driven|eat eaten|"
+    "feed fed|fight fought|find found|fly flew flown|forget forgot forgotten|freeze froze frozen|get got gotten|give gave given|"
+    "grow grew grown|hang hung|hear heard|hide hid hidden|hold held|keep kept|know knew known|lead led|learn learnt|lend lent|"
+    "lose lost|make made|mean meant|meet met|pay paid|ride rode ridden|run ran|sell sold|send sent|shake shook shaken|shoot shot|"
+    "sing sang sung|sit sat|sleep slept|speak spoke spoken|spend spent|stand stood|steal stole stolen|stick stuck|strike struck|"
+    "swim swam|take took taken|teach taught|tear tore torn|tell told|think thought|throw threw thrown|tie tied tying|"
+    "understand understood|use used using|wake woke woken|wear wore worn|win won|write wrote written|"
+    "child children|foot feet|knife knives|man men|mouse mice|person people|shelf shelves|tooth teeth|wife wives|woman women"
+).split("|") for form in line.split()}
+_KEPT = {"news", "goods", "customs", "evening", "outing"}     # not of new, good, custom, even, out
+# a word like this doubles its last letter (plan, planned); what is left of "pricing" looks the same, so there price has lost its e
+_SHORT = re.compile("[^aeiou]*[aeiouy][^aeiouwxy]")
+
+
+def _bases(word: str) -> list[str]:
+    """What an English word may be a form of. A base that is no word does no harm: nobody writes its forms."""
+    if word in _FORMS:
+        return [_FORMS[word][0]]
+    if m := re.fullmatch("(.{2,})ie[sd]", word):          # companies, studied, movies
+        return [m[1] + "y", m[1] + "ie"]
+    if (m := re.fullmatch("(.{3,})(?:ed|ing)", word)) and re.search("[aeiouy]", m[1]):
+        x = m[1]
+        if x[-1] == x[-2] and x[-1] not in "aeiou":       # shipped is of ship, cancelled of cancel, but called of call
+            return [x] if x[-1] in "lsz" and _SHORT.fullmatch(x[:-1]) else [x, x[:-1]]
+        return [x + "e"] if _SHORT.fullmatch(x) or re.search("u$|[^e]e$", x) else [x]
+    if m := re.fullmatch("(.{2,}[^su])s", word):
+        return [m[1]]
+    return [word]
+
+
+def _forms(base: str) -> str:
+    x, last = base[:-1], base[-1]
+    if re.search("[^aeiou]y$", base):
+        return x + "(?:y(?:ings?)?|ies|ied)"
+    if last == "e":                                       # boxe of "boxes" is box too
+        return x + "(?:es?|ed|e?ings?)" + "?" * bool(re.search("..(?:[xo]|[cs]h)$|...[sz]$", x))
+    if _SHORT.fullmatch(base):
+        return f"{base}(?:s|{last}(?:ed|ings?))?"
+    return f"{base}(?:es?|s|{last}?(?:ed|ings?))?"
+
+
+def _english(word: str) -> str:
+    """The word as it is, inside longer ones too, or another form of it, a whole word: whatever was found is still found."""
+    bases = [] if word in _KEPT else _bases(word)
+    if not bases or bases == [word] and word not in _FORMS and not re.search("e$|[^aeiou]y$", word):
+        return word                                       # its other forms have the word itself in them
+    first, forms = word[0], [*map(_forms, bases), *(f for b in bases for f in _FORMS.get(b, ())[1:])]
+    # the first letter, the same in all of them, stands outside: Python looks for a pattern that begins with a choice 20 times longer
+    return f"{first}(?:{word[1:]}|(?<!{_WORD_CHAR}{first})(?:{'|'.join(f[1:] for f in forms)}){_END})"
+
 
 def _spell(text: str) -> str:
     return "".join(_LETTERS.get(ch) or re.escape(ch) for ch in text)
@@ -43,8 +99,10 @@ def _stem(word: str) -> str:
     """A regex for the other forms of a word too: "подарунки" also finds "подарунок", "наявність" - "в наявності"."""
     if m := re.fullmatch(r"([а-яіїєґё'ʼ’-]+-)([а-яіїєґё'ʼ’]{4,})", word):
         return _spell(m[1]) + _stem(m[2])     # only the last part has other forms: екшн-камера / екшн-камери
+    if re.fullmatch("[a-z]{3,}", word):
+        return _english(word)
     if not re.fullmatch(r"[а-яіїєґё'ʼ’]+", word):
-        return _spell(word)               # brands in Latin, codes, numbers, @names, links: exact
+        return _spell(word)               # codes, numbers, @names, links: exact
     if word in _WHOLE:
         return _START + _spell(word)
     end = next((e for e in _ENDINGS if word.endswith(e) and len(word) - len(e) >= 3), "")
@@ -104,8 +162,9 @@ def parse_query(query: str) -> tuple[list[str], list[list[str]], bool]:
     if not groups:
         raise ValueError(tr("The query has no words to search for (a word has 2 letters or more).",
                             "У запиті немає слів для пошуку (слова від 2 літер)."))
-    if sum(len(g) for g in groups) > 10:
-        raise ValueError(tr("Too many words in the query (over 10): narrow the search.", "Забагато слів у запиті (більше 10) - звузь пошук."))
+    if (n := sum(map(len, groups))) > WORDS:   # none is dropped in silence: "nothing found" would be untrue then
+        raise ValueError(tr(f"The query has {n} words, {WORDS} at most: make two searches.",
+                            f"Слів у запиті: {n}, можна до {WORDS}: зроби два пошуки."))
     return labels, groups, len(groups) > 1
 
 

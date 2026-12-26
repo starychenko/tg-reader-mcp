@@ -125,12 +125,14 @@ async def messages(pool) -> None:
     r = await says(M.search_saved("price", since="2026-06-04", until="2026-06-04"), "Found 1,")   # days of New York
     # what the description of the search says about English words
     await add(10, "our companies grew", chat=ANN)
-    assert "Found 1," in await M.search_saved("compan") and "Nothing found" in await M.search_saved("company")
+    for query in ("company", "company supplier | grow", "compan"):
+        assert "Found 1," in await M.search_saved(query), query
+    assert "Nothing found" in await M.search_saved("companion") and "Nothing found" in await M.search_saved('"company"')
     await pool.execute("DELETE FROM messages WHERE msg_id = 10")
     await refuses(M.search_saved("price", since="June 5"), "date 'June 5'", "2026-12-17 14:30")
     await refuses(M.search_saved("price", since="2026-12-17 14:30 +15"), "offset")
     await refuses(M.search_saved("a"), "no words to search for")
-    await refuses(M.search_saved(" ".join(f"word{i}" for i in range(11))), "Too many words")
+    await refuses(M.search_saved(" ".join(f"word{i}" for i in range(33))), "33 words, 30 at most: make two searches")
     await refuses(M.search_saved("price | list", older_than=f"{TEAM}/1"), "offset")
     await refuses(M.search_saved("price", offset=5), "older_than")
     await refuses(M.search_saved("price", older_than="5"), '"chat_id/msg_id"')

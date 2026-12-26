@@ -385,6 +385,28 @@ for _a, _b in (("зїзд", "з'їзд"), ("зясувати", "з'ясуват�
                ("бурян", "бур'ян"), ("подвіря", "подвір'я"), ("юрєв", "юр'єв"), ("адютант", "ад'ютант"), ("здоровя", "здоров'я"),
                ("арєргард", "ар'єргард")):
     assert _hit(_a, _b) and _hit(_b, _a), (_a, _b, parse_query(_a)[1])
+# English: another form of the word, the word as it is inside longer ones too, but not other words of its root
+for _q, _text in (("meeting", "we met"), ("met", "the meeting"), ("company", "Companies_2026.xlsx"), ("companies", "the company"),
+                  ("invoices", "invoice 5"), ("invoice", "invoicing"), ("paid", "who pays"), ("orders", "ordered"), ("prices", "price"),
+                  ("price", "pricing"), ("shipped", "shipping"), ("cancelled", "cancel"), ("movies", "movie"), ("boxes", "box"),
+                  ("lenses", "lens"), ("cases", "case"), ("agreed", "agree"), ("studies", "studied"), ("people", "one person"),
+                  ("children", "child"), ("using", "used"), ("try", "tried"), ("photos", "photo"), ("status", "statuses"),
+                  ("ship", "shipment"), ("LEGO", "Legos"), ("airpods", "AirPod"), ("deliver", "delivery"), ("звіт meetings", "meeting, звіти")):
+    assert _hit(_q, _text), (_q, _text, parse_query(_q)[1])
+    for _word in _re.findall("[a-z]{3,}", _q.lower()):   # whatever was found before the forms
+        assert _hit(_word, f"x{_word}x"), (_word, parse_query(_word)[1])
+for _q, _text in (("LEGO", "legal"), ("meeting", "metal"), ("company", "companion"), ("supply", "supplier"), ("delivery", "delivered"),
+                  ("news", "new"), ("goods", "good"), ("cars", "care"), ("rats", "rate"), ("planned", "plane"), ("filled", "file"),
+                  ("called", "cal"), ('"meeting"', "we met"), ("meetings", "we met"), ("paid", "repay"), ("e-mails", "e-mail")):
+    assert not _hit(_q, _text), (_q, _text, parse_query(_q)[1])
+# 30 words, however they are grouped; one more is refused with their number, and none is left out in silence
+for _sep in (" ", " | "):
+    assert sum(map(len, parse_query(_sep.join(f"слово{i}" for i in range(30)))[1])) == 30
+    try:
+        parse_query(_sep.join(f"слово{i}" for i in range(31)))
+        raise AssertionError(_sep)
+    except ValueError as e:
+        assert "Слів у запиті: 31, можна до 30: зроби два пошуки" in str(e), e
 # punctuation around a word is not a part of it, inside it is; "|" splits without spaces too, but not in quotes
 for _q in ("ціна, строк", "ціна,строк", "(ціна) строк?", "ціна; строк.", "«ціна»: строк!", "ціна , строк ..."):
     assert parse_query(_q)[0] == ["ціна і строк"] and _hit(_q, "ціна і строк"), (_q, parse_query(_q))

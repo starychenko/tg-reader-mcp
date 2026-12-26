@@ -85,8 +85,8 @@ does not replace a program that is running at all.
 > [!IMPORTANT]
 > The tools, their answers, the commands and the messages of the bot are in English or Ukrainian (`AGENT_LANG`), times are in your
 > own time zone (`TZ_NAME`). The web panel of the server, the optional daily digest and the documents in `docs/` are in **Ukrainian only** so far.
-> The search knows the word forms of Ukrainian and Russian; English and other words are found as they are written, inside
-> longer words too: "gift" finds "gifts".
+> The search knows the word forms of English, Ukrainian and Russian: "company" finds "companies", "paid" finds "pay". Words of other
+> languages are found as they are written, inside longer words too.
 
 ## What the agent can do
 

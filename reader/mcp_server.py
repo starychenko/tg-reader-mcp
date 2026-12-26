@@ -1434,10 +1434,11 @@ def parse_cursor(s: str) -> tuple[int, int]:
 
 @tool(READ, "all", uk="""Пошук у збереженому архіві (обрані чати; строк зберігання задає власник). Найновіші спершу.
     query - слова в будь-якому порядку, усі мають бути в повідомленні: "подарунки постачальникам";
-    "будь-яке зі слів" - через " | " або " або ": "акція | промо | знижка" (тоді вище ті, де збіглось більше слів).
+    "будь-яке зі слів" - через " | " або " або ": "акція | промо | знижка" (тоді вище ті, де збіглось більше слів); до 30 слів.
     Шукає в тексті повідомлень, назвах файлів, опитуваннях, посиланнях (адреси і слова, під якими вони сховані) і в розпізнаному
     з голосових та фото, не в цитатах; усередині файлів (Excel, PDF, Word) - search_files.
-    Форми слів і укр/рос написання враховуються (подарунки -> подарунок, акція -> акции); "фраза в лапках" - точно.
+    Форми слів і укр/рос написання враховуються (подарунки -> подарунок, акція -> акции), англійські теж (company -> companies,
+    paid -> pay), але не похідні слова; "фраза в лапках" - точно.
     chat - один чат; topic - тема форуму в ньому (назва або id); sender - частина імені автора
     або ім'я з "(id ...)" зі списку ("я" - власник);
     since/until - дати (2026-12-17 або 17.12.2026; until-дата включно, until з часом "2026-12-17 14:30" - до цього часу); to_me - лише де тебе згадали/відповіли тобі;
@@ -1450,11 +1451,11 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
                        older_than: str | None = None, offset: int = 0, account: AccountArg = None) -> str:
     """Search the saved archive (chosen chats; the owner sets how long it is kept). Newest first.
     query: words in any order, all of them must be in the message: "invoice supplier";
-    any of the words: with " | " or " or " between them: "sale | promo | discount" (messages with more of them come first).
+    any of the words: with " | " or " or " between them: "sale | promo | discount" (messages with more of them come first); up to 30 words.
     It looks in the text of messages, names of files, polls, links (the addresses and the words they are under) and what was
     recognized in voice messages and photos, not in quotes; inside files (Excel, PDF, Word): search_files.
-    English words are found as written, inside longer words too: "gift" finds "gifts", but "company" does not find
-    "companies". Give the part that all the forms share ("compan") or the forms with " | " between them. Ukrainian and
+    English words are found in their other forms ("company" finds "companies", "paid" finds "pay") and inside longer words, but
+    not as other words of the same root: "supply" does not find "supplier", the shared "suppl" finds both. Ukrainian and
     Russian words are found in all their forms and in the spelling of either language. A "phrase in quotes": these words
     together, in this order.
     chat: one chat; topic: a forum topic in it (title or id); sender: a part of the author's name,
@@ -2095,7 +2096,7 @@ def file_sheets(f) -> str:
 
 
 @tool(READ, "all", uk="""Пошук усередині файлів збереженого архіву (Excel, CSV, Word, PDF, текст): рядки таблиць і тексту, де є
-    слова query (правила як у search_saved: усі слова в одному рядку; " | " - будь-яке; форми слів враховуються).
+    слова query (правила як у search_saved: усі слова в одному рядку; " | " - будь-яке; форми слів враховуються; до 30 слів).
     Знахідки згруповані по файлах, найновіші файли першими; біля кожного рядка - аркуш і номер рядка у файлі,
     далі get_attachment(chat, msg_id, sheet=..., rows=...) або find=.... Без query - список файлів з
     фільтрами (chat, sender, since, until) і їх аркушами. Гортати далі: older_than / offset з підказки в кінці.
@@ -2105,7 +2106,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
                        rows_per_file: int = 15, older_than: str | None = None, offset: int = 0,
                        account: AccountArg = None) -> str:
     """Search inside the files of the saved archive (Excel, CSV, Word, PDF, text): rows of tables and lines of
-    text with the words of query (the rules of search_saved: all the words in one row; " | ": any of them).
+    text with the words of query (the rules of search_saved: all the words in one row; " | ": any of them; up to 30 words).
     Matches are grouped by file, newest files first; each row has its sheet and its number in the file,
     go on with get_attachment(chat, msg_id, sheet=..., rows=...) or find=.... Without query: a list of files for the
     filters (chat, sender, since, until) with their sheets. Next page: older_than / offset from the hint at the end.
