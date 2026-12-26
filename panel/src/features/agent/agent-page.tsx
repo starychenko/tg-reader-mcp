@@ -6,10 +6,12 @@ import { Page } from "@/components/page"
 import { RefreshButton } from "@/components/refresh-button"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Count } from "@/components/view-switch"
+import { AppsSection } from "@/features/apps/apps-section"
 import { NoAccount } from "@/features/accounts/no-account"
 import type { AccountsState } from "@/features/accounts/use-accounts"
+import { useAnswer } from "@/hooks/use-answer"
 import { useSettled } from "@/hooks/use-settled"
-import type { AgentRequest } from "@/lib/api"
+import { api, type AgentRequest } from "@/lib/api"
 import { keepFocus } from "@/lib/keep-focus"
 import { tr } from "@/lib/lang"
 import { Heading } from "./agent-parts"
@@ -25,6 +27,7 @@ const NOBODY: ReadonlySet<number> = new Set()
 export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; onConnect: () => void }) {
   const account = accounts.current, actions = useAgentActions(account)
   const { data, error, refetch } = useAgent(account)
+  const apps = useAnswer({ queryKey: ["apps"], queryFn: api.apps })
   const [asking, setAsking] = useState(false)   // by hand: the page asks by itself every few seconds, and the button would never rest
   /** The requests that have waited here since the page was opened: they keep their places, answered or not. */
   const [held, setHeld] = useState(NOBODY)
@@ -34,7 +37,7 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
   if (cards.some((r) => !held.has(r.id))) setHeld(new Set(cards.map((r) => r.id)))
   const above = cards.map((r) => [r.id, isOpen(r), r.status, r.result].join()).join(";")
   const cardsStill = !useSettled(above)
-  const rowsStill = !useSettled([above, !!error, answered.map((r) => r.id + r.status), data?.journal[0]?.id].join(";"))
+  const rowsStill = !useSettled([above, !!error, answered.map((r) => r.id + r.status), apps.data?.apps.length, !!apps.error, data?.journal[0]?.id].join(";"))
 
   const answer = async (r: AgentRequest, approve: boolean) => {
     await actions.answer(r, approve)
@@ -44,7 +47,7 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
   const retry = async () => {
     if (account == null) { accounts.refetch(); return }
     setAsking(true)
-    await refetch()
+    await Promise.all([refetch(), apps.refetch()])
     setAsking(false)
   }
   const busy = account == null ? accounts.fetching : asking
@@ -79,6 +82,7 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
               {notice /* under the cards: above them it would push the buttons away from the pointer */}
             </section>
             <AnsweredList requests={answered} />
+            <AppsSection data={apps.data} error={apps.error} busy={apps.isFetching} onRetry={() => void apps.refetch()} />
             <JournalSection journal={data.journal} requests={data.requests} actions={actions} still={rowsStill} />
           </div>
         )}

@@ -52,18 +52,18 @@ async def fetch(url: str) -> str:
         try:
             async with web.get(url, allow_redirects=False) as answer:
                 if answer.status != 200:
-                    raise oauth.Wrong(tr(f"{host} answers with the code {answer.status}", f"{host} відповідає кодом {answer.status}"))
+                    raise oauth.Wrong(tr(f"the site {host} answers with the code {answer.status}", f"сайт {host} відповідає кодом {answer.status}"))
                 async for part in answer.content.iter_any():
                     body += part
                     if len(body) > DOCUMENT:
-                        raise oauth.Wrong(tr(f"{host} answers with something too long", f"{host} відповідає чимось задовгим"))
+                        raise oauth.Wrong(tr(f"the site {host} answers with something too long", f"сайт {host} відповідає чимось задовгим"))
         except (aiohttp.ClientError, TimeoutError, OSError):
-            raise oauth.Wrong(tr(f"{host} does not answer", f"{host} не відповідає")) from None
+            raise oauth.Wrong(tr(f"the site {host} does not answer", f"сайт {host} не відповідає")) from None
     try:
         text = body.decode("utf-8")
         json.loads(text)   # what it says is read by oauth.asked()
     except (ValueError, RecursionError):
-        raise oauth.Wrong(tr(f"{host} answers with something that is not JSON", f"{host} відповідає чимось, що не є JSON")) from None
+        raise oauth.Wrong(tr(f"the site {host} answers with something that is not JSON", f"сайт {host} відповідає чимось, що не є JSON")) from None
     return text
 
 

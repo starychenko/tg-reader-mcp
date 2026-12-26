@@ -58,6 +58,7 @@ def wrong(q: str, document=None) -> str:
 
 def words() -> None:
     """What may be asked, before anybody is asked about it."""
+    assert f'"{oauth.AUTHORIZE}"' in (Path(__file__).parent.parent / "panel/src/main.tsx").read_text(encoding="utf-8")   # the page is drawn at that address
     it = oauth.asked(query(), json.dumps(SITES[CLIENT]))
     assert (it.client_id, it.name, it.redirect_uri, it.redirect_host, it.loopback, it.state) == (CLIENT, "Чат", CALLBACK, "chat.example", False, "s&= т"), it
     to = urlsplit(oauth.back(it, code="x"))

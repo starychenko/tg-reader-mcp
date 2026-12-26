@@ -172,6 +172,28 @@ export interface JournalEntry {
 /** Of all the accounts of the owner, whichever one the page shows. */
 export interface AgentWork { requests: AgentRequest[]; journal: JournalEntry[] }
 
+/** An app that asks to be let in by OAuth, and what it would get. */
+export interface AppQuestion {
+  /** what the answer is given to */
+  id: string
+  /** what the app calls itself: its word alone */
+  name: string
+  /** the site that vouches for the app */
+  host: string
+  /** where the access goes */
+  to: string
+  /** and that is the computer of the owner */
+  loopback: boolean
+  accounts: { title: string; writes: WritesLevel; direct: number }[]
+  /** how many chats are closed to the agent */
+  closed: number
+}
+
+export interface ConnectedApp { id: number; host: string; name: string; connected_at: string; used_at: string }
+
+/** on: the server has an address for apps, `url` */
+export interface Apps { on: boolean; url: string; apps: ConnectedApp[] }
+
 /** What was agreed in a chat and written down by the agent. */
 export interface Decision {
   id: number
@@ -264,6 +286,12 @@ export const api = {
     request<{ status: AgentRequest["status"]; result?: string }>(`/api/requests/${id}`, { approve }, account),
   /** without `sure` the server refuses what would delete stored data (409); pending: the collector does it in Telegram within seconds */
   undoChange: (account: string, id: number, sure: boolean) => request<{ pending?: boolean }>(`/api/journal/${id}/undo`, sure ? { sure } : {}, account),
+  apps: () => request<Apps>("/api/apps"),
+  /** `query` is what the app has sent the browser with, as it is */
+  askApp: (query: string) => request<AppQuestion>("/api/apps/ask", { query }),
+  /** `to` takes the browser back to the app, with either answer */
+  answerApp: (id: string, allow: boolean) => request<{ to: string }>("/api/apps/answer", { id, allow }),
+  revokeApp: (id: number) => request(`/api/apps/${id}/revoke`, {}),
   decisions: async (account: string) => (await request<{ decisions: Decision[] }>("/api/decisions", undefined, account)).decisions,
   saveDecision: (account: string, id: number, change: DecisionChange) => request(`/api/decisions/${id}`, change, account),
   settings: (account: string) => request<Settings & { writes: WritesLevel }>("/api/settings", undefined, account),

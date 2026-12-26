@@ -10,6 +10,8 @@ import { LongText } from "./components/long-text"
 import { RefreshButton } from "./components/refresh-button"
 import { SearchInput } from "./components/search-input"
 import { NoAccount } from "./features/accounts/no-account"
+import { Question } from "./features/apps/connect-page"
+import { revokeQuestion } from "./features/apps/apps-section"
 import { undoQuestion } from "./features/agent/journal-section"
 import { factsOf, originOf, purgeText, writeQuestion } from "./features/chats/describe"
 import { useChatActions, type ChatActions } from "./features/chats/use-chat-actions"
@@ -24,7 +26,7 @@ import type { Outcome } from "./features/signin/sign-in"
 import { CodeStep, IntroStep, PasswordStep, PhoneStep, QrStep, SavingStep } from "./features/signin/steps"
 import { closedWhileSaving } from "./features/signin/use-sign-in"
 import { healthOf } from "./features/status/health"
-import { api, type Account, type AgentRequest, type AgentWork, type Chat, type Decision, type Person, type Settings, type Status } from "./lib/api"
+import { api, type Account, type AgentRequest, type AgentWork, type AppQuestion, type Chat, type ConnectedApp, type Decision, type Person, type Settings, type Status } from "./lib/api"
 import { failedAway } from "./lib/failed"
 import { calendarDay, count, day, messages, moment, showTimesOf, size } from "./lib/format"
 
@@ -75,6 +77,7 @@ const AGENT: AgentWork = {
   journal: (["agent", "agent", "owner", "owner"] as const).map((by, i) => (
     { id: i + 1, at: ago(2), text: 'chat "Team": saved', by, account: "Work", undone: i === 2, can_undo: i !== 2 })),
 }
+const APP: ConnectedApp = { id: 1, host: "chat.example", name: "Chat", connected_at: ago(50), used_at: ago(1) }
 const SETTINGS: Settings = {
   groups: [
     { id: "voice", title: "Voice messages", shared: true, items: [
@@ -111,6 +114,7 @@ async function draw(page: Page, answer: unknown, wide = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity, networkMode: "always" } } })
   client.setQueryData(["accounts"], ACCOUNTS)
   client.setQueryData(["status", "1"], STATUS)
+  client.setQueryData(["apps"], { on: true, url: "https://mcp.example.com/mcp", apps: answer === AGENT ? [APP] : [] })
   const queryKey = page === "accounts" ? [page] : [page, "1"]
   if (answer instanceof Error) {
     client.removeQueries({ queryKey })
@@ -182,6 +186,19 @@ it("asks before a change is undone, in the words of the server", () => {
   expect(undoQuestion({ text: 'agents will see the chat again: "Team"', deletes: false })).toEqual({
     title: "Undo this change?", text: 'After that: agents will see the chat again: "Team".', yes: "Undo the change", no: "Leave as is",
   })
+})
+
+it("asks in whole sentences before an app is connected and before it is revoked", () => {
+  const question: AppQuestion = {
+    id: "q", name: "Chat", host: "xn--80aqu.example", to: "localhost", loopback: true, closed: 3,
+    accounts: [{ title: "Work", writes: "send", direct: 1 }, { title: "Shop", writes: "send", direct: 0 }, { title: "Old", writes: "off", direct: 0 }],
+  }
+  const html = [question, { ...question, to: "chat.example", loopback: false, closed: 0, accounts: [] }]
+    .map((q) => renderToStaticMarkup(createElement(Question, { question: q, answering: null, onAnswer: vi.fn() }))).join("")
+  expect(ukrainian(html)).toEqual([])
+  for (const text of ["Any program on this computer can receive the access.", "read all of them, but not those closed to the agent (3)", "in 1 chat at once, in the rest after you have confirmed it",
+    "The access goes to another site: <strong", "none is connected yet"]) expect(html).toContain(text)
+  expect(revokeQuestion(APP)).toMatchObject({ title: "Revoke the access of chat.example?", yes: "Revoke" })
 })
 
 it("writes numbers and dates as the English do, the month as a word", () => {
