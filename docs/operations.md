@@ -6,8 +6,9 @@ This is about the server. The light edition is installed and set up by one comma
 
 ## Installation
 
-You need a Linux server with Docker and Docker Compose 2.21+, a reverse proxy with TLS (Pangolin, Traefik, Caddy or another), an API id and hash from
-[my.telegram.org](https://my.telegram.org) and a bot from @BotFather.
+You need a Linux server with Docker (25.0.5 or newer is better, [here is why](security.md#known-limits)) and Docker Compose 2.21+, a reverse proxy with TLS
+(Pangolin, Traefik, Caddy or another), an API id and hash from [my.telegram.org](https://my.telegram.org) and a bot from @BotFather. Run the commands as root:
+`chown` needs it.
 
 1. Put the code into `/opt/stacks/tg-reader` (or anywhere), run `cp .env.example .env && chmod 600 .env` (the file holds all the passwords) and fill it in: see
    [configuration.md](configuration.md). Every password and token is an `openssl rand -hex 24` of its own.
@@ -17,7 +18,8 @@ You need a Linux server with Docker and Docker Compose 2.21+, a reverse proxy wi
    mkdir -p backups data media
    chown 70:70 backups && chown 10002:10002 data media && chmod 700 backups data media
    ```
-3. The network of the reverse proxy (or one of your own, then set `EDGE_NETWORK` in `.env`). Only the proxy, `gateway` and `admin` should be in it:
+3. The network of the reverse proxy. Only the proxy, `gateway` and `admin` should be in it. If you take one of your own, set `EDGE_NETWORK` in `.env` and also
+   `EDGE_GATEWAY_IP` and `EDGE_ADMIN_IP`, two free addresses of its subnet. Docker gives fixed addresses only in a network made with `--subnet`:
    ```bash
    docker network create --subnet 10.203.14.0/24 tgmcp_edge
    ```
@@ -49,7 +51,7 @@ You need a Linux server with Docker and Docker Compose 2.21+, a reverse proxy wi
 10. The directory of people is filled in in the panel, or by asking the agent (`set_person`); recognition is set up in the panel. Writing in Telegram is off
     until you choose a level in the settings.
 
-On a server that is already there, `deploy.sh` does steps 2 and 4.
+[`deploy.sh`](#updating-deploysh) does steps 2 and 4 by itself, but the folder with a filled `.env` and the network of step 3 have to be there before it.
 
 ### Hand over a file to send
 
@@ -133,7 +135,7 @@ turn it back on, set `enabled = true` or connect the same Telegram from the pane
 
 ## Updating (deploy.sh)
 
-From a working computer that can reach the server by ssh:
+From a working computer with bash that can reach the server by ssh as root (the script gives folders to other owners and does not use `sudo`):
 
 ```bash
 git pull && DEPLOY_HOST=<ssh-alias> ./deploy.sh

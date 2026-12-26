@@ -6,8 +6,8 @@
 
 ## Встановлення
 
-Потрібно: Linux-сервер з Docker і Docker Compose 2.21+, reverse proxy з TLS (Pangolin, Traefik, Caddy тощо), API id і hash з
-[my.telegram.org](https://my.telegram.org) і бот від @BotFather.
+Потрібно: Linux-сервер з Docker (краще 25.0.5 або новіший, [ось чому](security.md#відомі-межі)) і Docker Compose 2.21+, reverse proxy з TLS (Pangolin, Traefik,
+Caddy тощо), API id і hash з [my.telegram.org](https://my.telegram.org) і бот від @BotFather. Команди виконуй від root: цього потребує `chown`.
 
 1. Склади код у `/opt/stacks/tg-reader` (або будь-куди), `cp .env.example .env && chmod 600 .env` (у файлі всі паролі) і заповни: див.
    [configuration.md](configuration.md). Паролі й токени - кожен свій `openssl rand -hex 24`.
@@ -17,7 +17,8 @@
    mkdir -p backups data media
    chown 70:70 backups && chown 10002:10002 data media && chmod 700 backups data media
    ```
-3. Мережа reverse proxy (або своя, тоді `EDGE_NETWORK` у `.env`). У ній мають бути лише проксі, `gateway` і `admin`:
+3. Мережа reverse proxy. У ній мають бути лише проксі, `gateway` і `admin`. Якщо береш свою, впиши в `.env` `EDGE_NETWORK`, а також `EDGE_GATEWAY_IP` і
+   `EDGE_ADMIN_IP` - дві вільні адреси з її підмережі. Фіксовані адреси Docker дає лише в мережі, створеній з `--subnet`:
    ```bash
    docker network create --subnet 10.203.14.0/24 tgmcp_edge
    ```
@@ -47,7 +48,7 @@
 10. Довідник людей - у панелі або попроси агента (`set_person`); розпізнавання - у панелі. Запис у Telegram вимкнено, доки не вибереш рівень у
     налаштуваннях.
 
-Кроки 2 і 4 на наявному сервері робить `deploy.sh`.
+Кроки 2 і 4 [`deploy.sh`](#оновлення-deploysh) робить сам, але папка із заповненим `.env` і мережа з кроку 3 мають бути ще до нього.
 
 ### Передати файл для надсилання
 
@@ -129,7 +130,7 @@ docker compose exec -T db psql -U reader -d reader -c "UPDATE core.accounts SET 
 
 ## Оновлення (deploy.sh)
 
-З робочої машини, де є ssh-доступ до сервера:
+З робочої машини, де є bash і ssh-доступ до сервера від root (скрипт віддає папки іншим власникам і `sudo` не використовує):
 
 ```bash
 git pull && DEPLOY_HOST=<ssh-alias> ./deploy.sh
