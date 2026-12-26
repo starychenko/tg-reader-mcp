@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import type { Setting } from "@/lib/api"
+import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
 import { folderList, rawOf, toggleFolder, type Raw } from "./draft"
 import { LEVELS } from "./level"
@@ -26,14 +27,14 @@ export const controlId = (key: string) => `s-${key}`
 
 function Folders({ setting, raw, onChange, folders }: ControlProps) {
   const saved = rawOf(setting) as string[], picked = raw as string[], list = folderList(folders, saved)
-  if (!list.length) return <p className="text-sm text-muted-foreground">Папок Telegram поки не видно.</p>
+  if (!list.length) return <p className="text-sm text-muted-foreground">{tr("There are no Telegram folders to show yet.", "Папок Telegram поки не видно.")}</p>
   return (
     <div role="group" aria-labelledby={`${controlId(setting.key)}-label`} className="flex flex-wrap gap-2">
       {list.map((f) => (
         <label key={f} className="flex min-h-9 max-w-full items-center gap-2.5 rounded-md border border-input px-3 py-1.5 text-sm transition-colors hover:bg-accent/50 has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/6 touch:min-h-10 dark:has-data-[state=checked]:bg-primary/15">
           <Checkbox checked={picked.includes(f)} onCheckedChange={(v) => onChange(toggleFolder(saved, picked, f, v === true))} />
           <span className="min-w-0 break-words">{f}</span>
-          {folders.length > 0 && !folders.includes(f) && <span className="text-xs text-muted-foreground">немає в Telegram</span>}
+          {folders.length > 0 && !folders.includes(f) && <span className="text-xs text-muted-foreground">{tr("not in Telegram", "немає в Telegram")}</span>}
         </label>
       ))}
     </div>

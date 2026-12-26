@@ -10,7 +10,7 @@ import { LongText } from "./components/long-text"
 import { RefreshButton } from "./components/refresh-button"
 import { SearchInput } from "./components/search-input"
 import { deleteQuestion, mergeQuestion } from "./features/people/groups"
-import { usageLines } from "./features/settings/draft"
+import { leaveQuestion, usageLines } from "./features/settings/draft"
 import { withLevel } from "./features/settings/level"
 import { PAGES, titleOf, type Page } from "./features/shell/use-page"
 import { api, type Account, type AgentRequest, type AgentWork, type Chat, type Decision, type Person, type Settings, type Status } from "./lib/api"
@@ -157,8 +157,10 @@ it("writes numbers and dates as the English do, the month as a word", () => {
   }
 })
 
-it.skipIf(LEFT.has("settings"))("counts what was spent with a point", () => {
-  expect(usageLines("voice", SETTINGS.used.voice!).join()).toMatch(/1\.25.*0\.50/)
+it("counts what was spent with a point", () => {
+  const { voice } = SETTINGS.used
+  expect(usageLines("voice", voice!)).toEqual(["This month: 1,200", "1.25 h, $0.50 at list prices", "3 in the queue"])
+  expect(usageLines("photo", { ...voice!, waiting: null })).toEqual(["This month: 1,200", "$0.50 at list prices"])
 })
 
 it("asks in whole sentences before groups of people are merged or deleted", () => {
@@ -170,6 +172,10 @@ it("asks in whole sentences before groups of people are merged or deleted", () =
   expect(text(["Shops"])).toBe('There is nobody in the group "Stock". The group will be gone.')
   expect([stock, shops].map((g) => deleteQuestion(g).text)).toEqual([
     'The group "Stock" will be gone. Its people (3) stay in the directory.', 'The group "Shops" will be gone. There is nobody in it.'])
+})
+
+it("says what leaving the settings would lose, the pasted key too", () => {
+  expect(leaveQuestion({ lost: false, unsure: true, keys: true }).text).toMatch(/^The server did not answer, .* will show it\. The key you pasted is not saved yet, it will be lost too\.$/)
 })
 
 it("tells what did not work", async () => {

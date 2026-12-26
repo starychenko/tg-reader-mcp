@@ -6,6 +6,7 @@ import { useShown } from "@/hooks/use-shown"
 import type { Settings, SettingValue } from "@/lib/api"
 import { failed, failedAway } from "@/lib/failed"
 import { keepFocus } from "@/lib/keep-focus"
+import { tr } from "@/lib/lang"
 import { changesOf, isChanged, isLost, isTyped, rawOf, without, withValues, type Draft, type Raw } from "./draft"
 import { saveSettings, type Refusal } from "./save"
 import { controlId } from "./setting-control"
@@ -41,15 +42,18 @@ export function useDraft(account: string | null, settings: Settings | undefined,
       client.setQueryData<Settings>(queryKey, (now) => now && withValues(now, values))
       setUnsure((now) => without(now, Object.keys(values)))
       setTried(false)
-      toast.success("Збережено, запрацює за хвилину-дві")
+      toast.success(tr("Saved, it takes effect in a minute or two", "Збережено, запрацює за хвилину-дві"))
       if (shown.current) onSaved()
       void client.invalidateQueries()
     } else if (!shown.current) {   // nowhere to ask
-      failedAway("Налаштування", "збережено", refusal.error, refusal.answered)
+      failedAway(tr("Settings", "Налаштування"), tr("saved", "збережено"), refusal.error, refusal.answered)
       void client.invalidateQueries({ queryKey })   // what is shown on the way back is what the server has
-    } else if (refusal.agree) setRefused({ text: `Нові значення менші, тож ${refusal.error}. Це назавжди.`, agree: refusal.agree, values, open: true })
+    } else if (refusal.agree) setRefused({
+      text: tr(`The new values are smaller, so ${refusal.error}. This cannot be undone.`, `Нові значення менші, тож ${refusal.error}. Це назавжди.`),
+      agree: refusal.agree, values, open: true,
+    })
     else {
-      failed(`Не вийшло: ${refusal.error}`)
+      failed(tr(`It did not work: ${refusal.error}`, `Не вийшло: ${refusal.error}`))
       if (!refusal.answered) {
         // if that load shows it saved after all, the bar goes away with its button
         void client.invalidateQueries({ queryKey }).then(() => { if (shown.current) keepFocus() })

@@ -2,7 +2,8 @@
 import type { Account, ServiceKey, Setting, Settings, SettingsGroup, SettingValue, Usage } from "@/lib/api"
 import type { Question } from "@/components/confirm-dialog"
 import type { Tone } from "@/features/status/health"
-import { count } from "@/lib/format"
+import { count, decimal } from "@/lib/format"
+import { tr } from "@/lib/lang"
 
 // What the owner changed lies apart from what the server sent: a refresh brings new values under the changes and never
 // over them. A draft holds what stands in the control, so a half-typed number or list stays as it is typed.
@@ -18,14 +19,15 @@ export const rawOf = (s: Setting): Raw => (s.kind === "int" ? String(s.value) : 
 export function read(s: Setting, raw: Raw): { value: SettingValue } | { error: string } {
   if (s.kind === "int") {
     const text = String(raw).trim(), n = Number(text)
-    if (!text) return { error: "Впиши число" }
-    return Number.isInteger(n) && n >= s.min && n <= s.max ? { value: n } : { error: `Ціле число від ${s.min} до ${s.max}` }
+    if (!text) return { error: tr("Enter a number", "Впиши число") }
+    return Number.isInteger(n) && n >= s.min && n <= s.max ? { value: n }
+      : { error: tr(`A whole number from ${s.min} to ${s.max}`, `Ціле число від ${s.min} до ${s.max}`) }
   }
   if (s.kind === "words") {
     const words = String(raw).split(",").map((w) => w.trim().toLowerCase()).filter(Boolean)
-    if (!words.length) return { error: "Впиши хоча б одне слово" }
-    if (words.length > 40) return { error: "Не більше 40 слів" }
-    return words.some((w) => w.length > 60) ? { error: "Слово не довше 60 символів" } : { value: words }
+    if (!words.length) return { error: tr("Enter at least one word", "Впиши хоча б одне слово") }
+    if (words.length > 40) return { error: tr("No more than 40 words", "Не більше 40 слів") }
+    return words.some((w) => w.length > 60) ? { error: tr("A word can have up to 60 characters", "Слово не довше 60 символів") } : { value: words }
   }
   return { value: raw }
 }
@@ -72,8 +74,8 @@ export function toggleFolder(saved: string[], picked: string[], folder: string, 
 /** Whom a group of settings concerns; nothing to say with one account. Without the list the note is still true, only without a name. */
 export function scopeNote(shared: boolean, list: Account[] | undefined, own: Account | undefined) {
   if (list && list.length < 2) return ""
-  if (shared) return "Спільне для всіх акаунтів."
-  return own ? `Лише для акаунта "${own.title}".` : "Лише для цього акаунта."
+  if (shared) return tr("Shared by all accounts.", "Спільне для всіх акаунтів.")
+  return own ? tr(`Only for the account "${own.title}".`, `Лише для акаунта "${own.title}".`) : tr("Only for this account.", "Лише для цього акаунта.")
 }
 
 /** Would leaving the page lose a change? `sent` is on its way to the server and counts as saved, what was changed after that does not. */
@@ -83,32 +85,38 @@ export const isLost = (settings: Settings | undefined, draft: Draft, sent: Recor
 /** What leaving the page now would lose; with nothing to lose the settings are still being saved. `unsure`: the answer to a saving
     was lost. `keys`: some key stands in its input, not saved with its own button. */
 export function leaveQuestion({ lost, unsure, keys }: { lost: boolean; unsure: boolean; keys: boolean }): Question {
-  const answers = { yes: "Піти", no: "Лишитись" }
+  const answers = { yes: tr("Leave", "Піти"), no: tr("Stay", "Лишитись") }
   if (unsure) return {
-    title: "Піти, не дочекавшись відповіді?", ...answers,
-    text: "Сервер не відповів, тож невідомо, що збережено, а незбережене пропаде. Коли звʼязок повернеться, сторінка це покаже."
-      + (keys ? " Вставлений ключ ще не збережено, він теж пропаде." : ""),
+    title: tr("Leave without waiting for the answer?", "Піти, не дочекавшись відповіді?"), ...answers,
+    text: tr("The server did not answer, so it is not known what is saved, and anything that is not will be lost. Once the connection is back, the page will show it.",
+      "Сервер не відповів, тож невідомо, що збережено, а незбережене пропаде. Коли звʼязок повернеться, сторінка це покаже.")
+      + (keys ? tr(" The key you pasted is not saved yet, it will be lost too.", " Вставлений ключ ще не збережено, він теж пропаде.") : ""),
   }
-  if (!lost && !keys) return { title: "Піти, не чекаючи?", text: "Налаштування ще зберігаються. Якщо не вийде, про це буде повідомлення.", ...answers }
+  if (!lost && !keys) return {
+    title: tr("Leave without waiting?", "Піти, не чекаючи?"), ...answers,
+    text: tr("The settings are still being saved. If that does not work, you will be told.", "Налаштування ще зберігаються. Якщо не вийде, про це буде повідомлення."),
+  }
   return {
-    title: "Піти без збереження?", ...answers,
-    text: lost && keys ? "Змінені налаштування і вставлений ключ ще не збережено, вони пропадуть."
-      : keys ? "Вставлений ключ ще не збережено, він пропаде." : "Змінені налаштування ще не збережено, вони пропадуть.",
+    title: tr("Leave without saving?", "Піти без збереження?"), ...answers,
+    text: lost && keys ? tr("The settings you changed and the key you pasted are not saved yet, they will be lost.",
+      "Змінені налаштування і вставлений ключ ще не збережено, вони пропадуть.")
+      : keys ? tr("The key you pasted is not saved yet, it will be lost.", "Вставлений ключ ще не збережено, він пропаде.")
+        : tr("The settings you changed are not saved yet, they will be lost.", "Змінені налаштування ще не збережено, вони пропадуть."),
   }
 }
 
-const two = (x: number) => x.toFixed(2).replace(".", ",")
-
 /** What recognition did, line by line. */
 export function usageLines(kind: string, u: Usage) {
-  const spent = [`Цього місяця: ${count(u.n)}`, `${kind === "voice" ? `${two(u.hours)} год, ` : ""}${two(u.usd)} $ за прайсом`]
-  return u.waiting == null ? spent : [...spent, `у черзі ${count(u.waiting)}`]
+  const hours = decimal(u.hours, 2), usd = decimal(u.usd, 2)
+  const spent = [tr(`This month: ${count(u.n)}`, `Цього місяця: ${count(u.n)}`), kind === "voice"
+    ? tr(`${hours} h, $${usd} at list prices`, `${hours} год, ${usd} $ за прайсом`) : tr(`$${usd} at list prices`, `${usd} $ за прайсом`)]
+  return u.waiting == null ? spent : [...spent, tr(`${count(u.waiting)} in the queue`, `у черзі ${count(u.waiting)}`)]
 }
 
 export function keyState(k: ServiceKey): { tone: Tone; text: string } | null {
   if (k.hint == null) return null
-  if (k.status === "ok") return { tone: "ok", text: "працює" }
-  return k.status ? { tone: "bad", text: k.status } : { tone: "wait", text: "перевіряється" }
+  if (k.status === "ok") return { tone: "ok", text: tr("works", "працює") }
+  return k.status ? { tone: "bad", text: k.status } : { tone: "wait", text: tr("being checked", "перевіряється") }
 }
 
 export const isChecking = (k: ServiceKey) => k.hint != null && !k.status
