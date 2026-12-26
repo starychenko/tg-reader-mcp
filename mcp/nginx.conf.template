@@ -1,5 +1,5 @@
-# Gateway: the only way in from the internet (Traefik -> here). Only /mcp, and only with the bearer key; nothing else of
-# the MCP server is exposed. Which methods /mcp takes is up to the MCP server.
+# Gateway: the only way in from the internet (Traefik -> here). Only /mcp and /upload, and only with the bearer key; nothing
+# else of the MCP server is exposed. Which methods they take is up to the MCP server.
 server {
     listen 8080;
     server_tokens off;
@@ -17,6 +17,16 @@ server {
         proxy_set_header Origin "";
         proxy_set_header Connection "";
         proxy_buffering off;
+    }
+    # a file for send_message, reader/outgoing.py: straight on, for nothing of it to stay here
+    location = /upload {
+        if ($http_authorization != "Bearer ${MCP_TOKEN}") { return 401; }
+        client_max_body_size 10m;
+        proxy_pass http://$mcp_upstream:8080/upload;
+        proxy_http_version 1.1;
+        proxy_set_header Host mcp;
+        proxy_set_header Connection "";
+        proxy_request_buffering off;
     }
     location = /healthz { return 200 "ok\n"; }
     location / { return 404; }
