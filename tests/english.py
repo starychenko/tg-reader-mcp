@@ -266,8 +266,8 @@ async def files(pool) -> None:
                         sender_name="Ann")
         await pool.execute("INSERT INTO doc_files (chat_id, msg_id, source, name, error) VALUES ($1, $2, 's', $3, $4)", FILES, 20 + n, name, error)
     for n, status in enumerate(("too_big", "failed", "evicted", "expired", "gone", "pending", "other")):
-        await T.message(pool, FILES, 30 + n, media="file: x.xlsx", media_kind="doc", media_status=status, media_name="x.xlsx", sender_name="Ann",
-                        media_size=3 * 1048576)
+        await T.message(pool, FILES, 30 + n, media="file: x.xlsx", media_kind="doc", media_status=status, sender_name="Ann", media_size=3 * 1048576,
+                        media_name="x.xlsx" if status == "evicted" else None)   # as the collector does: only a file that was here has it
     r = await says(M.search_files(chat=FILES), "Files not downloaded or parsed yet: 4 ", "| 3.0 MB | too big, not saved", "deleted in Telegram",
                    '| 1.csv | 0 KB | sheets (1): "a" (rows: 30)', "| 4.xlsx | 0 KB | not parsed yet")
     for name, _, shown in states:

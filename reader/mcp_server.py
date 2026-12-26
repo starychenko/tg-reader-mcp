@@ -2217,11 +2217,11 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
     limit, per = clamp(limit, 100), clamp(rows_per_file, 100)
     head = chat_head(one[1], one[0]) if one else ""
     note = await health()
-    pending = await pool.fetchval(
+    pending = await pool.fetchval(   # the column has the name once the file is here; until then only the label does
         "SELECT count(*) FROM messages m JOIN open_chats c ON c.id = m.chat_id LEFT JOIN doc_files f "
         "ON f.chat_id = m.chat_id AND f.msg_id = m.msg_id WHERE NOT m.deleted "
         "AND m.media_status IN ('stored', 'pending') AND m.media_kind = 'doc' AND f.chat_id IS NULL "
-        "AND lower(coalesce(m.media_name, '')) ~ $1 AND ($2::bigint IS NULL OR m.chat_id = $2)",
+        "AND lower(coalesce(CASE m.media_status WHEN 'stored' THEN m.media_name ELSE m.media END, '')) ~ $1 AND ($2::bigint IS NULL OR m.chat_id = $2)",
         DOC_EXT_RE, one[0] if one else None)
     if pending:
         note += tr(f"Files not downloaded or parsed yet: {pending} (it goes on in the background; what is in them is not searched so far).\n",

@@ -704,6 +704,8 @@ async def files() -> None:
     tg, col = await fresh(TEAM)
     tg.chats[TEAM] = [message(TEAM, 1, "прайс", media=doc(5)), message(TEAM, 2, media=doc(51 * 1024 ** 2))]
     await col.catch_up(TEAM, peer(TEAM))
+    # until it is here only the label has its name: search_files counts by it what is still to come
+    assert tuple(await row(TEAM, 1, "media_status, media, media_name")) == ("pending", "файл: ціни.csv", None)
     await until_sleep(col.media_loop())
     path = await file(TEAM, 1)
     assert path.read_bytes() == b"xxxxx"
