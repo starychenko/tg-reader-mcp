@@ -3520,6 +3520,7 @@ async def chosen_writes() -> None:
     assert await inside("Робота") == {OTHER}
     await refused(w.undo(out["change"]), "лише він")
     assert await inside("Робота") == {OTHER} and await w.undo(out["change"], owner=True) and await inside("Робота") == {OTHER, TEAM}
+    tg.filters[1].title = title("Робота", [])   # two folders may have one name: both are chosen by it
     for flag, off, on, state in (("exclude_muted", {"action": "mute"}, {"action": "unmute"}, "muted"), ("exclude_archived", {"action": "archive"}, {"action": "unarchive"}, "archived")):
         tg.filters[0] = T.DialogFilter(id=2, title=title("Робота", []), pinned_peers=[], include_peers=[], exclude_peers=[], groups=True, **{flag: True})
         assert TEAM in await inside("Робота")

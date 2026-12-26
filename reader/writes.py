@@ -392,9 +392,10 @@ class Writer:
             mute_until=None if until is None else 0 if until == "on" else datetime.fromisoformat(until), show_previews=s.show_previews, silent=s.silent, sound=s.other_sound,
             stories_muted=s.stories_muted, stories_hide_sender=s.stories_hide_sender, stories_sound=s.stories_other_sound)), "self")
 
-    async def _folders(self) -> dict[str, DialogFilter | DialogFilterChatlist]:
+    async def _folders(self) -> list[tuple[str, DialogFilter | DialogFilterChatlist]]:
+        """With their names, which may be the same."""
         got = await self.client(messages.GetDialogFiltersRequest())
-        return {(getattr(f.title, "text", f.title) or "").strip(): f for f in getattr(got, "filters", got) if isinstance(f, (DialogFilter, DialogFilterChatlist))}
+        return [((getattr(f.title, "text", f.title) or "").strip(), f) for f in getattr(got, "filters", got) if isinstance(f, (DialogFilter, DialogFilterChatlist))]
 
     async def _shown(self) -> set[str]:
         """The folders whose chats the owner has chosen for agents to see. None for his own click: he may put there what he likes."""
@@ -405,7 +406,7 @@ class Writer:
         folder that is chosen, nor when the mode is off: with it on, the chat would be seen."""
         if not (names := await self._shown()):
             return
-        there = [f for title, f in (await self._folders()).items() if title.lower() in names]
+        there = [f for title, f in await self._folders() if title.lower() in names]
         out = [f for f in there if not self._inside(f, d)]
         change()
         if any(self._inside(f, d) for f in out):
@@ -413,14 +414,14 @@ class Writer:
 
     async def _folder(self, name: str) -> DialogFilter:
         every = await self._folders()
-        f = next((f for title, f in every.items() if title.lower() == name.strip().lower()), None)
+        f = next((f for title, f in every if title.lower() == name.strip().lower()), None)
         if isinstance(f, DialogFilterChatlist):
             raise PermissionError(tr(f'the folder "{name}" is shared with other people: only the owner changes it',
                                      f'тека "{name}" спільна з іншими людьми: її міняє лише власник'))
         if f is None:
             if not self.owners and (await self.col.sight()).chosen is not None:   # what folders there are says something of the chats in them
                 raise ValueError(tr(f'there is no folder "{name}"', f'теки "{name}" немає'))
-            there = ", ".join(title for title, f in every.items() if isinstance(f, DialogFilter)) or "-"
+            there = ", ".join(title for title, f in every if isinstance(f, DialogFilter)) or "-"
             raise ValueError(tr(f'there is no folder "{name}"; there are: {there}', f'теки "{name}" немає; є: {there}'))
         return f
 
