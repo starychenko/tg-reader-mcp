@@ -97,14 +97,18 @@ def found() -> list[Client]:
 _KEY = {"json": "mcpServers", "claude": "mcpServers", "toml": "mcp_servers"}
 
 
+# what may be told to run this program on this computer. Our name after another command, ssh or docker or a server of files, is not our entry
+RUNNER = r"(.*[\\/])?(uvx?|pipx|pyw?|python[w\d.]*)(\.exe)?"
+
+
 def ours(server) -> bool:
     """This program with this very folder: with another one it is another account."""
     if not isinstance(server, dict):
         return False
     cmd, args, env = str(server.get("command")), server.get("args"), server.get("env")
-    # as the program itself, or as what uvx or python is told to run. Its name in a path among the arguments may be a folder given to another server
-    if not re.fullmatch(rf"(.*[\\/])?{home.NAME}(\.\w+)?", cmd, re.I | re.S) and \
-            not any(re.fullmatch(rf"{home.NAME}(@.*)?|reader\.lite", str(a)) for a in (args if isinstance(args, list) else ())):
+    # its name in a path among the arguments may be a folder given to another server
+    if not re.fullmatch(rf"(.*[\\/])?{home.NAME}(\.\w+)?", cmd, re.I | re.S) and not (re.fullmatch(RUNNER, cmd, re.I | re.S) and
+            any(re.fullmatch(rf"{home.NAME}(@.*)?|reader\.lite", str(a)) for a in (args if isinstance(args, list) else ()))):
         return False
     folder = env.get("TG_READER_HOME") if isinstance(env, dict) else None
     return Path(str(folder or Path.home() / ".tg-reader")).expanduser().absolute() == home.HOME

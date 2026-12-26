@@ -1341,10 +1341,14 @@ async def clients_changed() -> None:
         text = c.path.read_bytes().decode().removeprefix("\ufeff")
         assert {k: v for k, v in parse(text).items() if v or k != key} == old and not clients.names(text, kind), text
         assert not before or kind != "toml" or text.rstrip() == before.removeprefix("\ufeff").rstrip(), text
+    # our name in the arguments: what runs it here, and what only has to do with it, on another computer or in a folder of that name
+    for cmd in ("uvx", "C:\\uv\\UVX.exe", "/usr/bin/uv", "pipx", "py", "/usr/bin/python3.13", "pythonw.exe"):
+        assert clients.ours({"command": cmd, "args": ["--from", "x", "tg-reader-mcp"], "env": here}), cmd
+    for cmd, *args in (("ssh", "nas"), ("wsl.exe", "-e"), ("docker", "run", "-i"), ("npx", "files"), ("env", "TG_READER_HOME=/another"), ("/x/pytest", "-m"), (5, "x"), (None, "x")):
+        assert not clients.ours({"command": cmd, "args": [*args, "tg-reader-mcp"], "env": here}), cmd
     # ours, made by hand long ago under another name: the program changes, what the owner has set beside it does not
     mine = {"type": "stdio", "command": "C:\\old\\TG-reader-mcp.EXE", "env": here | {"MEDIA_MAX_MB": "5"}, "timeout": 5, "disabled": True}
-    for was in (mine, mine | {"command": "uvx", "args": ["--from", "git+https://example.com/x", "tg-reader-mcp"]}, mine | {"command": "py", "args": ["-m", "reader.lite"]},
-                mine | {"command": 5, "args": ["tg-reader-mcp"]}):
+    for was in (mine, mine | {"command": "uvx", "args": ["--from", "git+https://example.com/x", "tg-reader-mcp"]}, mine | {"command": "py", "args": ["-m", "reader.lite"]}):
         c = client("ours", "json", json.dumps({"mcpServers": {"tg": was, "work": others["mcpServers"]["work"]}}))
         assert clients.put(c, name, extra | server)
         assert json.loads(c.path.read_bytes())["mcpServers"] == {"tg": was | {"command": server["command"], "args": ["x"]}, "work": others["mcpServers"]["work"]}
