@@ -128,4 +128,4 @@ def load() -> None:
         os.environ["TZ_NAME"] = _zone()
         _from_here.add("TZ_NAME")
     os.environ.update({"TGR_LITE": "1", "SETTINGS_FILE": str(SETTINGS), "MEDIA_ROOT": str(MEDIA), "MEDIA_DIR": str(MEDIA / "acc_1"), "INTERNAL_BIND": "127.0.0.1",
-                       "INTERNAL_TOKEN": secrets.token_urlsafe(32)})
+                       "INTERNAL_TOKEN": secrets.token_urlsafe(32), "MCP_ORIGIN": ""})   # the last: of the server edition alone
