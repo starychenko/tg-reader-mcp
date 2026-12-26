@@ -20,7 +20,7 @@ it("deletes stored data only after the yes, and what is sent then is the same", 
   const sent = server([409, asks], [200, "{}"]), refusal = await saveSettings("2", { retention_days: 30 })
   expect(sent).toEqual([["/api/settings?account=2", { values: { retention_days: 30 }, sure: false }]])
   expect(refusal?.error).toBe("це видалить частину збереженого: Файли")
-  expect(await refusal?.agree?.()).toBeNull()
+  expect(await refusal?.agree?.(true)).toBeNull()
   expect(sent[1]).toEqual(["/api/settings?account=2", { values: { retention_days: 30 }, sure: true }])
 })
 
@@ -45,6 +45,18 @@ it("saves what the agent may do in Telegram at an address of its own, beside the
   expect(sent).toEqual([
     ["/api/writes?account=2", { level: "self" }], ["/api/settings?account=2", { values: { round: true }, sure: false }], ["/api/writes?account=2", { level: "send" }],
   ])
+})
+
+it("lowers what the agent may do only after the owner has said what to do with the messages it has scheduled", async () => {
+  const ahead = JSON.stringify({ error: "відкладено агентом і ще не надіслано: 3", scheduled: 3 })
+  const sent = server([200, "{}"], [409, ahead], [200, "{}"], [200, '{"ok":true,"cancelled":3}'], [409, ahead])
+  const refusal = await saveSettings("2", { round: true, writes: "self" })
+  expect(refusal).toMatchObject({ ahead: 3, answered: false })   // the others are saved
+  expect(await refusal!.agree!(false)).toBeNull()
+  expect(sent.map((x) => (x as [string, object])[1])).toEqual([
+    { values: { round: true }, sure: false }, { level: "self" }, { values: { round: true }, sure: false }, { level: "self", cancel: false },
+  ])
+  expect(await saveSettings("2", { writes: "off" })).toMatchObject({ ahead: 3, answered: true })
 })
 
 it("does not call everything unsaved when only a part was refused", async () => {

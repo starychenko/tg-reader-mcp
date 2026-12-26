@@ -250,8 +250,9 @@ export const api = {
   chats: async (account: string) => (await request<{ chats: Chat[] }>("/api/chats", undefined, account)).chats,
   saveChat: (account: string, chat: Chat, save: boolean) =>
     request(`/api/chats/${chat.id}`, { save, regular: chat.hint === "add" }, account),
-  closeChat: (account: string, chat: Chat, closed: boolean) => request(`/api/chats/${chat.id}/close`, { closed }, account),
-  allowWriting: (account: string, chat: Chat, on: boolean) => request(`/api/chats/${chat.id}/direct`, { on }, account),
+  /** `cancel`, here and in the two others that have it: what to do with messages scheduled there, see stillAhead() */
+  closeChat: (account: string, chat: Chat, closed: boolean, cancel?: boolean) => request(`/api/chats/${chat.id}/close`, { closed, cancel }, account),
+  allowWriting: (account: string, chat: Chat, on: boolean, cancel?: boolean) => request(`/api/chats/${chat.id}/direct`, { on, cancel }, account),
   purgeChat: (account: string, chat: Chat) => request(`/api/chats/${chat.id}/purge`, {}, account),
   people: (account: string) => request<Directory>("/api/people", undefined, account),
   savePerson: (account: string, person: PersonChange) => request("/api/people", person, account),
@@ -273,7 +274,7 @@ export const api = {
   settings: (account: string) => request<Settings & { writes: WritesLevel }>("/api/settings", undefined, account),
   /** without `sure` the server refuses what would delete stored messages or files (409) */
   saveSettings: (account: string, values: Record<string, SettingValue>, sure: boolean) => request("/api/settings", { values, sure }, account),
-  saveWrites: (account: string, level: WritesLevel) => request("/api/writes", { level }, account),
+  saveWrites: (account: string, level: WritesLevel, cancel?: boolean) => request("/api/writes", { level, cancel }, account),
   saveKey: (account: string, name: string, value: string | null) => request("/api/keys", { name, value }, account),
   signIn: {
     start: (accountId: number | null) => request<SignInView & { id: string }>("/api/connect/start", { account_id: accountId }),
