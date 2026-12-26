@@ -80,7 +80,7 @@ whole() {   # name, wanted exit code, commands run in the server's folder before
     # the repository: every file says "new"; what must not travel is there too
     (cd "$T/repo" && mkdir -p reader mcp tests schema panel/src panel/node_modules/x panel/dist/assets \
         && for f in reader/admin.py mcp/m tests/check.py schema/s panel/src/app.tsx panel/node_modules/x/i.js \
-                    panel/dist/index.html Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore LICENSE NOTICE; do
+                    panel/dist/index.html Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore LICENSE NOTICE pyproject.toml; do
                echo new > "$f"; done; sed "s|/tmp/|$T/tmp/|g" "$HERE/deploy.sh" > deploy.sh)
     # the server: the old version, the owner's files
     (cd "$T/server" && mkdir -p reader/web mcp panel/src data secrets \

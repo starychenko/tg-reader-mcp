@@ -166,7 +166,9 @@ async def from_start_to_end() -> None:
     async with programs() as start:
         p = start()
         t = time.monotonic()
-        assert (await p.hello())["serverInfo"]["title"] == "Unofficial Telegram MCP" and time.monotonic() - t < 15
+        info = (await p.hello())["serverInfo"]
+        assert info["title"] == "Unofficial Telegram MCP" and time.monotonic() - t < 15
+        assert info["version"] == tomllib.loads((HERE.parent.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"], info
         tools = (await p.ask("tools/list"))["tools"]
         assert len(tools) == 29, [x["name"] for x in tools]
         assert next(x for x in tools if x["name"] == "search_saved")["annotations"]["title"] == "Search the archive", tools

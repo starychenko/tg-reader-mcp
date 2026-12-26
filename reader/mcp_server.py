@@ -11,16 +11,19 @@ import base64
 import contextlib
 import functools
 import hmac
+import importlib.metadata
 import inspect
 import json
 import logging
 import re
 import threading
 import time
+import tomllib
 import unicodedata
 from collections import OrderedDict
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
@@ -1334,9 +1337,18 @@ async def every_account() -> list:
     return [await scope.pools.get(a) for a in await mine()]
 
 
+def version() -> str:
+    """Of the installed package, or by the file it is made of: in the image of the server, in a copy of the repository."""
+    with contextlib.suppress(importlib.metadata.PackageNotFoundError):
+        return importlib.metadata.version("tg-reader-mcp")
+    with contextlib.suppress(OSError):
+        return tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    return ""
+
+
 waking = [events.Events(every_account, user_db)] if cfg.mcp_origin else []   # for connected apps only, and there are none without it
 # the owner may answer for as long as the request waits: an answer that is too late is refused by confirm.decide()
-mcp = Server(name="telegram", title=tr("Unofficial Telegram MCP", "Неофіційний Telegram MCP"), instructions=INSTRUCTIONS,
+mcp = Server(name="telegram", title=tr("Unofficial Telegram MCP", "Неофіційний Telegram MCP"), instructions=INSTRUCTIONS, version=version(),
              request_state_security=RequestStateSecurity.ephemeral(ttl=confirm.HOURS * 3600.0), extensions=waking, middleware=[w.shown for w in waking])
 media_slots = asyncio.Semaphore(2)  # at most two files in memory at once
 

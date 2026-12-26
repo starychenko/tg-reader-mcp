@@ -13,7 +13,7 @@ WORKDIR /app
 # every package, transitive ones included, pinned with hashes: pip refuses anything else
 COPY requirements.lock .
 RUN pip install --no-cache-dir --require-hashes -r requirements.lock
-COPY LICENSE NOTICE ./
+COPY LICENSE NOTICE pyproject.toml ./
 COPY schema ./schema
 COPY reader ./reader
 COPY --from=panel /panel/dist ./reader/web
