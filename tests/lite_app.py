@@ -744,6 +744,12 @@ async def what_agents_see() -> None:
             # what the folder shows is named first, without what is closed or chosen already; what an agent has moved is marked
             await pool.execute("INSERT INTO audit (text, kind, ref, account_id, chat_id, was, became, by_collector) VALUES ('x', 'telegram', $1, 1, -6, $2, $3, true)",
                                json.dumps({"what": "folder", "folder": "Team", "chat": -6}), '{"in": false}', '{"in": true}')
+            await pool.execute("INSERT INTO dialogs (id, title, kind, folders, last_date) SELECT 100 + value, 'Many', 'user', '[\"Team\"]', now() FROM json_each($1)", json.dumps(list(range(25))))
+            words.append("n")
+            await refused(choose("--folder", "TEAM"))
+            r = "\n".join(said)   # the one an agent has moved comes first, though the others are later
+            assert re.search(r"Folder Team:\n +-6  Work \(an agent", r) and r.count("  Many") == 19 and "and 6 more\nMoved by an agent: 1," in r, r
+            await pool.execute("DELETE FROM dialogs WHERE title = 'Many'")
             words.append("y")
             r = await told(choose("--folder", "TEAM"))
             assert re.search(r"-6  Work \(an agent", r) and r.index("Work") < r.index("Agents will see") and "Safe" not in r and '"Team" is chosen' in r, r
@@ -771,7 +777,7 @@ async def what_agents_see() -> None:
             words += ["3", "2, 1", "y"]
             r = await told(sees("chosen"))
             assert "from 1 to 2" in r and "-5  Family" in r and "chats: 2." in said[-1] and await seen() == {"Family", "Work"}, r
-            assert re.search(r"-5  Family\n.*-6  Work", await told(sees("chosen"))), said
+            assert re.search(r"-6  Work \(an agent.*\n +-5  Family\n", await told(sees("chosen"))), said
             words.append("y")
             assert "all the chats but" in await told(sees("all")) and await seen() == everything
             assert "sees chosen" in await told(choose()) and "all the chats but" in await told(sees("all"))   # it is so: no question

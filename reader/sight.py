@@ -10,7 +10,7 @@ from . import schema
 from .config import SERVICE_CHATS
 from .scope import NOT_CHOSEN, OWNER_CLOSED, SERVICE_CLOSED
 
-NAMED = 20   # chats named to the owner, of all that he is about to show
+NAMED = 20   # chats named to the owner, of all that he is about to show, and every one that an agent has moved there
 
 
 @dataclass(frozen=True)
@@ -65,19 +65,30 @@ async def folder(con, name: str, on: bool) -> bool:
     return bool(new)
 
 
+def _brings(ref: dict, was: dict, became: dict, picked: set[str]) -> bool:
+    """Whether such a change in Telegram (writes.py) may bring a chat into one of these folders: some leave out what is archived or muted.
+    Muted for a time, a chat has its sound on after that, though it may have been muted for longer or by its kind."""
+    if ref["what"] == "folder":
+        return bool(became.get("in")) and ref["folder"].lower() in picked
+    if ref["what"] == "archived":
+        return not became.get("archived")
+    return ref["what"] == "muted" and (became.get("until") in (None, "on") or was.get("until") != "on" and became["until"] < (was.get("until") or "2038"))
+
+
 async def opens(con, account_id: int, name: str | None = None) -> dict:
     """What the owner is about to show to agents, for him to look at first: the chats of this folder that are not chosen yet, or,
-    without a name, all that the mode leaves to them. {"n": how many, "chats": the first of them, the latest on top}. by_agent: an agent
-    has put it into the folder, unmuted it or taken it out of the archive, so it may be there for its sake."""
+    without a name, all that the mode leaves to them. {"n": how many, "by_agent": how many of them an agent has moved, "chats": those, all
+    of them, then others up to NAMED, the latest on top}. by_agent of a chat: an agent has put it into the folder, unmuted it or taken it
+    out of the archive, so it may be there for its sake."""
     picked = {r["name"].lower() for r in await con.fetch("SELECT name FROM chosen_folders")} if name is None else {name.lower()}
     rows = [r for r in await con.fetch(
         "SELECT d.id, d.title, d.folders, d.id IN (SELECT id FROM chosen_now) AS chosen FROM dialogs d "
         f"WHERE d.id NOT IN ({schema.SERVICE}) AND d.id NOT IN (SELECT chat_id FROM closed_chats) ORDER BY d.last_date DESC NULLS LAST, d.id")
         if (r["chosen"] if name is None else not r["chosen"] and picked & {f.lower() for f in r["folders"]})]
-    moved = set()
-    for r in await con.fetch("SELECT ref, became FROM audit WHERE kind = 'telegram' AND made_by = 'agent' AND undone_at IS NULL AND account_id = $1", account_id):
-        ref, became = json.loads(r["ref"]), json.loads(r["became"]) or {}
-        if ref["what"] == "folder" and became.get("in") and ref["folder"].lower() in picked or ref["what"] == "archived" and not became.get("archived") \
-                or ref["what"] == "muted" and became.get("until") in (None, "on"):
-            moved.add(ref["chat"])
-    return {"n": len(rows), "chats": [{"id": r["id"], "title": r["title"], "by_agent": r["id"] in moved} for r in rows[:NAMED]]}
+    # by_collector: no other role writes that, so what is in such an entry is what was done
+    moved = {ref["chat"] for r in await con.fetch("SELECT ref, was, became FROM audit WHERE kind = 'telegram' AND made_by = 'agent' AND by_collector "
+                                                  "AND undone_at IS NULL AND account_id = $1", account_id)
+             if _brings(ref := json.loads(r["ref"]), json.loads(r["was"]) or {}, json.loads(r["became"]) or {}, picked)}
+    rows.sort(key=lambda r: r["id"] not in moved)
+    by_agent = sum(r["id"] in moved for r in rows)
+    return {"n": len(rows), "by_agent": by_agent, "chats": [{"id": r["id"], "title": r["title"], "by_agent": r["id"] in moved} for r in rows[:max(NAMED, by_agent)]]}

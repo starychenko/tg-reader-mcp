@@ -719,17 +719,37 @@ async def sight_page(c, pool) -> None:
     # what a folder is about to show, before it does: the latest first, and what an agent has moved there is marked
     async def opens(**params):
         r = await c.get("/api/sight/opens", params=params, headers=ME)
-        assert r.status_code == 200, r.text
+        assert r.status_code == 200 and r.json()["by_agent"] == sum(x["by_agent"] for x in r.json()["chats"]), r.text
         return r.json()["n"], [(x["id"], x["title"], x["by_agent"]) for x in r.json()["chats"]]
     assert await opens() == (0, []) and await opens(folder="робота") == (2, [(str(group), "Відділ", False), (str(both), "Іван", False)])
     for what, was, became, by in (({"what": "folder", "folder": "Робота"}, {"in": False}, {"in": True}, True), ({"what": "folder", "folder": "Дім"}, {"in": False}, {"in": True}, False),
                                   ({"what": "folder", "folder": "Робота"}, {"in": True}, {"in": False}, False), ({"what": "archived"}, {"archived": True}, {"archived": False}, True),
                                   ({"what": "archived"}, {"archived": False}, {"archived": True}, False), ({"what": "muted"}, {"until": "2038-01-19T00:00:00+00:00"}, {"until": "on"}, True),
-                                  ({"what": "muted"}, {"until": None}, {"until": "2038-01-19T00:00:00+00:00"}, False)):
-        n = await journal.write(pool, "Telegram, ...", "telegram", json.dumps({**what, "chat": both}), was, became, account_id=1, chat_id=both)
-        assert (await opens(folder="Робота"))[1] == [(str(group), "Відділ", False), (str(both), "Іван", by)], (what, became)
+                                  ({"what": "muted"}, {"until": None}, {"until": "2038-01-19T00:00:00+00:00"}, False),
+                                  # for an hour: then its sound is on, and it was not before. A chat with its sound on comes back as it was
+                                  ({"what": "muted"}, {"until": "2038-01-19T03:14:07+00:00"}, {"until": "2026-01-01T10:00:00+00:00"}, True),
+                                  ({"what": "muted"}, {"until": None}, {"until": "2026-01-01T10:00:00+00:00"}, True),
+                                  ({"what": "muted"}, {"until": "on"}, {"until": "2026-01-01T10:00:00+00:00"}, False)):
+        n = await journal.write(pool, "Telegram, ...", "telegram", json.dumps({**what, "chat": both}), was, became, account_id=1, chat_id=both, by_collector=True)
+        chats = [(str(group), "Відділ", False), (str(both), "Іван", by)]
+        assert (await opens(folder="Робота"))[1] == (chats[::-1] if by else chats), (what, became)   # what an agent has moved comes first
         await pool.execute("UPDATE audit SET undone_at = now() WHERE id = $1", n)
         assert not any(x[2] for x in (await opens(folder="Робота"))[1])
+    # one that only the collector could have made: anybody else may write what cannot be read here
+    await journal.write(pool, "Telegram, ...", "telegram", "[]", None, {}, account_id=1)
+    assert not any(x[2] for x in (await opens(folder="Робота"))[1])
+    # of many chats the latest are named, and all that an agent has moved, however old and many
+    many = [8000 + i for i in range(30)]
+    await pool.executemany("INSERT INTO dialogs (id, title, kind, folders, last_date) VALUES ($1::bigint, 'Чат ' || $1::bigint, 'user', '{Робота}', now() - make_interval(days => $1::int - 7999))", [(i,) for i in many])
+    moved = {"what": "folder", "folder": "Робота"}
+    await journal.write(pool, "Telegram, ...", "telegram", json.dumps({**moved, "chat": many[-1]}), {"in": False}, {"in": True}, account_id=1, by_collector=True)
+    n, chats = await opens(folder="Робота")
+    assert n == 32 and [int(x[0]) for x in chats] == [many[-1], group, both, *many[:17]] and [x[2] for x in chats] == [True] + [False] * 19, chats
+    for i in many[5:-1]:
+        await journal.write(pool, "Telegram, ...", "telegram", json.dumps({**moved, "chat": i}), {"in": False}, {"in": True}, account_id=1, by_collector=True)
+    n, chats = await opens(folder="Робота")
+    assert n == 32 and [int(x[0]) for x in chats] == many[5:] and all(x[2] for x in chats), chats
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", many)
     await pool.execute("DELETE FROM audit")
 
     # chosen while all are seen: nothing changes yet. Twice the same is one change

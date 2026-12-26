@@ -326,6 +326,9 @@ async def _named(pool, folder: str | None = None) -> None:
                                                       if c["by_agent"] else ""))
     if left := there["n"] - len(there["chats"]):
         print(tr(f"and {left} more", f"і ще {left}"))
+    if there["by_agent"]:
+        print(tr(f"Moved by an agent: {there['by_agent']}, the first in the list. Look whether they should be there.",
+                 f"Переміщено агентом: {there['by_agent']}, перші в списку. Глянь, чи мають вони там бути."))
 
 
 def _nothing_chosen() -> str:

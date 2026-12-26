@@ -444,7 +444,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         """What the owner is about to show to agents, for him to look at before he says yes: by ?folder=<name>, or by turning the mode on."""
         pool = request["db"]
         there, me = await sight.opens(pool, request["id"], request.query.get("folder")), await own_id(pool)
-        return web.json_response({"n": there["n"], "chats": [{"id": str(x["id"]), "title": "Збережене" if x["id"] == me else shown(x["title"]) or str(x["id"]),
+        return web.json_response({"n": there["n"], "by_agent": there["by_agent"], "chats": [{"id": str(x["id"]), "title": "Збережене" if x["id"] == me else shown(x["title"]) or str(x["id"]),
                                                               "by_agent": x["by_agent"]} for x in there["chats"]]})
 
     async def put_writes(request: web.Request):
