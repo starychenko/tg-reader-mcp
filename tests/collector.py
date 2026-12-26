@@ -31,7 +31,7 @@ from telethon.sessions import StringSession
 from telethon.tl import functions
 from telethon.tl.functions.messages import GetHistoryRequest
 
-from reader import collect, common, confirm, crypto, digest, internal, journal, notify, permits, recognizer, schema, settings, writes
+from reader import collect, common, confirm, crypto, digest, internal, journal, notify, permits, recognizer, schema, settings, sight, writes
 from reader.config import SERVICE_CHATS, cfg
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -178,7 +178,7 @@ class Telegram(collect.ReadOnlyClient):
         rows = [T.Dialog(**{"peer": utils.get_peer(c), "top_message": max([m.id for m in self.chats.get(c, [])] or [0]), "read_inbox_max_id": 0,
                             "read_outbox_max_id": 0, "unread_count": 0, "unread_mentions_count": 0, "unread_reactions_count": 0,
                             "unread_poll_votes_count": 0, "notify_settings": T.PeerNotifySettings(mute_until=self.mute),
-                            **self.unread.get(c, {})}) for c in chats]
+                            **copy.deepcopy(self.unread.get(c, {}))}) for c in chats]
         return self._answer(cls, [max(self.chats[c], key=lambda m: m.id) for c in chats if self.chats.get(c)], dialogs=rows, **more)
 
     def messages_GetDialogsRequest(self, r):
@@ -344,7 +344,8 @@ async def fresh(*saved: int):
     cfg.media_max_mb, cfg.media_max_gb, cfg.poll_sec = 50, 30, 60
     settings.DEFAULTS |= {k: getattr(cfg, k) for k in settings.DEFAULTS}   # poll_loop loads the settings on every pass
     await DB.execute("TRUNCATE messages, chats, chat_rules, dialogs, people, state, settings, purge_requests, activity, items, audit, "
-                     "recognition, recognition_usage, doc_files, doc_rows, alerts_sent, closed_chats, requests, owner_settings, direct_chats")
+                     "recognition, recognition_usage, doc_files, doc_rows, alerts_sent, closed_chats, requests, owner_settings, direct_chats, "
+                     "chosen_only, chosen_chats, chosen_folders")
     tg = Telegram()
     col = collect.Collector(DB, tg, ME)
     col.register()
@@ -374,6 +375,23 @@ class Enough(BaseException):
     """Ends an endless loop from inside its sleep."""
 
 
+@contextlib.contextmanager
+def asleep(sleep):
+    """Every pause of the collector is sleep(), also the one between two passes, which a change of the folders ends."""
+    real = asyncio.sleep
+
+    async def wait_for(what, sec):
+        waiter = asyncio.ensure_future(what)
+        await real(0)
+        if waiter.done():
+            return waiter.result()
+        waiter.cancel()
+        await sleep(sec)
+        raise TimeoutError
+    with patch.object(asyncio, "sleep", sleep), patch.object(asyncio, "wait_for", wait_for):
+        yield
+
+
 async def until_sleep(loop, times: int = 1) -> list[float]:
     """Run a loop of the collector up to its times-th long pause; returns the pauses. The short ones pass at once."""
     real, pauses = asyncio.sleep, []
@@ -384,7 +402,7 @@ async def until_sleep(loop, times: int = 1) -> list[float]:
             if len(pauses) == times:
                 raise Enough
         await real(0)
-    with patch.object(asyncio, "sleep", sleep):
+    with asleep(sleep):
         try:
             await loop
         except Enough:
@@ -888,7 +906,7 @@ async def heartbeat() -> None:
             await DB.execute("UPDATE state SET updated_at = updated_at - make_interval(secs => $1) WHERE key = 'heartbeat'", sec)
             if len(pauses) == 20:
                 raise Enough
-    with patch.object(asyncio, "sleep", sleep):
+    with asleep(sleep):
         try:
             await col.poll_loop()
         except Enough:
@@ -1401,8 +1419,9 @@ async def telegram_away() -> None:
 
 async def asked_in_the_pause() -> None:
     """The owner allows 15 minutes between two passes, and the panel promises him a few minutes for a chat turned off: what
-    he asks for ends the pause. One pass for it: a request to delete stays for a while after it is done."""
-    _, col = await fresh(TEAM)
+    he asks for ends the pause, and a folder he changes in Telegram ends it at once: what agents see may go by it. One pass for
+    it: a request to delete stays for a while after it is done."""
+    tg, col = await fresh(TEAM)
 
     async def pause(ask_at: int | None = None) -> list[float]:
         real, slept = asyncio.sleep, []
@@ -1412,7 +1431,7 @@ async def asked_in_the_pause() -> None:
             if len(slept) == ask_at:
                 await DB.execute("SELECT request_rules_refresh()")
             await real(0)
-        with patch.object(asyncio, "sleep", sleep):
+        with asleep(sleep):
             await col.pause(900)
         return slept
     assert await pause() == [60] * 15
@@ -1422,6 +1441,15 @@ async def asked_in_the_pause() -> None:
     await common.set_state(DB, "rules_changed", "")
     await DB.execute("INSERT INTO purge_requests (chat_id) VALUES ($1)", OLENA)
     assert await pause() == [60] * 15
+    waiting = asyncio.create_task(col.pause(900))
+    await asyncio.sleep(0.05)
+    assert not waiting.done()
+    await tg.raw(T.UpdateDialogFilter(id=2))
+    await asyncio.wait_for(waiting, 5)
+    assert await pause() == []
+    lists = tg.asked.count("messages.GetDialogsRequest")
+    await until_sleep(col.poll_loop())
+    assert tg.asked.count("messages.GetDialogsRequest") == lists + 1 and await pause() == [60] * 15   # looked at once
 
 
 async def new_chat_hiccup() -> None:
@@ -2287,7 +2315,7 @@ async def second_account() -> None:
 
 async def process(tg: Telegram, serve=None, session=("session", False)) -> tuple[list, list[float]]:
     """run_collector(2) to its end: what the internal API was given, and the long pauses, which pass at once."""
-    real, pauses, served, before = asyncio.sleep, [], [], asyncio.all_tasks()
+    real, wait_for, pauses, served, before = asyncio.sleep, asyncio.wait_for, [], [], asyncio.all_tasks()
     media_dir, tg.gone = cfg.media_dir, False
 
     async def sleep(sec, *_):
@@ -2305,10 +2333,10 @@ async def process(tg: Telegram, serve=None, session=("session", False)) -> tuple
     async def disconnect():
         tg.gone = True
     tg.disconnect = disconnect
-    with (patch.object(asyncio, "sleep", sleep), patch.object(collect, "make_client", lambda _session: tg),
+    with (asleep(sleep), patch.object(collect, "make_client", lambda _session: tg),
           patch.object(collect.sessions, "open_session", open_session), patch.object(internal, "serve_internal", internal_api)):
         try:
-            await asyncio.wait_for(collect.run_collector(2), 20)
+            await wait_for(collect.run_collector(2), 20)
         except SystemExit as e:
             assert e.code == 1
         else:
@@ -2765,6 +2793,127 @@ async def public_search() -> None:
         tg.fail = lambda name, r: errors.ChannelPrivateError(r) if name == "messages.GetHistoryRequest" else None
         assert (await chats())[EMPTY]["unseen"] is True
         assert not tg.wrote
+
+
+async def chosen_live() -> None:
+    """The owner lets agents see only chosen chats: of the others nothing is given or asked for, whatever comes to the internal API. What the
+    collector takes for hidden and what the views of the archive leave out are the same chats."""
+    tg, col = await fresh()
+    title = T.TextWithEntities
+    tg.dialogs, away = [ME, OLENA, TEAM, OTHER, GROUP], timedelta(hours=1)
+    tg.filters = [T.DialogFilter(id=2, title=title("Робота", []), pinned_peers=[], include_peers=[peer(OTHER)], exclude_peers=[])]
+    tg.entities[OTHER].username, tg.entities[OLENA].username = "sklad", "olena"
+    who = {"sklad": OTHER, "olena": OLENA}
+    tg.contacts_ResolveUsernameRequest = lambda r: T.contacts.ResolvedPeer(
+        peer=utils.get_peer(who[r.username]), users=[tg.entities[OLENA]], chats=[tg.entities[OTHER]])
+    tg.chats = {c: [message(c, i + n, f"звіт {n} {c}", days=d, media=doc(9) if n else None) for n in (0, 1)]
+                for c, i, d in ((ME, 10, 5), (OLENA, 20, 0), (TEAM, 30, 1), (OTHER, 40, 2), (GROUP, 50, 0))}
+    tg.unread = {c: {"unread_count": n, "read_inbox_max_id": 1} for c, n in ((OLENA, 2), (TEAM, 2), (OTHER, 2), (GROUP, 2))}
+    await col.sync_dialogs()
+    sent = []
+
+    def heard(name, r):
+        if p := getattr(r, "peer", None) or getattr(r, "channel", None):
+            sent.append(utils.get_peer_id(p))
+    tg.fail = heard
+
+    async def agree(*seen: int) -> None:
+        """The one who talks with Telegram and the views of the archive."""
+        s = await col.sight()
+        assert {c for c in tg.dialogs if s.sees(c)} == {r["id"] for r in await DB.fetch("SELECT id FROM v_dialogs")} == set(seen), (s, seen)
+    await agree(*tg.dialogs)
+    await sight.folder(DB, "робота", True)
+    await sight.choose(DB, [TEAM], "Команда", True)
+    await agree(*tg.dialogs)   # chosen, while the mode is off: nothing changes
+    await sight.only(DB, True)
+    await agree(TEAM, OTHER)
+    async with served(col) as ask:
+        async def found(**body) -> tuple[list[int], int]:
+            r = await ask("/search", query="звіт", **body)
+            assert r.status_code == 200, r.text
+            return [m["msg_id"] for m in r.json()["messages"]], r.json().get("left")
+        for chat in (OLENA, str(OLENA), "@olena", GROUP, ME):
+            for path in ("/history", "/search", "/message", "/media", "/topics", "/unread"):
+                sent.clear()
+                r = await ask(path, chat=chat, query="звіт", msg_id=20)
+                assert r.status_code == 403 and "вибрані чати" in r.json()["error"] and not sent, (path, chat, r.text, sent)
+        assert (await ask("/history", chat="@sklad")).status_code == (await ask("/history", chat=TEAM)).status_code == 200
+        # everywhere: one chosen chat after another, the others are not even asked for
+        sent.clear()
+        tg.asked.clear()
+        assert await found() == ([31, 30, 41, 40], 0) and set(sent) == {TEAM, OTHER} and "messages.SearchGlobalRequest" not in tg.asked, (sent, tg.asked)
+        assert await found(media="file") == ([31, 41], 0) and await found(limit=1) == ([31], 0)
+        assert await found(since=(NOW - timedelta(days=1) - away).isoformat()) == ([31, 30], 0)
+        assert await found(until=(NOW - timedelta(days=1) - away).isoformat()) == ([41, 40], 0)
+        with patch.object(internal, "IN_TURN", 1):
+            assert await found() == ([31, 30], 1)   # the one with the latest messages; that there is another is said
+        for error, status in ((errors.ChannelPrivateError(None), 200), (errors.FloodWaitError(None, 300), None)):
+            tg.fail = lambda name, r, error=error: error if name == "messages.SearchRequest" and utils.get_peer_id(r.peer) == TEAM else None
+            if status:
+                assert await found() == ([41, 40], 1), "one of them does not cost the answer"
+            else:
+                assert (await ask("/search", query="звіт")).status_code != 200
+        tg.fail = heard
+        # unread: what is hidden is not counted either
+        r = (await ask("/unread")).json()
+        assert {c["chat_id"] for c in r["chats"]} == {TEAM, OTHER} and not r["rest"]["chats"] and not r["muted"]["chats"] and not r["marked"], r
+        # all of Telegram is not searched
+        sent.clear()
+        tg.asked.clear()
+        for what in ("chats", "posts", "similar"):
+            r = await ask("/public", what=what, query="@sklad", limit=10)
+            assert r.status_code == 403 and "вибрані чати" in r.json()["error"] and not tg.asked, r.text
+        # hidden while Telegram answers: not given. The owner shows one more: nothing to be afraid of
+        real = Telegram.__call__
+        for before, change, status in ((None, lambda: sight.choose(DB, [TEAM], "", False), 409), (None, lambda: sight.folder(DB, "РОБОТА", False), 409),
+                                       (lambda: sight.only(DB, False), lambda: sight.only(DB, True), 409), (None, lambda: sight.choose(DB, [GROUP], "", True), 200),
+                                       (None, lambda: sight.only(DB, False), 200)):
+            await sight.only(DB, True)
+            await sight.choose(DB, [TEAM], "", True)
+            await sight.folder(DB, "Робота", True)
+            if before:
+                await before()
+
+            async def changing(self, request, *a, **k):
+                await change()
+                return await real(self, request, *a, **k)
+            with patch.object(Telegram, "__call__", changing):
+                r = await ask("/history", chat=TEAM)
+            assert r.status_code == status and (status == 200 or "звіт" not in r.text), r.text
+        await sight.only(DB, True)
+        await sight.choose(DB, [GROUP], "", False)
+        # when it cannot be read what is chosen, nothing is given
+        await DB.execute("ALTER TABLE chosen_only RENAME TO chosen_away")
+        r = await ask("/history", chat=TEAM)
+        assert r.status_code == 502 and "звіт" not in r.text, r.text
+        await DB.execute("ALTER TABLE chosen_away RENAME TO chosen_only")
+
+    # the owner takes a chat out of the folder in Telegram: a pass over many chats is not waited for, the next one looks at the folders first
+    await agree(TEAM, OTHER)
+    tg.filters[0].include_peers = [peer(GROUP)]
+    await tg.raw(T.UpdateDialogFilter(id=2, filter=tg.filters[0]))
+    col.peers = {TEAM: peer(TEAM)}
+    tg.asked.clear()
+    assert await col.poll_chats() is False and "messages.GetHistoryRequest" not in tg.asked, tg.asked
+    await DB.execute("INSERT INTO chat_rules (chat_id, mode) VALUES ($1, 'include')", OLENA)
+    await until_sleep(col.poll_loop())
+    await agree(TEAM, GROUP)
+    # it is about what agents see: a hidden chat is saved as before, for the owner's digest and alerts
+    assert set(col.peers) == {OLENA} and await row(OLENA, 20) and not await DB.fetch("SELECT id FROM open_chats")
+    # closed is above it; a group and what it became are one chat; Telegram's own chat is never seen
+    await DB.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", TEAM)
+    await agree(GROUP)
+    assert "закрив" in (await col.sight()).why(TEAM)
+    await DB.execute("DELETE FROM closed_chats")
+    await DB.execute("INSERT INTO state (key, value) VALUES ($1, $2)", f"migrated:{GROUP}", str(OTHER))
+    await agree(TEAM, GROUP, OTHER)
+    await DB.execute("DELETE FROM state WHERE key LIKE 'migrated:%'")
+    await sight.choose(DB, [777000], "", True)
+    assert "службові" in (await col.sight()).why(777000)
+    await sight.folder(DB, "робота", False)
+    await agree(TEAM)
+    await sight.only(DB, False)
+    await agree(*tg.dialogs)
 
 
 async def media_search() -> None:
@@ -3334,6 +3483,77 @@ async def write_refused() -> None:
     await w.answer()
     assert (await ended(n))[0] == "done", await ended(n)
     assert await w.undo(await DB.fetchval("SELECT min(id) FROM audit"), owner=True)
+
+
+async def chosen_writes() -> None:
+    """Nothing is written where agents do not look, whatever was allowed or confirmed before, and an agent does not bring a chat into a folder
+    that the owner has chosen. His own click in the panel goes everywhere but into what is closed."""
+    tg, col, w = await written(OLENA, TEAM, OTHER)
+    title = T.TextWithEntities
+    tg.filters = [T.DialogFilter(id=2, title=title("Робота", []), pinned_peers=[], include_peers=[peer(OTHER)], exclude_peers=[]),
+                  T.DialogFilter(id=3, title=title("Дім", []), pinned_peers=[], include_peers=[peer(OTHER)], exclude_peers=[])]
+    await permits.allow(DB, OLENA, "", True)
+    made = [await w.act(b) for b in ({"action": "archive", "chat": OLENA}, {"action": "send", "chat": OLENA, "text": "раніше"},
+                                     {"action": "forward", "chat": OLENA, "msg_id": 5})]
+    notes = len(tg.chats[ME])
+    await sight.choose(DB, [TEAM], "", True)
+    await sight.only(DB, True)
+    had = len(tg.wrote)
+    for body in ({"action": "draft", "text": "x"}, {"action": "unarchive"}, {"action": "mute"}, {"action": "add_to_folder", "folder": "Дім"},
+                 {"action": "forward", "msg_id": 5}, {"action": "send", "text": "x"}, {"action": "react", "msg_id": 5, "text": "👍"}, {"action": "read"}):
+        await refused(w.act(body | {"chat": OLENA}), "вибрані чати")
+    await refused(w.act({"action": "forward", "chat": TEAM, "msg_id": 6, "to": OLENA}), "вибрані чати")
+    # what was done there before has no number for the agent, a copy in Saved Messages as well
+    for r in made:
+        assert await refused(w.undo(r["change"]), "немає") == (await refused(w.undo(999999), "немає")).replace("999999", str(r["change"]))
+    # confirmed before the chat was hidden: the owner sees why it was not done
+    for kind, chat, more in (("send", OLENA, {"text": "x"}), ("forward", TEAM, {"msg_id": 5, "from_chat": OLENA})):
+        n = await approved(tg, kind, chat, **more)
+        await w.answer()
+        assert (await ended(n))[0] == "failed" and "вибрані чати" in (await ended(n))[1], await ended(n)
+    assert len(tg.wrote) == had
+    # a note goes to Saved Messages, which the agent does not see, and is taken back by it
+    note = await w.act({"action": "note", "text": "купити каву"})
+    assert len(tg.chats[ME]) == notes + 1 and await w.undo(note["change"]) and len(tg.chats[ME]) == notes
+    # what folders there are is not told
+    assert "Дім" not in await refused(w.act({"action": "add_to_folder", "chat": TEAM, "folder": "Нема"}), "немає")
+    # the owner's own click
+    assert await w.undo(made[0]["change"], owner=True) and not (await col.dialogs_of([peer(OLENA)]))[0].archived
+    await DB.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", OLENA)
+    await refused(w.undo(made[1]["change"], owner=True), "закрив")
+    await DB.execute("DELETE FROM closed_chats")
+
+    # into a chosen folder: not by its list, not by taking back, not by the sound or the archive when the folder leaves those out
+    await sight.folder(DB, "робота", True)
+
+    async def inside(name: str) -> set[int]:
+        await col.sync_dialogs()
+        return {r["id"] for r in await DB.fetch("SELECT id, folders FROM dialogs") if name in r["folders"]}
+    for on in (True, False):   # with the mode off as well: it may be turned on tomorrow
+        await sight.only(DB, on)
+        await refused(w.act({"action": "add_to_folder", "chat": TEAM, "folder": " робота "}), "лише він")
+    other = await w.act({"action": "add_to_folder", "chat": TEAM, "folder": "Дім"})
+    assert await inside("Дім") == {TEAM, OTHER} and await w.undo(other["change"]) and await inside("Робота") == {OTHER}
+    tg.filters[0].include_peers = [peer(OTHER), peer(TEAM)]
+    out = await w.act({"action": "remove_from_folder", "chat": TEAM, "folder": "Робота"})
+    assert await inside("Робота") == {OTHER}
+    await refused(w.undo(out["change"]), "лише він")
+    assert await inside("Робота") == {OTHER} and await w.undo(out["change"], owner=True) and await inside("Робота") == {OTHER, TEAM}
+    tg.filters[1].title = title("Робота", [])   # two folders may have one name: both are chosen by it
+    for flag, off, on, state in (("exclude_muted", {"action": "mute"}, {"action": "unmute"}, "muted"), ("exclude_archived", {"action": "archive"}, {"action": "unarchive"}, "archived")):
+        tg.filters[0] = T.DialogFilter(id=2, title=title("Робота", []), pinned_peers=[], include_peers=[], exclude_peers=[], groups=True, **{flag: True})
+        assert TEAM in await inside("Робота")
+        r = await w.act(off | {"chat": TEAM})
+        assert TEAM not in await inside("Робота")
+        await refused(w.act(on | {"chat": TEAM}), "лише він")
+        await refused(w.undo(r["change"]), "лише він")
+        if state == "muted":   # for a while: the sound would come back by itself
+            await refused(w.act(off | {"chat": TEAM, "hours": 1}), "лише він")
+        assert TEAM not in await inside("Робота") and await w.undo(r["change"], owner=True) and TEAM in await inside("Робота")
+        await sight.folder(DB, "Робота", False)   # not a chosen one: as always
+        r = await w.act(off | {"chat": TEAM})
+        assert (await w.act(on | {"chat": TEAM}))["change"] and TEAM in await inside("Робота")
+        await sight.folder(DB, "Робота", True)
 
 
 async def approved(tg, kind: str, chat: int | None = None, ago: int = 0, **payload) -> int:
@@ -4077,8 +4297,8 @@ CHECKS = (which_chats, closed_chats, closed_group_grew, reading, quiet_chats, to
           silence, silence_cut_short, silence_short_chat, silence_all_gone, silence_many_gone, silence_meanwhile,
           silence_busy_chat, file_trouble, seen_once, limits_raised, stored_while_cleaning, changed_while_downloading, downloaded_and_changed_at_once, full_disk, asked_once, flood, unreadable_chats, unreadable_again, database_away, telegram_away,
           new_chat_hiccup, asked_in_the_pause, list_refused, lost_login, account_process, foreign_session, login_gone, without_login, busy_start,
-          whose_log, login_folder, live_reads, public_search, media_search, one_topic, unread_everywhere,
-          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_refused, write_confirmed, write_as_shown, write_broken_off,
+          whose_log, login_folder, live_reads, public_search, chosen_live, media_search, one_topic, unread_everywhere,
+          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
           write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_forgotten, write_asked)
 
 

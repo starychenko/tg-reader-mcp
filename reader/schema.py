@@ -59,10 +59,24 @@ def agent_path(account_id: int, user_id: int) -> str:
     return f"{schema_name('user', user_id)}, {schema_name('account', account_id)}, public"
 
 
+def visible(chat: str, account: str = "", at: str = "") -> str:
+    """SQL: agents may see this chat, the only place that says so. account: the column that tells whose chat it is, where the rows are
+    the user's: a private chat has the same id in two accounts; NULL is the first one, from before there were several (scope.FIRST_ACCOUNT).
+    at: where the tables are, with the dot. Arrays, not joins, as the views of schema/account.sql say; a parameter is $1::bigint."""
+    chosen = (f"(coalesce({account}, 1), {chat}) IN (SELECT acc, id FROM {at}chosen_now)" if account
+              else f"{chat} = ANY (ARRAY(SELECT id FROM {at}chosen_now))")
+    return (f"({chat} NOT IN ({SERVICE}) AND {chat} <> ALL (ARRAY(SELECT chat_id FROM {at}closed_chats)) "
+            f"AND (NOT EXISTS (SELECT 1 FROM {at}chosen_only) OR {chosen}))")
+
+
+def placed(sql: str, spoken=str) -> str:
+    """The mark {visible:<column>[,<account>]} of a template. spoken: into the SQL of the light edition."""
+    return re.sub(r"\{visible:([\w.]+)(?:,([\w.]+))?\}", lambda m: spoken(visible(m[1], m[2] or "")), sql)
+
+
 def template(name: str, usr: str, acc: str | None = None) -> str:
     """Only the markers are replaced: the SQL has braces of its own ('{}' defaults, jsonb paths)."""
-    sql = (DIR / name).read_text(encoding="utf-8").replace("{usr}", checked(usr))
-    sql = sql.replace("{service}", SERVICE)
+    sql = placed((DIR / name).read_text(encoding="utf-8").replace("{usr}", checked(usr)))
     return sql.replace("{acc}", checked(acc)) if acc else sql
 
 
@@ -170,10 +184,16 @@ async def apply_user_views(con: asyncpg.Connection, user_id: int) -> None:
         f"WHERE d.username IS NOT NULL AND lower(k.username) = lower(d.username) HAVING count(DISTINCT k.id) = 1) p "
         f"ON NOT EXISTS (SELECT 1 FROM {usr}.directory o WHERE o.person_id = p.id)")
     views["v_decisions"] = (f"SELECT id, decided_on, topic, text, who, chat_id, msg_id, status, note, created_at, "
-                            f"account_id FROM {usr}.decisions WHERE chat_id IS NULL OR chat_id NOT IN ({SERVICE}) "
-                            f"AND chat_id <> ALL (ARRAY(SELECT chat_id FROM {usr}.closed_chats))")
-    views["v_tool_calls"] = f"SELECT id, at, tool, args, ms, chars, head, tail, error FROM {usr}.tool_calls"
-    await con.execute("DROP VIEW IF EXISTS " + ", ".join(f"{usr}.{v}" for v in (*SHARED_VIEWS, *USER_VIEWS)))
+                            f"account_id FROM {usr}.decisions WHERE chat_id IS NULL OR " + visible("chat_id", "account_id", usr + "."))
+    # the log keeps what was asked before the mode was on, chats by name too, and does not know which chat it was
+    said = {c: f"CASE WHEN NOT EXISTS (SELECT 1 FROM {usr}.chosen_only) THEN {c} END AS {c}" for c in ("args", "head", "tail", "error")}
+    views["v_tool_calls"] = "SELECT id, at, tool, {args}, ms, chars, {head}, {tail}, {error} FROM ".format(**said) + f"{usr}.tool_calls"
+    chosen = " UNION ALL ".join(f"SELECT acc, id FROM {acc}.chosen_now {on.format(i)}" for i, acc in accs) \
+        or "SELECT 0 AS acc, 0::bigint AS id WHERE false"
+    await con.execute("DROP VIEW IF EXISTS " + ", ".join(f"{usr}.{v}" for v in (*SHARED_VIEWS, *USER_VIEWS, "chosen_now")))
+    # not one of the views of the agent: only visible() reads it. acc, not account_id: that one would hide the caller's own column
+    await con.execute(f"CREATE VIEW {usr}.chosen_now WITH (security_barrier) AS {chosen}")
+    await con.execute(f"GRANT SELECT ON {usr}.chosen_now TO mcp_app, admin_app")
     for v, query in views.items():
         await con.execute(f"CREATE VIEW {usr}.{v} WITH (security_barrier) AS {query}")
     await con.execute(f"GRANT SELECT ON {', '.join(f'{usr}.{v}' for v in views)} TO agent_ro")

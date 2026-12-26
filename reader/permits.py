@@ -5,6 +5,7 @@ moment of every act, never from memory: what he takes back is taken back at once
 import re
 import unicodedata
 
+from . import schema
 from .config import WRITES, cfg
 from .lang import ALLOWING, tr
 
@@ -83,9 +84,9 @@ def message(value) -> str:
 
 
 async def direct(con, chat_id: int) -> bool:
-    """Whether agents write there at once. A chat closed since it was allowed is none of them; opened again, it is off the list (chats.reopen)."""
-    return bool(await con.fetchval("SELECT 1 FROM direct_chats WHERE chat_id = $1 AND NOT EXISTS "
-                                   "(SELECT 1 FROM closed_chats c WHERE c.chat_id = direct_chats.chat_id)", chat_id))
+    """Whether agents write there at once. A chat hidden since it was allowed is none of them. Whatever the owner himself has hidden or shows
+    again is off the list (chats.reopen, sight.py); one that has left a chosen folder in Telegram is on it again when it is back."""
+    return bool(await con.fetchval(f"SELECT 1 FROM direct_chats WHERE chat_id = $1 AND {schema.visible('chat_id')}", chat_id))
 
 
 async def allow(con, chat_id: int, title: str, on: bool) -> bool:

@@ -4,7 +4,7 @@
 One per account, on the account's own port. Listens on the stack's internal network only, behind a shared token;
 the caller also names the user and the account it means, so a wrong port cannot hand out another's chats.
 Every call goes through the same ReadOnlyClient. Endpoints search, read and download; /act alone changes something, and only what
-the owner allows (writes.py). Chats closed to the agent are refused here too, whatever the MCP server asks for.
+the owner allows (writes.py). Chats hidden from the agent are refused here too, whatever the MCP server asks for.
 """
 import asyncio
 import hmac
@@ -24,9 +24,11 @@ from telethon.tl.types import (
 )
 
 from . import content
-from .collect import FLOOD, LOST, Collector, NotYet, chat_kind, flood_wait, for_agent, forward_name, media_info, person_name, reply_fields
+from .collect import FLOOD, LOST, Collector, NotYet, away, chat_kind, flood_wait, for_agent, forward_name, media_info, person_name, reply_fields
 from .config import cfg, internal_port
 from .lang import tr
+from .schema import visible
+from .scope import NO_SEARCH
 from .writes import Writer, line_of, mark_of, open_peer
 
 log = logging.getLogger("internal")
@@ -34,6 +36,7 @@ MAX_LIMIT = 200
 LOOK_THROUGH = 1000   # matches of one search in a topic: a page of a hundred takes a request
 NAMES_TTL = 300       # seconds the names of the topics of a forum are kept
 NEWEST = 300          # dialogs looked at for unread messages, three requests
+IN_TURN = 20          # chosen chats searched for one question, one after another
 LAST = 20             # posts of a chat found in Telegram that are counted, to tell a living one
 LOOK_BACK = 50        # and what is looked at for them: people who come, pinned messages and the like are not posts
 FOUND_TTL = 600       # seconds that is kept: the next query, in other words, finds much the same chats
@@ -110,10 +113,10 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
                                                   "акаунт не цього користувача")}, status=403)
         for_agent.set(True)
         try:
-            before = await col.closed()
+            before = await col.sight()
             answer = await handler(request)
-            # Telegram may take a minute to answer, and a chat closed meanwhile must not be in it
-            if answer.status == 200 and request.path != "/act" and await col.closed() - before:
+            # Telegram may take a minute to answer, and a chat hidden meanwhile must not be in it
+            if answer.status == 200 and request.path != "/act" and (await col.sight()).narrower(before):
                 return web.json_response({"error": tr("the owner has just closed a chat to the agent, repeat the request",
                                                       "власник щойно закрив чат для агента, повтори запит")}, status=409)
             return answer
@@ -134,7 +137,7 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
         """since (inclusive) and until (exclusive), ISO strings from the MCP side."""
         return tuple(datetime.fromisoformat(b[k]) if b.get(k) else None for k in ("since", "until"))
 
-    async def collect(it, since, chat_id=None, limit: int = MAX_LIMIT, hidden=frozenset(), until=None) -> list[dict]:
+    async def collect(it, since, chat_id=None, limit: int = MAX_LIMIT, seen=None, until=None) -> list[dict]:
         """Newest first; stops at the first message older than since, or when there are limit of them: the MCP offers the
         next page only after a full one, so what is left out here must not make a page shorter. until: when there is nothing before
         it, a search without words gives what came after."""
@@ -142,7 +145,7 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
         async for m in it:
             if since and m.date < since:
                 break
-            if m.chat_id in hidden or until and m.date >= until:
+            if seen and not seen.sees(m.chat_id) or until and m.date >= until:
                 continue
             out.append(msg_dict(m, chat_id, me_id=me_id))
             if len(out) == limit:
@@ -215,6 +218,22 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
                 return {"messages": msgs, "stopped_at": m.id}
         return {"messages": msgs}
 
+    async def search_chosen(limit: int, since, until, **what) -> dict:
+        """In the chosen chats alone, those with the latest messages first: a search everywhere would ask for the others too. left: how
+        many were not looked in."""
+        chats = [r["id"] for r in await col.pool.fetch(f"SELECT id FROM dialogs WHERE {visible('id')} ORDER BY last_date DESC NULLS LAST, id")]
+        msgs, left = [], len(chats[IN_TURN:])
+        for chat_id in chats[:IN_TURN]:
+            try:
+                msgs += await collect(col.client.iter_messages(await peer_for(chat_id), limit=limit, offset_date=until, **what), since, chat_id, until=until)
+            except Exception as e:  # noqa: BLE001 - one chat does not cost the answer
+                if isinstance(e, (*LOST, *FLOOD, NotYet)) or away(e):
+                    raise
+                log.warning("search in a chosen chat: %r", e)
+                left += 1
+        msgs.sort(key=lambda m: m["date"], reverse=True)
+        return {"messages": msgs[:limit], "left": left}
+
     async def topics(request):
         b = await request.json()
         peer = await peer_for(b["chat"])
@@ -237,9 +256,12 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
             msgs = await collect(col.client.iter_messages(peer, search=q, filter=kind, limit=limit, **kw), since, chat_id, until=kw.get("offset_date"))
         else:
             await col.dialog()
+            if (seen := await col.sight()).chosen is not None:
+                res = await search_chosen(limit, since, until, search=q, filter=kind)
+                return web.json_response(res | {"messages": await with_topics(res["messages"])})
             # no limit for Telethon; without wait_time=0 it would then pause for a second before every request
             found = col.client.iter_messages(None, search=q, filter=kind, limit=None, offset_date=until, wait_time=0)
-            msgs = await collect(found, since, limit=limit, hidden=await col.closed())
+            msgs = await collect(found, since, limit=limit, seen=seen)
         return web.json_response({"messages": await with_topics(msgs)})
 
     async def history(request):
@@ -296,10 +318,10 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
 
     async def chats_found(q: str, limit: int, kind: str | None) -> dict:
         r = await col.client(contacts.SearchRequest(q, 50, broadcasts=kind == "channel" or None, bots=kind == "bot" or None))
-        have, mine, closed = {utils.get_peer_id(e): e for e in (*r.users, *r.chats)}, {utils.get_peer_id(p) for p in r.my_results}, await col.closed()
+        have, mine, seen = {utils.get_peer_id(e): e for e in (*r.users, *r.chats)}, {utils.get_peer_id(p) for p in r.my_results}, await col.sight()
         # those of the owner come last: he knows them
         order = dict.fromkeys([*(utils.get_peer_id(p) for p in r.results), *mine])
-        found = [have[i] for i in order if i in have and i not in closed and chat_kind(have[i]) in KINDS[kind]]
+        found = [have[i] for i in order if i in have and seen.sees(i) and chat_kind(have[i]) in KINDS[kind]]
         return {"chats": await all_told(found[:limit], mine), "more": len(found[limit:])}
 
     async def chats_like(chat, limit: int, _kind) -> dict:
@@ -308,8 +330,8 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
         if chat_kind(channel) != "channel":
             raise Cannot(tr("similar ones are only for a channel, not for a group, a bot or a person", "схожі є лише для каналу, не для групи, бота чи людини"), 400)
         r = await col.client(channels.GetChannelRecommendationsRequest(channel=utils.get_input_channel(channel)))
-        closed = await col.closed()
-        found = [c for c in r.chats if utils.get_peer_id(c) not in closed]
+        seen = await col.sight()
+        found = [c for c in r.chats if seen.sees(utils.get_peer_id(c))]
         # without Premium Telegram names a few and says how many there are
         return {"chats": await all_told(found[:limit]), "more": len(found[limit:]), "unnamed": max(getattr(r, "count", 0) - len(r.chats), 0)}
 
@@ -325,9 +347,9 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
                                 "chats by name, or for a #hashtag", f"безкоштовні пошуки в дописах вичерпано ({free.total_daily} на добу), наступний: {when}. "
                                 "Платного пошуку тут немає. Шукай чати за назвою або за #хештегом"), 402)
         r = await col.client(channels.SearchPostsRequest(0, InputPeerEmpty(), 0, limit, hashtag=tag, query=None if tag else q))
-        people, closed, out = {utils.get_peer_id(e): e for e in (*r.users, *r.chats)}, await col.closed(), []
+        people, seen, out = {utils.get_peer_id(e): e for e in (*r.users, *r.chats)}, await col.sight(), []
         for m in r.messages:
-            if isinstance(m, MessageEmpty) or m.chat_id in closed:
+            if isinstance(m, MessageEmpty) or not seen.sees(m.chat_id):
                 continue
             m._finish_init(col.client, people, None)
             chat = people.get(m.chat_id)
@@ -338,6 +360,8 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
         """What there is in all of Telegram, the owner's chats or not."""
         b = await request.json()
         find = {"chats": chats_found, "similar": chats_like, "posts": posts_found}[b["what"]]
+        if (await col.sight()).chosen is not None:
+            raise PermissionError(NO_SEARCH)
         await col.dialog()   # as in search(): among what is found there may be a chat closed under its old number
         try:
             return web.json_response(await find(b["query"], min(int(b.get("limit", 10)), 50), b.get("kind")))
@@ -366,8 +390,8 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
         since = min((d.date for d in found if d.date and not d.pinned), default=datetime.now(timezone.utc))
         older = [r["id"] for r in await col.pool.fetch("SELECT id FROM dialogs WHERE unread > 0 AND kind <> 'other' AND NOT id = ANY($1::bigint[])",
                                                        [d.id for d in found])]
-        closed = await col.closed()
-        older = [c for c in older if c not in closed]
+        seen = await col.sight()
+        older = [c for c in older if seen.sees(c)]
         known = await col.dialogs_of([p for c in older if (p := col.all_peers.get(c)) is not None])
         return found + known, None if col.dialogs_at > since and len(known) == len(older) else since
 
@@ -421,8 +445,8 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
         else:
             await col.dialog()
             found, since = await latest()
-        closed = await col.closed()
-        found = [d for d in found if d.id not in closed and not isinstance(d.entity, (ChannelForbidden, ChatForbidden))
+        seen = await col.sight()
+        found = [d for d in found if seen.sees(d.id) and not isinstance(d.entity, (ChannelForbidden, ChatForbidden))
                  and not getattr(d.entity, "left", False) and not getattr(d.entity, "migrated_to", None)]
         if one is not None and not found:
             raise ValueError(tr("the account is not in this chat any more, so nothing in it is unread",

@@ -1,6 +1,6 @@
 -- The tables of schema/user.sql and schema/account.sql for the light edition: one user, one account, one SQLite file.
 -- Applied when PRAGMA user_version is lower than VERSION of store.py: raise that with every change here, and write into CHANGES what a file that exists needs. Moments are whole microseconds since 1970 (UTC), days are texts "2026-12-25", lists are JSON;
--- which column holds which is told by its name (reader/lite/db.py). {service} is replaced with Telegram's own chats.
+-- which column holds which is told by its name (reader/lite/db.py). The marks in braces: schema.visible() and CHOSEN of store.py.
 -- What the light edition has no use for is left out: digests, recognition, roles, the settings of the panel.
 
 CREATE TABLE IF NOT EXISTS chats (
@@ -120,6 +120,16 @@ CREATE TABLE IF NOT EXISTS direct_chats (
     title   TEXT NOT NULL DEFAULT '',
     at      INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER))
 );
+CREATE TABLE IF NOT EXISTS chosen_only (one INTEGER PRIMARY KEY DEFAULT 1 CHECK (one = 1));
+CREATE TABLE IF NOT EXISTS chosen_chats (
+    chat_id INTEGER PRIMARY KEY,
+    title   TEXT NOT NULL DEFAULT '',
+    at      INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER))
+);
+CREATE TABLE IF NOT EXISTS chosen_folders (
+    name TEXT PRIMARY KEY,
+    at   INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER))
+);
 CREATE TABLE IF NOT EXISTS purge_requests (
     chat_id  INTEGER PRIMARY KEY,
     asked_at INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER))
@@ -228,16 +238,18 @@ CREATE TABLE IF NOT EXISTS user_settings (key TEXT PRIMARY KEY, value TEXT NOT N
 
 DROP VIEW IF EXISTS v_admin_state;
 CREATE VIEW v_admin_state AS SELECT key, value, updated_at FROM state;
+DROP VIEW IF EXISTS chosen_now;
+CREATE VIEW chosen_now AS {chosen_now};
 DROP VIEW IF EXISTS open_chats;
 CREATE VIEW open_chats AS
     SELECT id, title, kind FROM chats
-    WHERE enabled AND id NOT IN ({service}) AND id NOT IN (SELECT chat_id FROM closed_chats);
+    WHERE enabled AND {visible:id};
 DROP VIEW IF EXISTS v_dialogs;
 CREATE VIEW v_dialogs AS
     SELECT d.id, d.title, d.kind, d.username, d.folders, d.last_date, d.unread, d.archived,
            coalesce(c.enabled, 0) AS saved, r.mode AS rule
     FROM dialogs d LEFT JOIN chats c ON c.id = d.id LEFT JOIN chat_rules r ON r.chat_id = d.id
-    WHERE d.id NOT IN ({service}) AND d.id NOT IN (SELECT chat_id FROM closed_chats);
+    WHERE {visible:d.id};
 DROP VIEW IF EXISTS v_directory;
 CREATE VIEW v_directory AS
     WITH known (directory_id, id) AS (
@@ -250,4 +262,4 @@ CREATE VIEW v_directory AS
 DROP VIEW IF EXISTS v_decisions;
 CREATE VIEW v_decisions AS
     SELECT id, decided_on, topic, text, who, chat_id, msg_id, status, note, created_at, account_id FROM decisions
-    WHERE chat_id IS NULL OR chat_id NOT IN ({service}) AND chat_id NOT IN (SELECT chat_id FROM closed_chats);
+    WHERE chat_id IS NULL OR {visible:chat_id,account_id};

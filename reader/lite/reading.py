@@ -102,7 +102,7 @@ class Reader(Collector):
         """Between two passes over all the chats the history of those that need it is read further, without a pause.
         What an agent or a command has changed waits for seconds, not for the end of it."""
         until, history = time.monotonic() + seconds, self.caught_up
-        while time.monotonic() < until and not await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+        while time.monotonic() < until and not await self.to_look_again():
             if await self.beat():
                 return
             chat_id = next((c for c in await self.unfinished() if c in self.peers and c not in self.failing), None) if history else None

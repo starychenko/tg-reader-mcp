@@ -1480,6 +1480,238 @@ async def closed_chats(pool) -> None:
     await second_account(pool, False)
 
 
+async def chosen_chats(pool) -> None:
+    """The owner lets agents see only what he has chosen: any other chat is nowhere for them, whatever they call, and by the answer it
+    cannot be told from one that does not exist. Turned off, everything is as it was, word for word."""
+    safe, store, ivan, word = -1003333333333, -1004444444444, 7001, "кодсейфа"
+    hidden = rf"Сейф|Іван|ivan_seif|Команда|Файли|{safe}|{ivan}\b|{CHAT}|{FILES}|3333333333"
+
+    async def fill(acc: str) -> None:
+        for chat, title, name in ((safe, "Сейф", "safe"), (store, "Склад", "sklad"), (ivan, "Іван", "ivan_seif")):
+            kind = "supergroup" if chat < 0 else "user"
+            await pool.execute(f"INSERT INTO {acc}.chats (id, title, kind, enabled) VALUES ($1, $2, '{kind}', true)", chat, title)
+            await pool.execute(f"INSERT INTO {acc}.dialogs (id, title, kind, username, last_date) VALUES ($1, $2, '{kind}', $3, now())", chat, title, name)
+            await pool.execute(f"INSERT INTO {acc}.messages (chat_id, msg_id, date, text, mentioned, sender_id, sender_name, media, "
+                               "media_kind, media_status, media_path, media_name) VALUES ($1, 1, now(), $2, true, 11, 'Олена', "
+                               "'файл: код.csv', 'doc', 'stored', 'x', 'код.csv')", chat, f"{word} {title}")
+            await pool.execute(f"INSERT INTO {acc}.doc_files (chat_id, msg_id, source, name, kind, sheets, rows) VALUES "
+                               """($1, 1, 's', $2, 'csv', '[{"name": "a", "rows": 1}]', 1)""", chat, title + ".csv")
+            await pool.execute(f"INSERT INTO {acc}.doc_rows (chat_id, msg_id, sheet, row_num, cells, line) VALUES "
+                               "($1, 1, 0, 1, $2::text[], $3)", chat, [f"{word} {title}"], f"{word} {title}")
+            await pool.execute(f"INSERT INTO {acc}.items (chat_id, msg_id, kind, text) VALUES ($1, 1, 'task', $2)", chat, title)
+            # not parsed yet: how many files are waiting is said as well
+            await pool.execute(f"INSERT INTO {acc}.messages (chat_id, msg_id, date, text, media, media_kind, media_status, media_path, media_name) "
+                               "VALUES ($1, 2, now(), '', 'файл: б.csv', 'doc', 'stored', 'y', 'б.csv')", chat)
+
+    async def nothing(*_, **__):
+        raise AssertionError("asked Telegram")
+    everywhere = {
+        "search_saved": lambda: M.search_saved(word), "latest": lambda: M.search_saved(), "waiting": lambda: M.waiting_for_me(),
+        "search_files": lambda: M.search_files(word), "files": lambda: M.search_files(), "list_chats": lambda: M.list_chats(),
+        "chat_rules": lambda: M.chat_rules(), "decisions": lambda: M.find_decisions("рішення"), "changes": lambda: M.changes(),
+        "status": lambda: M.service_status(),
+        **{v: (lambda v=v: M.sql(f"SELECT * FROM {v} ORDER BY 1, 2")) for v in
+           ("v_messages", "v_chats", "v_dialogs", "v_files", "v_doc_rows", "v_decisions", *(() if cfg.lite else ("v_items",)))}}
+
+    async def answers() -> dict[str, str]:
+        return {name: await call() for name, call in everywhere.items()}
+
+    # every argument of a tool that names a chat. A tool that is not here fails the check: what it says of a chat that is not chosen, and
+    # what it tells by refusing, has to be thought of first
+    named = {(tool, "chat") for tool in (
+        "read_saved", "search_saved", "waiting_for_me", "get_message", "get_attachment", "search_files", "read_live", "search_live", "read_unread",
+        "save_chat", "exclude_chat", "reset_chat", "delete_saved", "close_chat", "remember_decision", "save_draft", "organize_chat", "send_message",
+        "change_message", "forward_message", "mark_read")} | {("forward_message", "to_chat"), ("search_saved", "older_than"), ("search_files", "older_than")}
+    there = {(tool, p) for tool, params in M.PARAMS.items() for p in params if "chat" in p and p != "chats" or p == "older_than"}
+    assert there == named, there ^ named
+    needed = {"get_message": {"msg_id": 1}, "get_attachment": {"msg_id": 1}, "remember_decision": {"text": "x", "topic": "t", "msg_id": 1},
+              "save_draft": {"text": "x"}, "organize_chat": {"action": "archive"}, "send_message": {"text": "x"},
+              "change_message": {"msg_id": 1, "action": "delete"}, "forward_message": {"msg_id": 1}, "search_live": {"query": word}}
+
+    async def refused(*accounts) -> None:
+        """Called by every name a chat may have, and by one of the same sort that no chat has: the answers are the same."""
+        for chat, nobody in ((safe, safe - 5), (str(safe), str(safe - 5)), ("@safe", "@nosuch"), ("@SAFE", "@NOSUCH"), ("Сейф", "Нічий"), ("сей", "ніч"),
+                             ("https://t.me/c/3333333333/1", "https://t.me/c/1111111111/1"), ("https://t.me/safe", "https://t.me/nosuch"), (CHAT, CHAT - 5)):
+            for tool, p in sorted(named):
+                more = needed.get(tool, {}) | ({"chat": store} if p == "to_chat" else {})
+                for account in accounts:
+                    account = account or (None if p == "chat" else 1)   # the others need the account to be named
+                    said = [(await failure(getattr(M, tool)(**more, **{p: f"{x}/1" if p == "older_than" else x}, account=account))).replace(str(x), "?")
+                            for x in (chat, nobody)]
+                    assert said[0] == said[1] and not re.search(hidden, said[0]), (tool, p, chat, said)
+                    if p != "older_than" or str(chat)[0] == "-":
+                        assert ("лише вибрані чати" if str(chat)[0] in "-@" else "не знайдено") in said[0], (tool, p, chat, said[0])
+
+    for t in ("requests", "audit", "owner_settings", "direct_chats", "decisions"):
+        await pool.execute(f"DELETE FROM {t}")
+    M.ROLES.clear()
+    await fill("acc_1")
+    await permits.set_level(pool, "send")
+    for title, chat in (("Сейф", safe), ("Склад", store)):
+        await permits.allow(pool, chat, title, True)   # agents may write there at once
+        await M.remember_decision(f"рішення {title}", topic="коди", chat=chat, msg_id=1)
+        await M.exclude_chat(chat)
+        await M.save_chat(chat)
+        await confirm.ask(pool, "purge", {"chat_id": chat, "title": title, "which": "", "account": "", "n": 1}, account_id=1, chat_id=chat)
+    await M.remember_decision("рішення без чату", topic="коди")
+    await pool.executemany("INSERT INTO state (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", [
+        ("problems", json.dumps([f'Не можу прочитати чат "Сейф" ({safe}): Збій', "Немає місця"])), ("folders", '["Сейфові"]')])
+    before = await answers()
+    assert not [n for n, r in before.items() if not re.search(hidden, r) or "Склад" not in r and n != "status"], before
+    ids = {r["text"]: r["id"] for r in await pool.fetch("SELECT id, text FROM decisions")}
+    changed = [r["id"] for r in await pool.fetch("SELECT id FROM audit WHERE chat_id = $1", safe)]
+    assert len(changed) == 3, changed
+
+    async def told(accounts: int) -> None:
+        """Nothing of the others in any answer, no count of them either; the chosen one is in each."""
+        r = await answers()
+        assert not [(n, x) for n, x in r.items() if re.search(hidden, x) or "Склад" not in x and n != "status"], r
+        assert r["chat_rules"].count("Чатів зберігається зараз: 1\n") == accounts and r["chat_rules"].count("лише чати, які вибрав") == accounts, r["chat_rules"]
+        assert "рішення без чату" in r["decisions"] and "чекають власника: 1 " in r["status"], r
+        assert "Немає місця" in r["status"] and "не всі чати в порядку" in r["status"], r["status"]
+        assert r["search_files"].count("Ще не розібрано файлів: 1") == accounts, r["search_files"]
+
+    await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+    await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES ($1)", store)
+    with patch.object(M, "internal", nothing):
+        await told(1)
+        await refused(None, 1)
+        assert f"{word} Склад" in await M.read_saved("склад") and "Записано" in await M.remember_decision("ще", topic="t", chat="@sklad", msg_id=1)
+        assert not await permits.direct(pool, safe) and await permits.direct(pool, store)   # allowed or not, only where agents see
+        # what was written down of such a chat has no number for an agent
+        assert "немає" in await failure(M.update_decision(ids["рішення Сейф"], "cancelled"))
+        for n in changed:
+            assert await failure(M.undo_change(n)) == (await failure(M.undo_change(999999))).replace("999999", str(n))
+        assert not await pool.fetchval("SELECT count(*) FROM audit WHERE undone_at IS NOT NULL")
+        # all of Telegram is not searched, and the tool for that is out of sight
+        tools = {t.name for t in await M.mcp.list_tools()}
+        assert "search_telegram" not in tools and "read_live" in tools and "лише вибрані чати" in await failure(M.search_telegram("ціни"))
+        # an empty answer says that there may be more, only then
+        for call in (M.search_saved, M.search_files, M.list_chats):
+            r = await call("нічогонемає")
+            assert "лише вибрані чати" in r and "лише вибрані чати" not in await call("склад"), r
+        assert "лише вибрані чати" in await M.sql("SELECT 1 FROM v_chats WHERE false") and "лише вибрані чати" not in await M.sql("SELECT 1")
+    assert await pool.fetchval("SELECT count(*) FROM requests") == 2 and not await pool.fetchval("SELECT count(*) FROM closed_chats")
+
+    # live, the collector says how many of the chosen chats it has not come to (tests/collector.py)
+    async def some(_path, _payload):
+        return {"messages": [], "left": 7}
+    with patch.object(M, "internal", some):
+        r = await M.search_live("звіт")
+        assert "чатів не переглянуто: 7" in r and "лише вибрані чати" in r, r
+        assert "не переглянуто" not in await M.search_live("звіт", chat=store)
+
+    # a file fetched by a name only Telegram knows is kept for paging: not for a chat that is not seen now
+    asked = []
+
+    async def fetched(path, payload, **_):
+        asked.append(payload["chat"])
+        if len(asked) == 2:   # turned on while Telegram answers
+            await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+        return httpx.Response(200, content="сейф;СЕКРЕТ98765\n".encode(), headers={"X-Mime": "text/csv", "X-Name": "a.csv", "X-Chat-Id": str(safe)})
+    await pool.execute("DELETE FROM chosen_only")
+    with patch.object(M, "internal", fetched):
+        assert "СЕКРЕТ98765" in str(await M.get_attachment("@other_name", 5))
+        assert "лише вибрані чати" in await failure(M.get_attachment("@other_name", 6)) and len(asked) == 2, asked
+        for n in (5, 6):   # both are kept, neither is given nor asked for again
+            assert "лише вибрані чати" in await failure(M.get_attachment("@other_name", n)) and len(asked) == 2, asked
+
+    # a folder of Telegram with all that is in it now, its name in any letters
+    async def seen() -> set[int]:
+        return {int(n) for n in re.findall(r"^(-?\d+)$", await M.sql("SELECT id FROM v_dialogs ORDER BY id"), re.M)}
+    await pool.execute("DELETE FROM chosen_chats")
+    assert await seen() == set() and "лише вибрані чати" in await failure(M.read_saved(store))
+    await pool.execute("INSERT INTO chosen_folders (name) VALUES ('РОБОТА')")
+    await pool.execute("UPDATE dialogs SET folders = $1 WHERE id = $2", ["Робота", "Інше"], safe)
+    assert await seen() == {safe} and f"{word} Сейф" in await M.read_saved("@safe")
+    await pool.execute("UPDATE dialogs SET folders = $1 WHERE id = $2", ["Інше"], safe)   # it has left the folder
+    assert await seen() == set() and "лише вибрані чати" in await failure(M.read_saved("@safe"))
+    # a group and the supergroup it became are one chat, whichever of them was chosen
+    await pool.execute("INSERT INTO state (key, value) VALUES ($1, $2)", f"migrated:{ivan}", str(safe))
+    for one in (ivan, safe):
+        await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES ($1)", one)
+        assert await seen() == {ivan, safe} and f"{word} Сейф" in await M.read_saved(safe) and f"{word} Іван" in await M.read_saved(ivan), one
+        # closed by the owner: that is above everything, and is said as it always was
+        await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", safe)
+        assert await seen() == {ivan} and "закрив" in await failure(M.read_saved(safe)) and "закрив" in await failure(M.read_saved("@safe"))
+        await pool.execute("DELETE FROM closed_chats")
+        assert await seen() == {ivan, safe}   # opened, it is seen again
+        await pool.execute("DELETE FROM chosen_chats")
+    await pool.execute("DELETE FROM state WHERE key LIKE 'migrated:%'")
+    await pool.execute("DELETE FROM chosen_folders")
+    # Telegram's own chats are not among those that can be chosen
+    await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES (777000)")
+    assert "службові" in await failure(M.read_live(777000))
+    await pool.execute("DELETE FROM chosen_only")
+    await pool.execute("DELETE FROM chosen_chats")
+    await pool.execute("UPDATE dialogs SET folders = $1 WHERE id = $2", [], safe)
+    await pool.execute("DELETE FROM decisions WHERE text = 'ще'")
+    await pool.execute("DELETE FROM audit WHERE text LIKE '% - ще'")
+    after = await answers()
+    assert after == before, [(n, before[n], after[n]) for n in after if after[n] != before[n]]
+
+    # two accounts of the owner, and the chat with one person has the same id in both: chosen in the second alone
+    await second_account(pool, True)
+    await fill("acc_2")
+    await pool.execute("INSERT INTO acc_2.owner_settings (key, value) VALUES ('tg_writes', 'send')")
+    await pool.execute("UPDATE acc_1.messages SET text = 'перший' WHERE chat_id = $1 AND msg_id = 1", ivan)
+    await pool.execute("UPDATE acc_2.messages SET text = 'другий' WHERE chat_id = $1 AND msg_id = 1", ivan)
+    for account in (1, 2):
+        await M.remember_decision(f"рішення акаунта {account}", topic="коди", chat=ivan, msg_id=1, account=account)
+        await confirm.ask(pool, "purge", {"chat_id": ivan, "title": f"Іван {account}", "which": "", "account": "", "n": 1}, account_id=account, chat_id=ivan)
+    # as versions before this one wrote them: without the account
+    await pool.execute("INSERT INTO decisions (decided_on, topic, text, chat_id, msg_id) VALUES (now(), 'коди', 'рішення давнє', $1, 1)", ivan)
+    await pool.execute("UPDATE audit SET account_id = NULL WHERE kind = 'decision'")
+    await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+    for acc in ("acc_1", "acc_2"):
+        await pool.execute(f"INSERT INTO {acc}.chosen_chats (chat_id) VALUES ($1)", store)
+    with patch.object(M, "internal", nothing):
+        await told(2)
+        await refused(None, 1, 2)
+        await pool.execute("INSERT INTO acc_2.chosen_chats (chat_id) VALUES ($1)", ivan)
+        for r in (await M.read_saved(ivan), await M.read_saved("@ivan_seif"), await M.read_saved("Іван"), await M.read_saved(ivan, account=2)):
+            assert "другий" in r and "перший" not in r, r
+        for name in (ivan, "@ivan_seif"):
+            assert "лише вибрані чати" in await failure(M.read_saved(name, account=1)), name
+        assert "не знайдено" in await failure(M.read_saved("Іван", account=1))
+        for r in (await M.find_decisions("рішення"), await M.sql("SELECT text FROM v_decisions"), await M.changes()):
+            assert "рішення акаунта 2" in r and "рішення акаунта 1" not in r and "рішення давнє" not in r, r
+        r = await M.changes()
+        assert "Іван 2" in r and "Іван 1" not in r, r
+        ids = {r["text"]: r["id"] for r in await pool.fetch("SELECT id, text FROM decisions WHERE chat_id = $1", ivan)}
+        for text in ("рішення акаунта 1", "рішення давнє"):
+            assert "немає" in await failure(M.update_decision(ids[text], "cancelled")), text
+        # whose the decision is, its entry knows by the number
+        entries = {r["ref"]: r["id"] for r in await pool.fetch("SELECT id, ref FROM audit WHERE kind = 'decision' AND chat_id = $1", ivan)}
+        assert "немає" in await failure(M.undo_change(entries[str(ids["рішення акаунта 1"])]))
+        assert "рішення акаунта 2" in await M.undo_change(entries[str(ids["рішення акаунта 2"])])
+        assert "active" in await M.update_decision(ids["рішення акаунта 2"], "active")
+    # only the owner chooses: the role of the server reads what is chosen, and that of sql knows nothing of it
+    app = await asyncpg.connect(os.environ["MCP_DATABASE_URL"])
+    try:
+        for t, column in (("u_1.chosen_only", "one"), ("acc_1.chosen_chats", "chat_id"), ("acc_1.chosen_folders", "name")):
+            for q in (f"DELETE FROM {t}", f"INSERT INTO {t} DEFAULT VALUES", f"UPDATE {t} SET {column} = {column}", f"TRUNCATE {t}"):
+                try:
+                    await app.execute(q)
+                    raise AssertionError(q)
+                except asyncpg.InsufficientPrivilegeError:
+                    pass
+    finally:
+        await app.close()
+    for t in ("chosen_only", "chosen_chats", "chosen_folders", "chosen_now", "u_1.chosen_now", "acc_1.chosen_now"):
+        assert "permission denied" in await failure(M.sql(f"SELECT * FROM {t}")), t
+    await pool.execute("DELETE FROM chosen_only")
+    for acc in ("acc_1", "acc_2"):
+        for t in ("chosen_chats", "doc_rows", "doc_files", "items", "messages", "chat_rules"):
+            await pool.execute(f"DELETE FROM {acc}.{t} WHERE chat_id IN ($1, $2, $3)", safe, store, ivan)
+        for t in ("chats", "dialogs"):
+            await pool.execute(f"DELETE FROM {acc}.{t} WHERE id IN ($1, $2, $3)", safe, store, ivan)
+    for t in ("requests", "audit", "owner_settings", "acc_2.owner_settings", "direct_chats", "decisions"):
+        await pool.execute(f"DELETE FROM {t}")
+    await pool.execute("DELETE FROM state WHERE key IN ('problems', 'folders')")
+    await second_account(pool, False)
+
+
 async def live_topics(pool) -> None:
     """One topic of a forum, live: by its number or a part of its name, whether the chat is saved or not."""
     forum, plain, asked, says = -1005555555555, -1006666666666, [], {}
@@ -1669,14 +1901,32 @@ async def closed_file(pool) -> None:
 
 async def chats_counted(pool) -> None:
     """The planner has to know that nearly all chats are open: taking them for one, it reads the whole archive for every
-    search. The list of closed chats is too short to be ever analyzed, so what it makes of it must not depend on that."""
+    search. The list of closed chats is too short to be ever analyzed, so what it makes of it must not depend on that. That the
+    owner may have chosen the chats makes it believe in a half of them, and no fewer."""
     for t in ("chats", "dialogs"):
         await pool.execute(f"INSERT INTO {t} (id, title, kind{', enabled' if t == 'chats' else ''}) "
                            f"SELECT 50000 + g, 'Чат', 'user'{', true' if t == 'chats' else ''} FROM generate_series(1, 300) g")
         await pool.execute(f"ANALYZE {t}")
     for view in ("open_chats", "v_dialogs"):
         [plan] = json.loads(await pool.fetchval(f"EXPLAIN (FORMAT JSON) SELECT * FROM {view}"))
-        assert plan["Plan"]["Plan Rows"] > 150, (view, plan)
+        assert plan["Plan"]["Plan Rows"] > 100, (view, plan)
+    # what the owner may have chosen costs nothing while all is seen: a big archive is read by several processes at once, and a list of
+    # decisions is not so dear by its looks that Postgres compiles it first, for half a second
+    await pool.execute("INSERT INTO decisions (decided_on, topic, text, account_id, chat_id) SELECT current_date, 'план', 'x', 1, 50000 + g FROM generate_series(1, 300) g")
+    await pool.execute("ANALYZE decisions")
+    async with pool.acquire() as con:
+        as_big = con.transaction()
+        await as_big.start()
+        await con.execute("INSERT INTO messages (chat_id, msg_id, date, text) SELECT 50000 + g % 300 + 1, g, now(), repeat('x', 500) FROM generate_series(1, 20000) g")
+        await con.execute("ANALYZE messages")
+        await con.execute("SET LOCAL parallel_setup_cost = 0")   # of a bigger one it is a small part
+        plan = "\n".join(r[0] for r in await con.fetch("EXPLAIN SELECT count(*) FROM v_messages"))
+        await as_big.rollback()
+        await con.execute("ANALYZE messages")   # how big it is stays noted after the rollback
+        assert "Finalize Aggregate" in plan and "Parallel Seq Scan on messages" in plan, plan
+    [plan] = json.loads(await pool.fetchval("EXPLAIN (FORMAT JSON) SELECT * FROM v_decisions"))
+    assert plan["Plan"]["Total Cost"] < float(await pool.fetchval("SHOW jit_above_cost")) / 10, plan
+    await pool.execute("DELETE FROM decisions WHERE topic = 'план'")
     for t in ("chats", "dialogs"):
         await pool.execute(f"DELETE FROM {t} WHERE id BETWEEN 50001 AND 50300")
         await pool.execute(f"ANALYZE {t}")
@@ -1992,7 +2242,7 @@ async def ten_accounts(pool) -> None:
 
 
 CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, album, waiting,
-          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, live_topics, unread,
+          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
 
