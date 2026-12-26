@@ -5,11 +5,14 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-26
+
 You can now show agents only the chats you choose. Messages can be formatted, carry a file and be scheduled. The light edition is set up with one
 command and turns voice messages into text. ChatGPT, Claude and other apps connect to the server by OAuth, and a new message can wake them.
 The panel, the digest and the documents are in English too. The program is now called **Unofficial Telegram MCP**; the command and the
-repository are still `tg-reader-mcp`. The new ways of sending messages, voice messages in the light edition, OAuth and events have passed tests
-with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude: the [roadmap](docs/roadmap.md#what-the-agent-can-do) has the list.
+repository are still `tg-reader-mcp`. The new ways of sending messages have been tried on the real Telegram, in Saved Messages. Voice messages in the
+light edition, OAuth and events have passed tests with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude: the
+[roadmap](docs/roadmap.md#what-the-agent-can-do) has the list.
 
 **When updating**
 
@@ -41,7 +44,8 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
   `tg-reader-mcp voice`: through Telegram Premium or your own ElevenLabs, OpenAI or Groq key, with a limit of hours a month. `status` and
   `service_status` show the cost and how many wait; `v_messages` has the column `recognized`, as on the server.
 - **Formatting**: with `markdown=true`, `send_message`, `save_draft`, `change_message` and `change_scheduled` turn marks into bold, italic,
-  strikethrough, code, quotes and links under words. The request shows you every hidden address in full; in a draft a link is written out.
+  strikethrough, code, quotes and links under words, up to 100 pieces in a message. The request shows you every hidden address in full; in a draft a
+  link is written out.
 - **Files**: `send_message` can carry one file or picture of up to 10 MB, written by the agent, uploaded to `POST /upload` on the server or taken
   from `~/.tg-reader/outbox` in the light edition. The request shows its name, size, type and the beginning of a text, and warns when the
   contents are not what the name says; in the panel you can download it first. Text under the name of a PDF or a spreadsheet is refused. You approve that exact file: if it changes, it is not sent.
@@ -321,5 +325,6 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
 - Щоденні резервні копії, `deploy.sh` з тестами і перевіркою, обмеження памʼяті процесів Postgres, CI з чотирма
   наборами тестів.
 
-[Unreleased]: https://github.com/starychenko/tg-reader-mcp/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/starychenko/tg-reader-mcp/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/starychenko/tg-reader-mcp/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/starychenko/tg-reader-mcp/releases/tag/v1.1.0
