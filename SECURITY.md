@@ -52,10 +52,11 @@ These are not vulnerabilities; they are written down so that you can decide for 
   has the agent's own words (what it searched for, the first 300 characters of a decision it wrote down) and service lines
   of the answers: titles of the chat, of its topics, of the sheets of a file. An agent that knows a `@username` can still
   learn the Telegram id of the person, and the name of somebody met only in a closed group.
-- **Keys of the recognition services** lie in the database unsealed. They are kept out of the daily backups, and database roles
-  that do not need them cannot read them.
+- **Keys of the recognition services** lie in the database unsealed. On the server they are kept out of the daily backups, and database
+  roles that do not need them cannot read them; in the light edition whoever can read `~/.tg-reader` can read the key.
 - **One owner per server:** services share database roles for all accounts, users are not separated from each other yet.
-- **Recognition** (server), once you turn it on, sends voice messages and photos to the service you choose.
+- **Recognition**, once you turn it on, sends voice messages, and on the server photos too, to the service you choose. In the light edition
+  that may be Telegram itself: the sound is there already, but by its privacy policy it may pass it to Google.
 - **Daily backups** (server) hold the whole archive in plain form: encrypt them before they leave the server.
 
 The full threat model is in [docs/security.md](docs/security.md) (Ukrainian).
