@@ -538,7 +538,7 @@ async def signing_in(pool) -> None:
     for seconds, said in ((61, "2 min"), (7201, "3 h")):
         assert connector.reason(errors.FloodWaitError(request=None, capture=seconds)) == f"Telegram asks to wait {said}", seconds
     english("\n".join([text for _, text in connector.REASONS] + [v for m in (connector, logins) for k, v in vars(m).items() if k.isupper() and isinstance(v, str)]),
-            "start the sign-in again", "already connected by another user")
+            "the code has expired, start the sign-in again", "already connected by another user")
 
 
 async def recognition(pool) -> None:

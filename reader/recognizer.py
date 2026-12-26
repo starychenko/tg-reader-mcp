@@ -294,7 +294,7 @@ class Queue:
                     # before anything is written: the database may be away too
                     self.service, self.stopped = "away", (key, self.note, now + PAUSE_MIN * 60)
                     log.warning("%s: stopped, the service does not answer", self.kind)
-                await self.record(c, r, "error", "", tr("the service did not answer to this file", "сервіс не відповів на цей файл"),
+                await self.record(c, r, "error", "", tr("the service gave no answer for this file", "сервіс не відповів на цей файл"),
                                   0, 0, self.service == "works")
             return e.seconds
         if answered:   # the key works, whichever queue it had stopped; no write when that is known

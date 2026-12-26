@@ -60,7 +60,7 @@ NOT_SAVED = tr("the sign-in could not be saved, try again", "не вдалося
 UNSURE = tr("it is not known whether the sign-in was saved: check in a minute whether the account has appeared",
             "невідомо, чи збережено вхід: перевір за хвилину, чи з'явився акаунт")
 REASONS = (
-    (errors.PhoneCodeExpiredError, tr(f"the code is out of date, {AGAIN}", f"код застарів, {AGAIN}")),
+    (errors.PhoneCodeExpiredError, tr(f"the code has expired, {AGAIN}", f"код застарів, {AGAIN}")),
     ((errors.PhoneNumberBannedError, errors.UserDeactivatedError, errors.UserDeactivatedBanError),
      tr("Telegram has blocked this account", "Telegram заблокував цей акаунт")),
     (errors.PhoneNumberUnoccupiedError, tr("there is no Telegram account with this number", "з цим номером немає акаунта Telegram")),
