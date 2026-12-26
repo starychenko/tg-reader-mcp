@@ -9,14 +9,15 @@ import { useChatActions, type ChatActions } from "./use-chat-actions"
 
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
 
-const chat = (id: string, saved: boolean, hint: Chat["hint"] = null) => ({ id, title: `Чат ${id}`, saved, closed: false, hint }) as Chat
-let sent: [url: string, body: unknown][], refuse: string[]
+const chat = (id: string, saved: boolean, hint: Chat["hint"] = null) => (
+  { id, title: `Чат ${id}`, saved, closed: false, gone: false, hint, sees: true, chosen: false, by_folder: null }) as Chat
+let sent: [url: string, body: unknown][], refuse: string[], off: number
 
 beforeEach(() => {
-  sent = []; refuse = []
+  sent = []; refuse = []; off = 0
   vi.stubGlobal("fetch", async (url: string, { body }: RequestInit) => {
     sent.push([url, JSON.parse(String(body))])
-    return refuse.some((id) => url.includes(`/${id}`)) ? Response.json({ error: "чату вже немає" }, { status: 409 }) : Response.json({ ok: true })
+    return refuse.some((id) => url.includes(`/${id}`)) ? Response.json({ error: "чату вже немає" }, { status: 409 }) : Response.json({ ok: true, direct_off: off })
   })
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
@@ -66,7 +67,7 @@ it("brings the picked chats to one state, leaves those already in it and says wh
 
 it("closes an open chat to the agent and opens a closed one", async () => {
   const { close } = actionsOf("2"), reload = vi.spyOn(QueryClient.prototype, "invalidateQueries")
-  await close({ ...chat("7", true), n: 0 }); await close({ ...chat("8", true), n: 5 }); await close({ ...chat("9", false), closed: true })
+  await close({ ...chat("7", true), n: 0 }, false); await close({ ...chat("8", true), n: 5 }, false); await close({ ...chat("9", false), closed: true, sees: false }, false)
   expect(sent).toEqual([["7", true], ["8", true], ["9", false]].map(([id, closed]) => [`/api/chats/${String(id)}/close?account=2`, { closed }]))
   expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
     "\"Чат 7\": закрито, агент його більше не бачить",
@@ -77,9 +78,68 @@ it("closes an open chat to the agent and opens a closed one", async () => {
   reload.mockRestore()
 })
 
+it("tells what closing and opening change for a chat the agent does not see, or sees only when it is shown", async () => {
+  const { close } = actionsOf("1"), closed = { ...chat("9", false), closed: true, sees: false }
+  await close({ ...chat("7", false), sees: false }, true)
+  await close(closed, true); await close({ ...closed, chosen: true }, true); await close({ ...closed, by_folder: "Робота" }, true)
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    "\"Чат 7\": закрито, агент не побачить його й через папку",
+    "\"Чат 9\": більше не закрито, але агент побачить його, лише коли покажеш",
+    "\"Чат 9\": знову відкрито для агента", "\"Чат 9\": знову відкрито для агента",
+  ])
+})
+
+it("shows a chat to the agent and hides it, and says that a hidden one is still being saved", async () => {
+  const { show } = actionsOf("2"), hidden = { ...chat("7", false), sees: false }, reload = vi.spyOn(QueryClient.prototype, "invalidateQueries")
+  await show(hidden); await show({ ...chat("8", false), chosen: true }); await show({ ...chat("9", true), chosen: true })
+  expect(sent).toEqual([["7", true], ["8", false], ["9", false]].map(([id, on]) => [`/api/chats/${String(id)}/chosen?account=2`, { on }]))
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    "\"Чат 7\": тепер агент його бачить", "\"Чат 8\": агент його більше не бачить", "\"Чат 9\": агент його більше не бачить, але чат і далі зберігається",
+  ])
+  expect(reload).toHaveBeenCalledTimes(3)
+  reload.mockRestore()
+  refuse = ["7"]
+  await show(hidden)
+  expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe("Не вийшло: чату вже немає")
+})
+
+it("tells how many chats have lost the permission to write at once, and that it does not return, long enough to be read", async () => {
+  const LOST = /Дозвіл писати одразу знято, чатів: (\d+)\. .*сам не повернеться/, actions = actionsOf("1"), shown = { ...chat("7", false), chosen: true }
+  off = 1
+  await actions.show(shown); await actions.close(shown, true); await actions.showMany([shown, { ...shown, id: "8" }], false)
+  refuse = ["8"]
+  await actions.showMany([shown, { ...shown, id: "8" }], false)
+  const said = [...vi.mocked(toast.success).mock.calls, ...vi.mocked(toast.error).mock.calls]
+  expect(said.map(([text]) => LOST.exec(String(text))?.[1])).toEqual(["1", "1", "2", "1"])
+  expect(said.every(([, o]) => Number(o?.duration ?? 0) >= 12_000)).toBe(true)
+  vi.mocked(toast.success).mockClear(); off = 0
+  await actions.show(shown)
+  expect(vi.mocked(toast.success).mock.calls[0]?.[0]).not.toMatch(LOST)
+})
+
+it("shows and hides the picked chats together, passes over those it cannot change and says why", async () => {
+  const { showMany } = actionsOf("1"), hidden = { ...chat("1", false), sees: false }, folder = { ...chat("2", false), by_folder: "Робота" }
+  const shown = { ...chat("3", false), chosen: true }, closed = { ...hidden, id: "4", closed: true }, gone = { ...hidden, id: "5", gone: true }
+  const all = [hidden, folder, shown, closed, gone]
+  expect(await showMany(all, true)).toEqual({ changed: ["1"], complete: true })
+  expect(await showMany(all, false)).toEqual({ changed: ["3"], complete: true })
+  expect(sent).toEqual([["/api/chats/1/chosen?account=1", { on: true }], ["/api/chats/3/chosen?account=1", { on: false }]])
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    "Показано агентові чатів: 1. Закритих і тих, яких немає в Telegram, пропущено: 2", "Сховано від агента чатів: 1. Далі видно через папку: 1",
+  ])
+  await showMany([closed, gone], true); await showMany([shown, folder], true); await showMany([hidden, folder], false); await showMany([hidden], false)
+  expect(vi.mocked(toast.info).mock.calls.map(([text]) => text)).toEqual([
+    "Ці чати закрито або їх уже немає в Telegram, показати їх не можна", "Агент уже бачить ці чати",
+    "Через папку видно чатів: 1. Зніми її вгорі або забери чати з неї в Telegram", "Агент і так не бачить цих чатів",
+  ])
+  refuse = ["1/"]
+  expect(await showMany([hidden, { ...hidden, id: "6" }], true)).toEqual({ changed: ["6"], complete: false })
+  expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe("Змінено 1 з 2: чату вже немає")
+})
+
 it("does not say that a chat is closed when it is not", async () => {
   refuse = ["7"]
-  await actionsOf("1").close(chat("7", false))
+  await actionsOf("1").close(chat("7", false), false)
   expect([vi.mocked(toast.success).mock.calls.length, vi.mocked(toast.error).mock.calls[0]?.[0]]).toEqual([0, "Не вийшло: чату вже немає"])
 })
 

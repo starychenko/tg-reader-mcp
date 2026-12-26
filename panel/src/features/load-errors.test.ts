@@ -43,7 +43,7 @@ const PAGES: Record<string, (accounts: AccountsState, status: StatusQuery) => Re
   decisions: (accounts) => createElement(DecisionsPage, { accounts, onConnect: nothing }),
 }
 const DATA: Record<string, unknown> = {
-  accounts: [{ id: 1, title: "Робочий" }], status: {}, chats: { chats: [] }, people: { people: [], groups: [] },
+  accounts: [{ id: 1, title: "Робочий" }], status: {}, chats: { chats: [], sight: { only: false, folders: [], all: [] } }, people: { people: [], groups: [] },
   agent: { requests: [], journal: [] }, decisions: { decisions: [] },
   settings: { groups: [], folders: [], used: {}, keys: [{ name: "openai", title: "OpenAI", hint: null, status: null }] },
 }

@@ -131,14 +131,14 @@
     @apply bg-sidebar font-sans;
     scrollbar-color: var(--input) transparent;
     /* the bar of the page above and the floating one below: what gets the focus stops short of them */
-    scroll-padding-block: 4.5rem 6rem;
+    scroll-padding-block: 4.5rem 7.5rem;
   }
   /* and what lies in them is in its place already: without this a focus there would scroll the page away */
   [data-bar=top] * {
     scroll-margin-top: -4.5rem;
   }
   [data-bar=bottom] * {
-    scroll-margin-bottom: -6rem;
+    scroll-margin-bottom: -7.5rem;
   }
   body {
     @apply bg-background text-foreground antialiased;

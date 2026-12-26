@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
-import { BotIcon, CircleOffIcon, EllipsisIcon, LightbulbIcon, LoaderIcon, LockIcon, LockOpenIcon, MegaphoneIcon, PenLineIcon, PenOffIcon, Trash2Icon, UserIcon, UsersIcon, type LucideIcon } from "lucide-react"
+import { BotIcon, CircleOffIcon, EllipsisIcon, EyeIcon, EyeOffIcon, LightbulbIcon, LoaderIcon, LockIcon, LockOpenIcon, MegaphoneIcon, PenLineIcon, PenOffIcon, Trash2Icon, UserIcon, UsersIcon, type LucideIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -8,7 +8,7 @@ import { Switch } from "@/components/ui/switch"
 import { useMenu } from "@/hooks/use-menu"
 import type { Chat } from "@/lib/api"
 import { tr } from "@/lib/lang"
-import { canAllow, canPurge, canSwitch, noteOf, writeMark } from "./describe"
+import { canAllow, canPurge, canSwitch, noteOf, seeMark, sightOf, writeMark } from "./describe"
 
 /** What a row of the table and a card of the narrow list get: the same parts in two arrangements. */
 export interface ChatItemProps {
@@ -20,8 +20,12 @@ export interface ChatItemProps {
   noLogin: boolean
   /** see useNoSend() */
   noSend: boolean
+  /** the agent sees only the chats the owner has shown to it */
+  only: boolean
   onPick: (picked: boolean) => void
   onSave: () => void
+  /** shows the chat to the agent, or hides it */
+  onShow: () => void
   /** lets the agent write to the chat, or takes that back */
   onWrite: () => void
   onClose: () => void
@@ -41,6 +45,11 @@ export function ChatNote({ chat, noLogin }: ChatItemProps) {
   return note.about === "advice"   // the longest one is a little wider than the card at 320 px: there it takes two lines
     ? <Badge variant="secondary" className="bg-primary/10 text-brand max-[343px]:max-w-full max-[343px]:text-left max-[343px]:whitespace-normal dark:bg-primary/20"><LightbulbIcon />{note.text}</Badge>
     : <Badge variant="outline" className="text-muted-foreground">{note.about === "closed" ? <LockIcon /> : note.about === "gone" ? <CircleOffIcon /> : <LoaderIcon />}{note.text}</Badge>
+}
+
+export function SeeMark({ chat, only }: ChatItemProps) {
+  const text = seeMark(chat, only)
+  return text && <Badge variant="secondary" className="max-w-full shrink text-left wrap-anywhere whitespace-normal"><EyeIcon />{text}</Badge>
 }
 
 export function WriteMark({ chat, noSend }: ChatItemProps) {
@@ -65,22 +74,39 @@ export function SaveSwitch({ chat, target, onSave }: ChatItemProps) {
   )
 }
 
-export function ChatMenu({ chat, onWrite, onClose, onPurge }: ChatItemProps) {
-  const menu = useMenu()
+/** An item with a line under its name. */
+const Lines = ({ name, about }: { name: string; about: string }) =>
+  <span className="min-w-0"><span className="block">{name}</span><span className="block text-xs wrap-anywhere text-muted-foreground">{about}</span></span>
+
+/** What the owner would look for here and why it is not possible now. The arrows stop at it too: past a `disabled` one they go, and the reason
+ *  would never be heard. */
+const NotNow = ({ icon: Icon, name, why }: { icon: LucideIcon; name: string; why: string }) => (
+  <DropdownMenuItem aria-disabled onSelect={(e) => e.preventDefault()} className="cursor-not-allowed text-muted-foreground focus:text-muted-foreground"><Icon /> <Lines name={name} about={why} /></DropdownMenuItem>
+)
+
+export function ChatMenu({ chat, only, onShow, onWrite, onClose, onPurge }: ChatItemProps) {
+  const menu = useMenu(), sight = sightOf(chat, only), hide = tr("Hide from the agent", "Сховати від агента"), close = tr("Close to the agent", "Закрити для агента")
   return (
     <DropdownMenu {...menu}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon-sm" aria-label={tr(`Actions for the chat ${chat.title}`, `Дії з чатом ${chat.title}`)}><EllipsisIcon /></Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
-        {canAllow(chat) && (
+      <DropdownMenuContent align="end" className="max-w-76">
+        {sight === "folder" ? (
+          <NotNow icon={EyeOffIcon} name={hide} why={tr(`It is in the folder "${chat.by_folder}": take that off above, or move the chat out of it in Telegram`,
+            `Він у папці "${chat.by_folder}": зніми її вгорі або забери чат з неї в Telegram`)} />
+        ) : sight && <DropdownMenuItem onSelect={onShow}>{sight === "show" ? <><EyeIcon /> {tr("Show to the agent", "Показати агентові")}</> : <><EyeOffIcon /> {hide}</>}</DropdownMenuItem>}
+        {canAllow(chat) && (!chat.sees ? (
+          <NotNow icon={PenLineIcon} name={tr("Allow writing at once", "Дозволити писати одразу")} why={tr("Show the chat to the agent first", "Спершу покажи чат агентові")} />
+        ) : (
           <DropdownMenuItem onSelect={onWrite}>
             {chat.direct ? <><PenOffIcon /> {tr("Write only with confirmation", "Писати лише з підтвердженням")}</>
               : <><PenLineIcon /> {tr("Allow writing at once", "Дозволити писати одразу")}</>}
           </DropdownMenuItem>
-        )}
+        ))}
         <DropdownMenuItem onSelect={onClose}>
-          {chat.closed ? <><LockOpenIcon /> {tr("Open to the agent", "Відкрити для агента")}</> : <><LockIcon /> {tr("Close to the agent", "Закрити для агента")}</>}
+          {chat.closed ? <><LockOpenIcon /> {tr("Open to the agent", "Відкрити для агента")}</>
+            : <><LockIcon /> {only ? <Lines name={close} about={tr("Not seen through a folder either, and nothing new is saved", "Не видно й через папку, і нове не зберігається")} /> : close}</>}
         </DropdownMenuItem>
         {canPurge(chat) && (
           <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={onPurge}><Trash2Icon /> {tr("Delete what is saved", "Видалити збережене")}</DropdownMenuItem></>

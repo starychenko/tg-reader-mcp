@@ -24,7 +24,7 @@ import type { Outcome } from "./features/signin/sign-in"
 import { CodeStep, IntroStep, PasswordStep, PhoneStep, QrStep, SavingStep } from "./features/signin/steps"
 import { closedWhileSaving } from "./features/signin/use-sign-in"
 import { healthOf } from "./features/status/health"
-import { api, type Account, type AgentRequest, type AgentWork, type Chat, type Decision, type Person, type Settings, type Status } from "./lib/api"
+import { api, type Account, type AgentRequest, type AgentWork, type Chat, type Decision, type Person, type Settings, type Sight, type Status } from "./lib/api"
 import { failedAway } from "./lib/failed"
 import { calendarDay, count, day, messages, moment, showTimesOf, size } from "./lib/format"
 
@@ -49,12 +49,13 @@ const STATUS: Status = {
 }
 const CHAT: Chat = {
   id: "0", kind: "group", title: "Team", username: null, work: true, in_folder: true, saved: true, closed: false, pending: false, done: true, purging: false, gone: false,
-  note: null, n: 1200, files: 5e6, since: ago(9000), last: ago(1), days: 12, capped: false, hint: null, direct: false, own: false,
+  note: null, n: 1200, files: 5e6, since: ago(9000), last: ago(1), days: 12, capped: false, hint: null, direct: false, own: false, sees: true, chosen: false, by_folder: null,
 }
 const CHATS = ([
   {}, { kind: "user", in_folder: false, direct: true }, { kind: "bot", hint: "drop", capped: true }, { pending: true }, { done: false, n: 0, since: null, last: null, days: null },
-  { kind: "channel", gone: true }, { kind: "supergroup", purging: true },
+  { kind: "channel", gone: true }, { kind: "supergroup", purging: true, sees: false }, { chosen: true }, { by_folder: "Work" },
 ] satisfies Partial<Chat>[]).map((c, i): Chat => ({ ...CHAT, id: String(i + 1), title: `Chat ${i + 1}`, ...c }))
+const SIGHT: Sight = { only: true, folders: [{ name: "Work", found: true, n: 1200 }, { name: "Old", found: false, n: 0 }], all: ["Work", "Home"] }
 const PERSON: Person = { id: 1, person_id: "1001", username: "alex", name: "Alex Example", role: "buyer", groups: ["Stock", "Shops", "Prices", "Drivers"], n: 1, team: true, alert: true, note: "" }
 const PEOPLE: Person[] = [PERSON, { ...PERSON, id: 2, username: null, name: "Sam Sample", role: "", groups: [], n: 0, team: false, alert: false }]
 const DECISION: Decision = {
@@ -97,8 +98,12 @@ const SETTINGS: Settings = {
 }
 
 /** The answer each page shows: with something in it, and with nothing. */
-const ANSWERS: Record<Page, [full: unknown, empty: unknown]> = {
-  chats: [CHATS, []], people: [{ people: PEOPLE, groups: [{ id: 1, name: "Stock", count: 1 }] }, { people: [], groups: [] }],
+const ANSWERS: Record<Page, unknown[]> = {
+  chats: [
+    { chats: CHATS, sight: SIGHT }, { chats: CHATS, sight: { ...SIGHT, only: false } }, { chats: [{ ...CHAT, sees: false }], sight: { ...SIGHT, folders: [] } },
+    { chats: [], sight: { only: false, folders: [], all: [] } }, { chats: [], sight: { only: true, folders: [], all: [] } },
+  ],
+  people: [{ people: PEOPLE, groups: [{ id: 1, name: "Stock", count: 1 }] }, { people: [], groups: [] }],
   decisions: [[DECISION, { ...DECISION, id: 2, chat: null, link: null }], []], agent: [AGENT, { requests: [], journal: [] }], accounts: [ACCOUNTS, []],
   settings: [withLevel({ ...SETTINGS, writes: "send" }), withLevel({ groups: [], folders: [], used: {}, keys: [], writes: "off" })],
 }

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { cn } from "@/lib/utils"
-import { ChatMenu, ChatNote, PickBox, SaveSwitch, WriteMark, type ChatItemProps } from "./chat-parts"
+import { ChatMenu, ChatNote, PickBox, SaveSwitch, SeeMark, WriteMark, type ChatItemProps } from "./chat-parts"
 import { factsOf, originOf } from "./describe"
 
 function ChatCard(props: ChatItemProps) {
@@ -12,7 +12,7 @@ function ChatCard(props: ChatItemProps) {
         <div className="min-w-0">
           <div className="line-clamp-2 text-sm leading-snug font-medium break-words text-foreground">{c.title}</div>
           <div>{originOf(c)}</div>
-          <div className="mt-1.5 flex flex-wrap gap-1.5 empty:hidden"><ChatNote {...props} /><WriteMark {...props} /></div>
+          <div className="mt-1.5 flex flex-wrap gap-1.5 empty:hidden"><ChatNote {...props} /><SeeMark {...props} /><WriteMark {...props} /></div>
         </div>
         <div className="space-y-0.5 tabular-nums @xl:shrink-0 @xl:pt-0.5 @xl:text-right">
           {factsOf(c).map((line) => <p key={line[0]} className="flex flex-wrap gap-x-3 @xl:justify-end">{line.map((fact) => <span key={fact} className="whitespace-nowrap">{fact}</span>)}</p>)}

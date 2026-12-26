@@ -30,7 +30,7 @@ import { purgeQuestion, writeQuestion } from "./describe"
 import { PageAlerts } from "./page-alerts"
 import type { ChatActions } from "./use-chat-actions"
 import { useChats } from "./use-chats"
-import { chatsOf, countViews, VIEWS, type Sort, type ViewId } from "./views"
+import { chatsOf, countViews, viewOf, type Sort, type ViewId } from "./views"
 
 const FIRST = 100, MORE = 200
 
@@ -38,8 +38,10 @@ interface Props { accounts: AccountsState; status: StatusQuery; actions: ChatAct
 
 export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   const client = useQueryClient()
-  const { data: chats, error, isFetching } = useChats(accounts.current)
-  const [view, setView] = useState<ViewId>("saved")
+  const { data, error, isFetching } = useChats(accounts.current)
+  const { chats, sight } = data ?? {}, only = sight?.only === true
+  const [chosenView, setView] = useState<ViewId>("saved")
+  const view = chosenView === "sees" && !only ? "saved" : chosenView   // that one is there only while some chats are hidden
   const [query, setQuery] = useState("")
   const [sort, setSort] = useState<Sort>({ key: "last", down: true })
   const [limit, setLimit] = useState(FIRST)
@@ -67,8 +69,8 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   })
   const noLogin = needsLogin(status.data), noSend = useNoSend(accounts.current)
   const firstPicked = shown.findIndex((c) => picked.has(c.id))   // the bar goes away with the last picked chat
-  const saveMany = async (save: boolean) => {
-    const { changed, complete } = await actions.saveMany(pickedChats, save)
+  const many = async (work: ReturnType<ChatActions["saveMany"]>) => {
+    const { changed, complete } = await work
     if (complete) setPicked(new Set()); else pick(changed, false)
     keepFocus(() => pickBox(firstPicked))
   }
@@ -78,7 +80,8 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
     // a chat still in the list keeps the focus itself; the switch in the place of one that left would turn off another chat
     keepFocus(() => pickBox(row))
   }
-  const close = async (chat: Chat, row: number) => { await actions.close(chat); keepFocus(() => pickBox(row)) }
+  const show = async (chat: Chat, row: number) => { await actions.show(chat); keepFocus(() => pickBox(row)) }
+  const close = async (chat: Chat, row: number) => { await actions.close(chat, only); keepFocus(() => pickBox(row)) }
   const allow = async (chat: Chat, row: number) => { await actions.allow(chat, noSend); keepFocus(() => pickBox(row)) }
   const purge = async (chat: Chat, row: number) => { await actions.purge(chat); keepFocus(() => pickBox(row)) }
   const ask = (what: "purge" | "write", chat: Chat, row: number) => { focus.remember(); setAsking({ what, chat, row, open: true }) }
@@ -88,8 +91,8 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   }
 
   const items = shown.map((chat, row): ChatItemProps => ({
-    chat, picked: picked.has(chat.id), target: actions.busy.get(chat.id), noLogin, noSend,
-    onPick: (on) => pick([chat.id], on), onSave: () => void save(chat, row), onClose: () => void close(chat, row),
+    chat, picked: picked.has(chat.id), target: actions.busy.get(chat.id), noLogin, noSend, only,
+    onPick: (on) => pick([chat.id], on), onSave: () => void save(chat, row), onShow: () => void show(chat, row), onClose: () => void close(chat, row),
     onWrite: () => { if (chat.direct) void allow(chat, row); else ask("write", chat, row) },   // taking it back is no risk
     onPurge: () => ask("purge", chat, row),
   }))
@@ -100,7 +103,7 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   const nowhere = accounts.list && !accounts.own   // no accounts at all, or the address names one that is gone
 
   return (
-    <Page title={tr("Chats", "Чати")} about={tr("Which chats are saved for the agent to search.", "Які чати зберігаються, щоб агент міг у них шукати.")}
+    <Page title={tr("Chats", "Чати")} about={tr("Which chats are saved and which the agent sees.", "Які чати зберігаються і які бачить агент.")}
       action={<RefreshButton onClick={refresh} busy={busy} />}>
       {nowhere ? <NoAccount list={accounts.list!} onConnect={() => onSignIn(null)} /> : (
         <>
@@ -110,20 +113,21 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
           <div ref={box} className="flex flex-col gap-3">
             {(chats || !failure) && (
               <>
-                <ChatsToolbar {...{ view, counts, query, search, sort, wide }} onView={changeView} onQuery={changeQuery} onClear={clearQuery} onSort={setSort} />
-                <p className="text-sm text-muted-foreground">{VIEWS.find((v) => v.id === view)!.about(status.data?.regular_days || 8, noSend)}</p>
+                <ChatsToolbar {...{ view, counts, query, search, sort, wide, only }} onView={changeView} onQuery={changeQuery} onClear={clearQuery} onSort={setSort} />
+                <p className="text-sm text-muted-foreground">{viewOf(view).about({ regularDays: status.data?.regular_days || 8, noSend, only })}</p>
               </>
             )}
-            <div ref={list} id="chats-view" role="tabpanel" aria-label={VIEWS.find((v) => v.id === view)!.name} className="contents">
+            <div ref={list} id="chats-view" role="tabpanel" aria-label={viewOf(view).name} className="contents">
               {!chats ? !failure && <div aria-busy className="grid gap-2">{Array.from({ length: 8 }, (_, i) => <Skeleton key={i} className="h-13 rounded-lg" />)}</div>
-                : !shown.length ? <ChatsEmpty none={!chats.length} {...{ noLogin, noSend, view, query }} onView={changeView} onClear={clearQuery} />
+                : !shown.length ? <ChatsEmpty none={!chats.length} some={chats.some((c) => c.saved)} {...{ noLogin, noSend, only, view, query }} onView={changeView} onClear={clearQuery} />
                   : wide ? <ChatsTable {...{ items, sort }} onSort={setSort} onPickAll={(on) => pick(shown.map((c) => c.id), on)}
                     all={pickedShown === shown.length || (pickedShown > 0 && "indeterminate")} />
                     : <ChatsList items={items} />}
               {found.length > limit && <Button variant="outline" className="mx-auto" onClick={more}>{tr("Show more", "Показати ще")} ({count(found.length - limit)})</Button>}
             </div>
           </div>
-          <BulkBar n={pickedChats.length} busy={actions.busy.size > 0} onSave={(save) => void saveMany(save)} onClear={clear} />
+          <BulkBar n={pickedChats.length} busy={actions.busy.size > 0} only={only} onClear={clear}
+            onSave={(save) => void many(actions.saveMany(pickedChats, save))} onShow={(on) => void many(actions.showMany(pickedChats, on))} />
         </>
       )}
       <ConfirmDialog question={asking && (asking.what === "purge" ? purgeQuestion(asking.chat) : writeQuestion(asking.chat, noSend))}

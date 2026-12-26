@@ -48,6 +48,15 @@ export const purgeQuestion = (c: Chat): Question => ({
   title: tr("Delete what is saved?", "Видалити збережене?"), text: purgeText(c), yes: tr("Delete", "Видалити"),
 })
 
+/** What the owner may do about the agent seeing this chat, while it sees `only` the chosen ones. "folder": nothing here, it is seen through a
+ *  folder. A closed chat is opened first, and one that is gone from Telegram may only be taken off. */
+export const sightOf = (c: Chat, only: boolean): "show" | "hide" | "folder" | null =>
+  !only || c.closed ? null : c.by_folder != null ? "folder" : c.chosen ? "hide" : c.gone ? null : "show"
+
+/** The agent sees the chat: said only where most of them are hidden. */
+export const seeMark = (c: Chat, only: boolean) => !only || !c.sees ? null
+  : c.by_folder != null ? tr(`the agent sees it through the folder "${c.by_folder}"`, `агент бачить через папку "${c.by_folder}"`) : tr("the agent sees it", "агент бачить")
+
 export const canAllow = (c: Chat) => !c.closed && !c.gone && !c.own
 
 /** The agent writes in the chat at once. `noSend`: see useNoSend(). */
