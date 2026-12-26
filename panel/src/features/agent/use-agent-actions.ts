@@ -4,6 +4,7 @@ import { useState } from "react"
 import { toast } from "sonner"
 import { answered, api, asksFirst, deletes, errorText, type AgentRequest, type AgentWork, type JournalEntry } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
+import { tr } from "@/lib/lang"
 
 type Ids = ReadonlySet<number>
 /** The numbers something is being done with, and what adds one and takes it away. */
@@ -48,7 +49,7 @@ export function useAgentActions(account: string | null): AgentActions {
         const decided = { status, result, decided_at: new Date().toISOString(), decided_by: "panel" }
         await show((now) => ({ ...now, requests: now.requests.map((r) => (r.id === id ? { ...r, ...decided } : r)) }))
       } catch (e) {
-        failedAway(`Запит #${id}`, approve ? "підтверджено" : "відхилено", errorText(e), answered(e))
+        failedAway(tr(`Request #${id}`, `Запит #${id}`), approve ? tr("confirmed", "підтверджено") : tr("declined", "відхилено"), errorText(e), answered(e))
         await client.invalidateQueries({ queryKey })   // the buttons come back only if it still waits
       }
       endAnswer(id)
@@ -57,15 +58,15 @@ export function useAgentActions(account: string | null): AgentActions {
       beginUndo(id)
       try {
         if ((await api.undoChange(account!, id, sure)).pending) {
-          toast.success(`Зміна #${id}: скасовується в Telegram`)
+          toast.success(tr(`Change #${id}: being undone in Telegram`, `Зміна #${id}: скасовується в Telegram`))
           await client.invalidateQueries({ queryKey })   // the collector does it within seconds: its request tells the rest, see undoOf()
         } else {
-          toast.success(`Зміну #${id} скасовано`)
+          toast.success(tr(`Change #${id} undone`, `Зміну #${id} скасовано`))
           await show((now) => ({ ...now, journal: now.journal.map((j) => (j.id === id ? { ...j, undone: true, can_undo: false } : j)) }))
         }
       } catch (e) {
         if (asksFirst(e)) { endUndo(id); return { text: errorText(e), deletes: deletes(e) } }
-        failedAway(`Зміна #${id}`, "скасовано", errorText(e), answered(e))
+        failedAway(tr(`Change #${id}`, `Зміна #${id}`), tr("undone", "скасовано"), errorText(e), answered(e))
         await client.invalidateQueries({ queryKey })
       }
       endUndo(id)
