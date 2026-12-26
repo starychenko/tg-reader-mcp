@@ -148,7 +148,7 @@ def edited(text: str, kind: str, name: str, server: dict | None) -> str:
     elif mine:
         name = mine[0]
         # on Windows C:\X\y.EXE and c:/x/y.exe are one file
-        if os.path.normcase(there[name].get("command") or "") == os.path.normcase(server["command"]) and (there[name].get("args") or []) == server["args"]:
+        if os.path.normcase(str(there[name].get("command"))) == os.path.normcase(server["command"]) and (there[name].get("args") or []) == server["args"]:
             return bom + text
         want[_KEY[kind]][name] |= {"command": server["command"], "args": server["args"]}
     elif name in there:

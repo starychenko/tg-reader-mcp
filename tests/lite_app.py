@@ -1342,7 +1342,8 @@ async def clients_changed() -> None:
         assert not before or kind != "toml" or text.rstrip() == before.removeprefix("\ufeff").rstrip(), text
     # ours, made by hand long ago under another name: the program changes, what the owner has set beside it does not
     mine = {"type": "stdio", "command": "C:\\old\\TG-reader-mcp.EXE", "env": here | {"MEDIA_MAX_MB": "5"}, "timeout": 5, "disabled": True}
-    for was in (mine, mine | {"command": "uvx", "args": ["--from", "git+https://example.com/x", "tg-reader-mcp"]}, mine | {"command": "py", "args": ["-m", "reader.lite"]}):
+    for was in (mine, mine | {"command": "uvx", "args": ["--from", "git+https://example.com/x", "tg-reader-mcp"]}, mine | {"command": "py", "args": ["-m", "reader.lite"]},
+                mine | {"command": 5, "args": ["tg-reader-mcp"]}):
         c = client("ours", "json", json.dumps({"mcpServers": {"tg": was, "work": others["mcpServers"]["work"]}}))
         assert clients.put(c, name, extra | server)
         assert json.loads(c.path.read_bytes())["mcpServers"] == {"tg": was | {"command": server["command"], "args": ["x"]}, "work": others["mcpServers"]["work"]}
