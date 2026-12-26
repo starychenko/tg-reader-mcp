@@ -277,7 +277,7 @@ async def login(phone: bool = False, new_app: bool = False) -> None:
                               f"У {home.HOME} архів іншого Telegram, {before.get('name')}. Увійди в той самий або задай для іншого "
                               "окрему теку: TG_READER_HOME."))
             print(tr(f"Signed in as {name}.", f"Увійшли як {name}."))
-            names = await titles(client)
+            names = sorted(await titles(client))   # as they are kept: the next question gives them the same numbers
             folders = await ask_folders(pool, names)
         except BaseException:   # no session is left behind that nobody holds
             await asyncio.wait_for(client.log_out(), 15)
@@ -285,7 +285,7 @@ async def login(phone: bool = False, new_app: bool = False) -> None:
         await save_folders(pool, folders)
         # what the program would write once it has connected: the commands and the agent are told the same until then
         await set_state(pool, "me", json.dumps({"id": user.id, "name": name, "username": user.username}, ensure_ascii=False))
-        await set_state(pool, "folders", json.dumps(sorted(names), ensure_ascii=False))
+        await set_state(pool, "folders", json.dumps(names, ensure_ascii=False))
         await pool.execute("DELETE FROM state WHERE key IN ('session', 'alert:collector', 'peers')")
         home.remember(TG_API_ID=str(api_id), TG_API_HASH=api_hash)
         session = client.session.save()

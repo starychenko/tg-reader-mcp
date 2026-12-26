@@ -505,6 +505,8 @@ async def _seen(pool) -> str:
     if (await sight.now(pool)).chosen is None:
         return tr("Agents see all the chats but the closed ones.", "Агенти бачать усі чати, крім закритих.")
     if not await pool.fetchval("SELECT count(*) FROM dialogs"):   # right after the sign-in how many they are is not known
+        if there := ", ".join(line(r["name"]) for r in await pool.fetch("SELECT name FROM chosen_folders ORDER BY lower(name)")):
+            return tr(f"Agents see only the chats of: {there}.", f"Агенти бачать лише чати папок: {there}.")
         return tr("Agents see only what you have chosen.", "Агенти бачать лише вибране тобою.")
     n = (await sight.opens(pool, 1))["n"]
     return tr(f"Agents see only what you have chosen, chats: {n}.", f"Агенти бачать лише вибране тобою, чатів: {n}.")

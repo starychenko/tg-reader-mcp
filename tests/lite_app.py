@@ -1204,6 +1204,15 @@ async def signing_in() -> None:
     assert home.read(home.SESSION) == "the new session" and any("\u2580" in x for x in said)
     assert any("Nothing is saved" in x and "tg-reader-mcp folders" in x for x in said), said   # Enter: no folder
     assert any("Devices" in x and "\"Reader\"" in x for x in said), said   # the last one goes on in Telegram
+    # a folder has the same number in both questions, which come one after another, whatever its place in Telegram is
+    client = Client()
+    client.scanned.set()
+    with patch.object(login, "titles", lambda _client: asyncio.sleep(0, ["Work", "Family", "Odd"])):
+        await run(client, "1", phone=False)
+    assert json.loads(await pool.fetchval("SELECT value FROM settings WHERE key = 'folders'")) == ["Family"] and "  1. Family" in said, said
+    answers[:] = ["1"]
+    with patch.object(login, "typed", typed), patch("builtins.print", lambda *a, **_: None):
+        assert await login.ask_sight(pool) == ["Family"]
     # another person: the archive is of the first one, the session just made is ended
     client = Client()
     client.tg_id = 999
@@ -2372,6 +2381,7 @@ async def setup_command() -> None:
                 assert "Nothing is changed" in await stopped("2", "n") and not await pool.fetchval("SELECT 1 FROM chosen_only UNION ALL SELECT 1 FROM chosen_folders"), said
             r = await run("2", *["y"] * known)
             assert ("Team" in r) == known == ("chats: 1" in r) and "Agents see only" in r and "No AI client" in r, r
+            assert known or "Agents see only the chats of: Work." in r, r   # which ones were opened, he has to see at once
             assert [x["name"] for x in await pool.fetch("SELECT name FROM chosen_folders")] == ["Work"] and await pool.fetchval("SELECT 1 FROM chosen_only")
             assert "Agents see only" in await run() and not asked
     # signed out by Telegram: again
