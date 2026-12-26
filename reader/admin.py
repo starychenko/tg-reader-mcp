@@ -403,6 +403,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         d = await find(pool, chat_id)
         async with pool.acquire() as con, con.transaction():
             ids = await chat_actions.ids(con, chat_id)
+            direct = closed and [acc for acc in await chat_actions.accounts(con)
+                                 if await con.fetchval(f"SELECT EXISTS (SELECT 1 FROM {acc}direct_chats WHERE chat_id = ANY($1::bigint[]))", ids)]
             was = await journal.state(con, "close", json.dumps(ids))
             try:
                 changed = await chat_actions.close(con, ids, d["title"]) if closed else await chat_actions.reopen(con, ids)
@@ -413,7 +415,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                                      + (tr("closed to the agent", "закрито для агента") if closed else tr("open to the agent", "відкрито для агента")),
                                      "close", json.dumps(ids), was, account_id=request["id"], chat_id=chat_id, owner=True)
                 n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["chat_id"] in ids] if closed else [], cancel, "panel")
-        return web.json_response({"ok": True, "cancelled": n})
+        # one chat, in however many accounts it was written to at once
+        return web.json_response({"ok": True, "direct_off": int(bool(changed and direct)), "cancelled": n})
 
     async def allow(request: web.Request):
         """Whether an agent writes to the chat at once; to any other each message goes once the owner has confirmed it."""
@@ -507,10 +510,12 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         return web.json_response({"ok": True, "direct_off": off or 0, "cancelled": n})
 
     async def opens(request: web.Request):
-        """What the owner is about to show to agents, for him to look at before he says yes: by ?folder=<name>, or by turning the mode on."""
-        pool = request["db"]
-        there, me = await sight.opens(pool, request["id"], request.query.get("folder")), await own_id(pool)
-        return web.json_response({"n": there["n"], "by_agent": there["by_agent"], "chats": [{"id": str(x["id"]), "title": tr("Saved Messages", "Збережене") if x["id"] == me else shown(x["title"]) or str(x["id"]),
+        """What the owner is about to show to agents, for him to look at before he says yes: by ?folder=<name>, or by turning the mode on.
+        scheduled: how many messages of theirs would stay behind in what the mode hides (ahead.py), to be asked about together with it."""
+        pool, folder = request["db"], request.query.get("folder")
+        there, me = await sight.opens(pool, request["id"], folder), await own_id(pool)
+        left = await ahead.unchosen(pool, request["id"], mine_at()) if folder is None else 0
+        return web.json_response({"n": there["n"], "by_agent": there["by_agent"], "scheduled": left, "chats": [{"id": str(x["id"]), "title": tr("Saved Messages", "Збережене") if x["id"] == me else shown(x["title"]) or str(x["id"]),
                                                               "by_agent": x["by_agent"]} for x in there["chats"]]})
 
     async def put_writes(request: web.Request):

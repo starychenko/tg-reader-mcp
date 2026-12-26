@@ -42,6 +42,12 @@ async def hidden(con, before: list[dict], at: str = "") -> list[dict]:
     return [r for r in await found(con, at) if r["id"] in seen and not r["seen"]]
 
 
+async def unchosen(con, account_id: int, at: str = "") -> int:
+    """How many of this account would be hidden() if agents saw only the chosen chats from now on."""
+    chosen = {r["id"] for r in await con.fetch("SELECT id FROM chosen_now")}
+    return sum(r["seen"] and r["account_id"] == account_id and r["chat_id"] not in chosen for r in await found(con, at))
+
+
 async def settle(con, left: list[dict], cancel: bool | None, by: str) -> int:
     """left: those of found() where the owner has just taken something from agents, in the transaction of that. cancel: what he has said of
     them, None before he was asked. Returns how many are being cancelled."""

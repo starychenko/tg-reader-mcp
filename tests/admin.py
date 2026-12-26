@@ -887,6 +887,17 @@ async def hidden_and_shown(c, pool) -> None:
     assert await direct() == {ivan} and await direct(2) == {home}
     await post("sight", 0, only=True)
 
+    # closed: one chat, whichever account wrote there at once. It is asked anew when the chat is open again
+    await pool.execute("INSERT INTO acc_2.direct_chats (chat_id) VALUES ($1)", ivan)
+    await post(f"chats/{ivan}/close", 1, closed=True)
+    await post(f"chats/{ivan}/close", 0, closed=True)
+    await post(f"chats/{ivan}/close", 0, closed=False)
+    assert await direct() == set() and await direct(2) == {home}
+    await post(f"chats/{home}/close", 1, closed=True)
+    await post(f"chats/{home}/close", 0, closed=False)
+    await pool.execute("INSERT INTO acc_2.direct_chats (chat_id) VALUES ($1)", home)
+    await allow(ivan)
+
     # a chat off and on, a folder off and on, both ids of a group
     await post(f"chats/{ivan}/chosen", 1, on=False)
     await post(f"chats/{ivan}/chosen", 0, on=True)
@@ -961,13 +972,16 @@ async def left_to_be_sent(c, pool) -> None:
         r = await post(path, body)
         assert r.status_code == 409 and r.json() == {"error": f"відкладено агентом і ще не надіслано: {len(gone)}", "scheduled": len(gone)}, (path, r.text)
         assert await state() == before and await pool.fetchval("SELECT count(*) FROM audit") == told and not await pool.fetchval("SELECT count(*) FROM requests"), path
+        if path == "/api/sight":   # known before the question about the mode is asked, in each account its own
+            assert [(await c.get(f"/api/sight/opens?account={a}", headers=ME)).json()["scheduled"] for a in (1, 2)] == [0, 1]
+            assert (await c.get("/api/sight/opens?folder=Робота", headers=ME)).json()["scheduled"] == 0
         r = await post(path, {**body, "cancel": False})
         assert (r.status_code, r.json()["cancelled"]) == (200, 0) and await state() != before and not await pool.fetchval("SELECT count(*) FROM requests"), (path, r.text)
         assert (await post(path, back)).json()["cancelled"] == 0, path
         await permits.allow(pool, both, "Іван", True)
         r = await post(path, {**body, "cancel": True})
         # what the chat has lost with being hidden is told next to that
-        assert (r.status_code, r.json()["cancelled"], r.json().get("direct_off")) == (200, len(gone), {"chosen": 1, "sight": 0, "folder": 0}.get(path.rsplit("/", 1)[1])), (path, r.text)
+        assert (r.status_code, r.json()["cancelled"], r.json().get("direct_off")) == (200, len(gone), {"close": 1, "chosen": 1, "sight": 0, "folder": 0}.get(path.rsplit("/", 1)[1])), (path, r.text)
         asked = await pool.fetch("SELECT account_id, chat_id, payload, status, decided_by FROM requests WHERE kind = 'undo' ORDER BY account_id, id")
         assert sorted((x["account_id"], x["chat_id"], json.loads(x["payload"])["change"]) for x in asked) == sorted((a, cid, entries[a, cid, n]) for a, cid, n in gone), path
         assert all(json.loads(x["payload"])["scheduled"] is True and (x["status"], x["decided_by"]) == ("approved", "panel") for x in asked)
