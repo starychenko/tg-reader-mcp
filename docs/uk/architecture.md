@@ -147,6 +147,8 @@ flowchart LR
    панелі), мінус виключені й [закриті для агента](security.md). Службові чати (`SERVICE_CHATS`: коди входу, токени
    ботів) закриті завжди. Коли звичайна група стає супергрупою, у неї новий id: ручне правило власника один раз переходить
    на новий чат, а закриття діє на обидва; запис про це є в `audit`.
+   [Лише вибрані](security.md) - це про те, що бачать агенти, на збереження воно не впливає. Обидва правила складає для SQL `schema.visible()`, а для збирача -
+   `reader/sight.py`. Коли в Telegram міняють папку, збирач не чекає кінця паузи й одразу перечитує список чатів.
    Вимкнення чатів і "Видалити збережене" діють і тоді, коли Telegram не віддає список чатів або вхід втрачено; щоб
    увімкнути новий чат, потрібен Telegram.
 2. **Повідомлення.** Кожні `POLL_SEC` (120 с) збирач питає про останні повідомлення збережених чатів, один запит на сотню чатів,
@@ -211,8 +213,8 @@ flowchart LR
 | Схема | Що там | Шаблон |
 |---|---|---|
 | `core` | платформа: `users`, `accounts` (акаунт Telegram належить користувачу), `sessions` (запечатані сесії), `logins` (входи, які чекають збирача), `app_clients`, `app_grants`, `app_tokens` (підключені застосунки), view `account_titles` | `schema/core.sql` |
-| `u_<id>` | дані користувача: `directory` (довідник людей), `people_groups` і `people_group_members` (групи цих людей), `decisions`, `audit` (журнал змін), `requests` (запити до власника), `tool_calls`, `secrets` (ключі розпізнавання), `recognition_usage`, `user_settings` (голосові, фото, сповіщення), `closed_chats` (чати, закриті для агента); views `v_*` по всіх акаунтах для `sql` | `schema/user.sql`, views - `reader/schema.py` |
-| `acc_<id>` | дані акаунта: `chats` (збережені чати і прогрес читання), `dialogs` (усі чати акаунта), `messages`, `people`, `topics`, `doc_files` / `doc_rows` (розібрані файли), `chat_rules`, `settings` (що й скільки зберігати, робота збирача), `owner_settings` і `direct_chats` (рівень запису і чати, де агенти пишуть одразу), `state` (службовий стан і пульс), views для агента | `schema/account.sql` |
+| `u_<id>` | дані користувача: `directory` (довідник людей), `people_groups` і `people_group_members` (групи цих людей), `decisions`, `audit` (журнал змін), `requests` (запити до власника), `tool_calls`, `secrets` (ключі розпізнавання), `recognition_usage`, `user_settings` (голосові, фото, сповіщення), `closed_chats` (чати, закриті для агента), `chosen_only` (рядок є, коли агенти бачать лише вибрані чати); views `v_*` по всіх акаунтах для `sql` | `schema/user.sql`, views - `reader/schema.py` |
+| `acc_<id>` | дані акаунта: `chats` (збережені чати і прогрес читання), `dialogs` (усі чати акаунта), `messages`, `people`, `topics`, `doc_files` / `doc_rows` (розібрані файли), `chat_rules`, `settings` (що й скільки зберігати, робота збирача), `owner_settings` і `direct_chats` (рівень запису і чати, де агенти пишуть одразу), `chosen_chats` і `chosen_folders` (вибрані чати й папки, а view `chosen_now` - які це чати зараз), `state` (службовий стан і пульс), views для агента | `schema/account.sql` |
 | `public` | функції `num()`, `dt()` і розширення `pg_trgm` | - |
 
 Шаблони створюють таблиці без імені схеми, а сервіси пишуть SQL без нього: таблиці знаходяться через `search_path`.

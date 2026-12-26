@@ -1,8 +1,9 @@
 # Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 """Web panel of the owner: is the collector alive, which chats are saved, and a switch for each chat.
 
-It also holds the directory of people (who is who, for the agent), deletes what is stored of a chat, and keeps the settings
-(settings.py) and the keys of the recognition services. A key goes in and never comes out: the role cannot read it.
+It also holds the directory of people (who is who, for the agent), deletes what is stored of a chat, says which chats
+agents see (sight.py), and keeps the settings (settings.py) and the keys of the recognition services. A key goes in and
+never comes out: the role cannot read it.
 
 What it can reach is decided by the database role admin_app (schema/*.sql): counts and dates of messages, chat titles,
 the rules of chats, the directory. It cannot read message text, files or who sent which message, and has no Telegram
@@ -33,7 +34,7 @@ import aiohttp
 import asyncpg
 from aiohttp import web
 
-from . import accounts, chats as chat_actions, confirm, groups, journal, oauth, permits, schema, settings
+from . import accounts, chats as chat_actions, confirm, groups, journal, oauth, permits, schema, settings, sight
 from .accounts import Account
 from .common import PANEL_NOTE, REGULAR_NOTE
 from .config import SERVICE_CHATS, Config, cfg
@@ -279,21 +280,29 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                d AS (SELECT id, title, kind, username, folders, last_date, false AS gone FROM dialogs UNION ALL
                      SELECT chat_id, coalesce(c.title, ''), coalesce(c.kind, ''), NULL, '{}', m.last, true
                      FROM (SELECT chat_id FROM m UNION SELECT chat_id FROM chat_rules WHERE mode = 'include'
-                           UNION SELECT unnest($2::bigint[])) x
+                           UNION SELECT chat_id FROM chosen_chats UNION SELECT unnest($2::bigint[])) x
                      LEFT JOIN m USING (chat_id) LEFT JOIN chats c ON c.id = chat_id
                      WHERE chat_id NOT IN (SELECT id FROM dialogs))
-               SELECT d.id, coalesce(nullif(d.title, ''), x.title, '') AS title, d.kind, d.username, d.folders, d.last_date, d.gone, coalesce(c.enabled, false) AS saved,
+               SELECT d.id, coalesce(nullif(d.title, ''), x.title, s.title, '') AS title, d.kind, d.username, d.folders, d.last_date, d.gone, coalesce(c.enabled, false) AS saved,
                       c.backfill_done AND c.synced_msg_id IS NOT NULL AS done, p.chat_id IS NOT NULL AS purging,
-                      x.chat_id IS NOT NULL AS closed, w.chat_id IS NOT NULL AS direct, r.mode, r.note, coalesce(m.n, 0) AS n, m.since, m.days, coalesce(m.files, 0) AS files, a.days30, a.capped
+                      x.chat_id IS NOT NULL AS closed, w.chat_id IS NOT NULL AS direct, r.mode, r.note, coalesce(m.n, 0) AS n, m.since, m.days, coalesce(m.files, 0) AS files, a.days30, a.capped,
+                      s.chat_id IS NOT NULL OR EXISTS (SELECT 1 FROM chosen_chats o JOIN v_admin_state g ON
+                          (g.key, g.value) IN (('migrated:' || o.chat_id, d.id::text), ('migrated:' || d.id, o.chat_id::text))) AS chosen
                FROM d LEFT JOIN chats c ON c.id = d.id LEFT JOIN chat_rules r ON r.chat_id = d.id
                LEFT JOIN m ON m.chat_id = d.id LEFT JOIN activity a ON a.chat_id = d.id
                LEFT JOIN purge_requests p ON p.chat_id = d.id LEFT JOIN closed_chats x ON x.chat_id = d.id
-               LEFT JOIN direct_chats w ON w.chat_id = d.id WHERE NOT d.id = ANY($1::bigint[]) ORDER BY d.last_date DESC NULLS LAST""", list(SERVICE_CHATS), lost)
-        me = await own_id(pool)
+               LEFT JOIN direct_chats w ON w.chat_id = d.id LEFT JOIN chosen_chats s ON s.chat_id = d.id WHERE NOT d.id = ANY($1::bigint[]) ORDER BY d.last_date DESC NULLS LAST""", list(SERVICE_CHATS), lost)
+        me, seen = await own_id(pool), await sight.now(pool)
         c = request["cfg"]
         out, folders, work = [], saved_folders(c), {f.lower() for f in settings.work_folders(c)}
+        every = json.loads(await pool.fetchval("SELECT value FROM v_admin_state WHERE key = 'folders'") or "[]")
+        picked = {r["name"].lower(): {"name": r["name"], "found": r["name"].lower() in {f.lower() for f in every}, "n": 0}
+                  for r in await pool.fetch("SELECT name FROM chosen_folders ORDER BY lower(name)")}
         for r in rows:
             fl = {f.lower() for f in r["folders"]}
+            by = [picked[f] for f in picked if f in fl]
+            for f in by:
+                f["n"] += not r["closed"]
             in_folder = bool(fl & folders)
             want = not r["closed"] and (r["mode"] == "include" or (in_folder and r["mode"] != "exclude"))
             days = (r["days"] or 0) if r["saved"] else r["days30"]
@@ -302,7 +311,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 "title": tr("Saved Messages", "Збережене") if r["id"] == me else shown(r["title"]) or r["username"] or str(r["id"]),
                 "files": int(r["files"]), "purging": r["purging"] and r["n"] > 0,
                 "username": r["username"], "work": bool(fl & work), "in_folder": in_folder,
-                "saved": want, "closed": r["closed"], "gone": r["gone"], "direct": r["direct"] and not r["closed"], "own": r["id"] == me,
+                "saved": want, "closed": r["closed"], "gone": r["gone"], "own": r["id"] == me,
+                # agents: what they see now; chosen and by_folder hold also while they see all the chats. To write there at once they have to see it
+                "sees": seen.sees(r["id"]), "chosen": r["chosen"], "by_folder": by[0]["name"] if by else None, "direct": r["direct"] and seen.sees(r["id"]),
                 "pending": want != r["saved"] and not r["gone"],   # asked for, the collector has not picked it up yet
                 "done": bool(r["done"]) if r["saved"] else None,
                 "note": r["note"], "n": r["n"], "since": r["since"].isoformat() if r["since"] else None,
@@ -312,7 +323,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 "hint": None if r["gone"] or r["closed"] else hint(c, r["kind"], want, None if r["saved"] and not r["done"] else days,
                                                     r["mode"], r["note"], in_folder),
             })
-        return web.json_response({"chats": out})
+        return web.json_response({"chats": out, "sight": {"only": seen.chosen is not None, "folders": list(picked.values()), "all": every}})
 
     async def own_schemas(db, which: str = "") -> list[str]:
         """Of all the accounts of the user, whichever one the page shows. One turned off has no page and no collector."""
@@ -329,7 +340,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             """SELECT d.*, r.mode, EXISTS (SELECT 1 FROM closed_chats x WHERE x.chat_id = d.id) AS closed FROM (SELECT id, title, folders, false AS gone FROM dialogs
                                         UNION ALL SELECT id, title, '{}', true FROM chats
                                         UNION ALL SELECT chat_id, '', '{}', true FROM chat_rules
-                                        UNION ALL SELECT chat_id, title, '{}', true FROM closed_chats) d
+                                        UNION ALL SELECT chat_id, title, '{}', true FROM closed_chats
+                                        UNION ALL SELECT chat_id, title, '{}', true FROM chosen_chats) d
                LEFT JOIN chat_rules r ON r.chat_id = d.id WHERE d.id = $1 ORDER BY d.gone, d.title DESC LIMIT 1""", chat_id)
         if d is None:
             raise web.HTTPNotFound(reason=tr("there is no such chat any more, reload the page", "такого чату вже немає, онови сторінку"))
@@ -397,6 +409,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         if on and (d["closed"] or d["gone"]):
             return web.json_response({"error": tr("the chat is closed to the agent: open it first", "чат закритий для агента: спершу відкрий його")
                                       if d["closed"] else tr("the chat is no longer in Telegram", "чату вже немає в Telegram")}, status=409)
+        if on and not (await sight.now(request["db"])).sees(chat_id):
+            return web.json_response({"error": tr("agents do not see this chat: add it to the chosen ones first",
+                                                  "агенти не бачать цього чату: спершу додай його до вибраних")}, status=409)
         if on and chat_id == await own_id(request["db"]):
             return web.json_response({"error": tr("the agent writes to Saved Messages without permission too, only you see them",
                                                   "у Збережене агент пише й без дозволу, його бачиш лише ти")}, status=409)
@@ -406,6 +421,67 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                             + (tr("the agent writes here at once", "агент пише сюди одразу") if on else
                                tr("the agent writes here only what you have confirmed", "агент пише сюди лише з підтвердженням")))
         return web.json_response({"ok": True})
+
+    async def put_chosen(request: web.Request):
+        """Whether agents see the chat while they see only chosen ones. By a folder it may be seen all the same."""
+        try:
+            chat_id, on = int(request.match_info["id"]), (await request.json())["on"]
+            if not isinstance(on, bool):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest(reason=BAD) from None
+        d = await find(request["db"], chat_id)
+        if on and (d["closed"] or d["gone"]):
+            return web.json_response({"error": tr("the chat is closed to the agent: open it first", "чат закритий для агента: спершу відкрий його")
+                                      if d["closed"] else tr("the chat is no longer in Telegram", "чату вже немає в Telegram")}, status=409)
+        async with request["db"].acquire() as con, con.transaction():
+            if (off := await sight.choose(con, await chat_actions.ids(con, chat_id), d["title"], on)) is not None:
+                await audit(con, request["account"] + of_chat(d["title"], chat_id) + (
+                    tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
+                    tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
+        return web.json_response({"ok": True, "direct_off": off or 0})
+
+    async def put_sight(request: web.Request):
+        """All the chats but the closed ones, or only the chosen: for every agent and every account. direct_off, here and in the two others that
+        change what agents see: in how many chats they wrote at once and do so no more, because he has hidden those."""
+        try:
+            on = (await request.json())["only"]
+            if not isinstance(on, bool):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest(reason=BAD) from None
+        async with request["db"].acquire() as con, con.transaction():
+            if (off := await sight.only(con, on)) is not None:
+                await audit(con, tr("agents see only the chosen chats", "агенти бачать лише вибрані чати") if on else
+                            tr("agents see every chat but the closed ones", "агенти бачать усі чати, крім закритих"))
+        return web.json_response({"ok": True, "direct_off": off or 0})
+
+    async def put_sight_folder(request: web.Request):
+        """A folder of Telegram with all that is in it, now and later. One that is not there any more can still be taken off."""
+        try:
+            body = await request.json()
+            name, on = body["name"], body["on"]
+            if not (isinstance(name, str) and name.strip() and isinstance(on, bool)):
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest(reason=BAD) from None
+        async with request["db"].acquire() as con, con.transaction():
+            every = json.loads(await con.fetchval("SELECT value FROM v_admin_state WHERE key = 'folders'") or "[]")
+            name = next((f for f in every if f.lower() == name.lower()), None if on else name)
+            if name is None:
+                return web.json_response({"error": tr("there is no such folder in Telegram, reload the page", "такої папки в Telegram немає, онови сторінку")}, status=409)
+            if (off := await sight.folder(con, name, on)) is not None:
+                await audit(con, request["account"] + tr(f'folder "{name[:200]}": ', f'папка "{name[:200]}": ') + (
+                    tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
+                    tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
+        return web.json_response({"ok": True, "direct_off": off or 0})
+
+    async def opens(request: web.Request):
+        """What the owner is about to show to agents, for him to look at before he says yes: by ?folder=<name>, or by turning the mode on."""
+        pool = request["db"]
+        there, me = await sight.opens(pool, request["id"], request.query.get("folder")), await own_id(pool)
+        return web.json_response({"n": there["n"], "by_agent": there["by_agent"], "chats": [{"id": str(x["id"]), "title": tr("Saved Messages", "Збережене") if x["id"] == me else shown(x["title"]) or str(x["id"]),
+                                                              "by_agent": x["by_agent"]} for x in there["chats"]]})
 
     async def put_writes(request: web.Request):
         try:
@@ -739,7 +815,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                     "cancelled": tr("cancelled", "скасовано")}.get(new.get("status"), tr("corrected", "виправлено"))
             await journal.change(con, HERE + tr(f'decision #{n} "{was["topic"][:60]}": {said}', f'рішення #{n} "{was["topic"][:60]}": {said}')
                                  + (f', {new["text"]}' if "text" in new else ""),
-                                 "decision", n, {**was, **new}, owner=True)
+                                 "decision", n, {**was, **new}, account_id=await con.fetchval("SELECT account_id FROM decisions WHERE id = $1", n),
+                                 owner=True)
         return web.json_response({"ok": True})
 
     async def get_accounts(request: web.Request):
@@ -912,7 +989,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
     app.add_routes([web.get(p, page) for p in pages])
     app.add_routes([web.get("/healthz", page), web.get("/api/status", status), web.get("/api/chats", chats),
                     web.post("/api/chats/{id:-?[0-9]{1,18}}", switch), web.post("/api/chats/{id:-?[0-9]{1,18}}/purge", purge),
-                    web.post("/api/chats/{id:-?[0-9]{1,18}}/close", close),
+                    web.post("/api/chats/{id:-?[0-9]{1,18}}/close", close), web.post("/api/chats/{id:-?[0-9]{1,18}}/chosen", put_chosen),
+                    web.post("/api/sight", put_sight), web.post("/api/sight/folder", put_sight_folder), web.get("/api/sight/opens", opens),
                     web.get("/api/people", people), web.post("/api/people", person),
                     web.post("/api/groups", group), web.post("/api/groups/{id:[0-9]{1,9}}", group),
                     web.post("/api/groups/{id:[0-9]{1,9}}/{step:merge|delete}", group),

@@ -54,6 +54,9 @@ CREATE TABLE IF NOT EXISTS closed_chats (
     title     text NOT NULL DEFAULT '',
     closed_at timestamptz NOT NULL DEFAULT now()
 );
+-- a row: agents see only the chats the owner has chosen (chosen_chats, chosen_folders of every account), none: all but the
+-- closed ones. The user's, not the account's: an account he connects later is hidden until he chooses in it too
+CREATE TABLE IF NOT EXISTS chosen_only (one boolean PRIMARY KEY DEFAULT true CHECK (one));
 
 -- what the agent changed in the trusted data (people, chats saved, decisions): the notifier tells the owner,
 -- so a change made on the word of a chat message never goes unseen
@@ -168,6 +171,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO mcp_app;   -- which of 
 GRANT SELECT (name, status) ON secrets TO mcp_app;
 GRANT SELECT ON recognition_usage TO mcp_app;
 GRANT SELECT (chat_id), INSERT (chat_id, title) ON closed_chats TO mcp_app;   -- it may close a chat and never open one
+GRANT SELECT ON chosen_only TO mcp_app;
 
 -- indexer_app: nothing here (USAGE as on public before: a denied table reads "permission denied", not "missing")
 GRANT USAGE ON SCHEMA {usr} TO indexer_app;
@@ -187,7 +191,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO admin_app;
 REVOKE ALL ON secrets FROM admin_app;
 GRANT SELECT (name, hint, status, checked_at, updated_at), INSERT (name, value, hint), DELETE ON secrets TO admin_app;
 GRANT SELECT ON recognition_usage TO admin_app;
-GRANT SELECT, INSERT, DELETE ON closed_chats TO admin_app;
+GRANT SELECT, INSERT, DELETE ON closed_chats, chosen_only TO admin_app;
 
 -- recognizer_app
 GRANT USAGE ON SCHEMA {usr} TO recognizer_app;

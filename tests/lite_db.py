@@ -212,6 +212,9 @@ async def upgraded() -> None:
     assert was == now, set(was) ^ set(now)
     assert await dbs[0].fetchval("SELECT text FROM messages WHERE msg_id = 5") == "kept"
     assert await dbs[0].fetchval("PRAGMA user_version") == store.VERSION
+    # when it was: the copies of that version take a moment to end (owner.older). A new file has none to wait for
+    upgraded_at = "SELECT value FROM state WHERE key = 'upgraded' AND updated_at > now() - interval '1 minute'"
+    assert (await dbs[0].fetchval(upgraded_at), await dbs[-1].fetchval(upgraded_at)) == ("1", None)
     # a chat where the owner confirmed each message is not one where agents write at once
     assert await dbs[0].fetchval("SELECT count(*) FROM direct_chats") == 0 == await dbs[0].fetchval("SELECT count(*) FROM sqlite_schema WHERE name = 'writable_chats'")
     # the one department of a person became groups, whole but for " / "; that happens once: the next start brings nothing back
@@ -230,8 +233,21 @@ async def upgraded() -> None:
     except asyncpg.UniqueViolationError:
         pass
     await again.close()
+    # version 4 knew only of closed chats: all the others stay open until the owner chooses
+    old = HOME / "v4.db"
+    made = sqlite3.connect(old)
+    made.executescript(Path(__file__).with_name("fixtures").joinpath("lite_v1.sql").read_text(encoding="utf-8").replace("{service}", schema.SERVICE)
+                       + "".join(sql for v, sql in sorted(store.CHANGES.items()) if v <= 4)
+                       + "INSERT INTO chats (id, title, enabled) VALUES (1, 'a', 1), (2, 'b', 1); INSERT INTO closed_chats (chat_id) VALUES (2); PRAGMA user_version = 4;")
+    made.close()
+    four = await store.open_db(old)
+    assert await four.fetchval("PRAGMA user_version") == store.VERSION and not await four.fetchval("SELECT count(*) FROM chosen_only")
+    assert [r["id"] for r in await four.fetch("SELECT id FROM open_chats")] == [1]
+    await four.execute("INSERT INTO chosen_only DEFAULT VALUES")
+    assert not await four.fetch("SELECT id FROM open_chats")
+    await four.close()
     # any program that knows SQLite reads the file: no index in it needs a function of ours
-    plain = sqlite3.connect(old)
+    plain = sqlite3.connect(HOME / "old.db")
     assert plain.execute("SELECT count(*) FROM people_groups WHERE key = 'закупівлі'").fetchone() == (1,)
     plain.execute("INSERT INTO people_groups (name, key) VALUES ('x', 'x')")
     plain.close()

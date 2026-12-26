@@ -20,6 +20,8 @@ OPENING = tr(f"with the command {RUN} open in a terminal", f"командою {R
     tr("in the panel", "в панелі")
 CLOSING = tr(f"with the command {RUN} close in a terminal", f"командою {RUN} close у терміналі") if cfg.lite else \
     tr("in the panel", "у панелі")
+CHOOSING = tr(f"with the command {RUN} choose in a terminal", f"командою {RUN} choose у терміналі") if cfg.lite else \
+    tr("in the panel", "у панелі")
 ANSWER_AT = tr(f"The owner answers with the command {RUN} approve in a terminal", f"Власник відповідає командою {RUN} approve у терміналі") if cfg.lite else \
     tr("The bot has told the owner of it; they answer in the panel, on its page for the agent", "Бот сказав про це власнику; відповідає він в адмінці, на сторінці \"Агент\"")
 ALLOWING = tr(f"with the commands {RUN} writes and allow in a terminal", f"командами {RUN} writes і allow у терміналі") if cfg.lite else \

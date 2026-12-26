@@ -42,15 +42,16 @@ There are two editions of the same code:
    ```bash
    uvx --from git+https://github.com/starychenko/tg-reader-mcp tg-reader-mcp setup
    ```
-   It installs the program, signs you in by a QR code (`--phone`: by the number and a code), asks which folders of Telegram to save, and
-   connects Claude Code, Claude Desktop, Cursor and Codex: those that are on this computer, each only after your yes.
+   It installs the program, signs you in by a QR code (`--phone`: by the number and a code), asks which folders of Telegram to save and
+   whether agents see all your chats or only those of the folders you name, and connects Claude Code, Claude Desktop, Cursor and Codex: those
+   that are on this computer, each only after your yes.
 3. Restart the client and ask: "What in Telegram is waiting for my answer?"
 
 Without Git, put `https://github.com/starychenko/tg-reader-mcp/archive/refs/heads/main.zip` in the place of `git+https://...`. For any other
 client `tg-reader-mcp connect` prints the settings. If the terminal does not find `tg-reader-mcp`, run `uv tool update-shell` and open a new one.
 
-To close chats before an agent sees anything, answer "no" about every client and run `tg-reader-mcp serve` for a minute: the list of chats is
-read when the program connects. Then `close` them and connect the clients with `tg-reader-mcp setup`.
+To close or choose single chats before an agent sees anything, answer "no" about every client and run `tg-reader-mcp serve` for a minute: the
+list of chats is read when the program connects. Then `close` or `choose` them and connect the clients with `tg-reader-mcp setup`.
 
 The client starts the program itself. The latest messages come first, the last 90 days within minutes to hours, depending on how
 much there is; until then the agent is told that the history is still being read. Any chat can be read live at once.
@@ -62,6 +63,8 @@ much there is; until then the agent is told that the history is still being read
 | `tg-reader-mcp folders` | choose again which folders are saved |
 | `tg-reader-mcp close "Family"` | close a chat to the agent, in the archive and live; `--delete`: and delete what is saved of it |
 | `tg-reader-mcp open "Family"` | open it again |
+| `tg-reader-mcp sees chosen` | agents see only the chats you have chosen; `sees all`: all but the closed ones again; without a word it shows how it is |
+| `tg-reader-mcp choose "Team"` | choose a chat for agents to see, `--folder "Work"`: a folder with all that is in it, `--no`: not any more |
 | `tg-reader-mcp writes self` | what agents may do in Telegram: `off`, `self` or `send`, see [below](#writing-in-telegram); without a level it shows the present one |
 | `tg-reader-mcp allow "Team"` | let agents write in this chat at once, `--no`: not any more; without a chat it lists such chats |
 | `tg-reader-mcp approve` | answer what agents ask you to confirm |

@@ -29,7 +29,7 @@ from mcp_tools import M, cfg, common, httpx, scope  # noqa: E402
 
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 from telethon import errors  # noqa: E402
-from reader import admin, collect, connector, digest, docs, indexer, logins, notify, parse_file, recognizer, sessions, settings  # noqa: E402
+from reader import admin, collect, connector, digest, docs, indexer, logins, notify, parse_file, recognizer, sessions, settings, writes  # noqa: E402
 
 CYR = re.compile("[\u0400-\u04ff]")
 NY = ZoneInfo("America/New_York")
@@ -414,6 +414,27 @@ async def rules_and_people(pool) -> None:
             "decision #1 written down: prices - Prices stay", "decision #1: replaced (by #2)")
 
 
+async def only_chosen(pool) -> None:
+    """The owner lets agents see only the chats they have chosen."""
+    await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+    await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES ($1)", TEAM)
+    why = "the owner lets agents see only chosen chats, and this is not one of them; only the owner adds a chat, in the panel"
+    for chat in (ANN, "@nobody_here"):
+        await refuses(M.read_live(chat), why)
+    await refuses(M.read_live("Ann"), 'chat "Ann" not found')
+    await refuses(M.search_telegram("light"), "so all of Telegram is not searched")
+    await says(M.chat_rules(), "Agents see only the chats the owner has chosen; only the owner changes that, in the panel\n", "Chats saved now: 1")
+    await says(M.search_saved("nothing"), "or search_live. The owner lets agents see only the chats they have chosen.")
+
+    async def some(*_):
+        return {"messages": [], "left": 3}
+    with patch.object(M, "internal", some):
+        await says(M.search_live("x"), "Telegram found nothing. The owner lets", "\n(chats not searched: 3; name a chat for the rest)")
+    await pool.execute("DELETE FROM chosen_only")
+    await pool.execute("DELETE FROM chosen_chats")
+    english(T.scope.NOT_CHOSEN + T.scope.NO_SEARCH + writes.OPENS)
+
+
 async def counted(pool) -> None:
     """The days of the agent's own queries are those of the time zone too."""
     await pool.execute("UPDATE messages SET date = $1 WHERE chat_id = $2 AND msg_id = 1", AT, TEAM)
@@ -683,7 +704,7 @@ async def main() -> None:
     pool = await common.connect_db()
     await seed(pool)
     scope.pools.ttl = 0
-    for check in (described, messages, not_the_owner, files, live, rules_and_people, counted, accounts, state, pages, in_the_panel, signing_in,
+    for check in (described, messages, not_the_owner, files, live, rules_and_people, only_chosen, counted, accounts, state, pages, in_the_panel, signing_in,
                   recognition, digests):
         await check(pool)
     print("english checks passed")

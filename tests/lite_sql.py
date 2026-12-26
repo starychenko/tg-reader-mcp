@@ -142,6 +142,7 @@ async def lists(path: Path) -> None:
 async def walls(path: Path) -> None:
     """Whatever the question, only the open chats."""
     tables = ("messages", "main.messages", '"messages"', "MESSAGES", "chats", "closed_chats", "state", "doc_rows", "open_chats", "main.v_dialogs",
+              "chosen_only", "chosen_chats", "chosen_folders", "chosen_now", "main.chosen_now",
               "sqlite_master", "sqlite_schema", "sqlite_temp_master", "temp.sqlite_temp_master", "pragma_table_list", "pragma_database_list")
     for t in tables:
         for query in (f"SELECT * FROM {t}", f"SELECT count(*) FROM {t}", f"SELECT 1 FROM {t} LIMIT 1", f"WITH v_messages AS (SELECT * FROM {t}) SELECT * FROM v_messages",
@@ -185,6 +186,42 @@ async def probes(path: Path) -> None:
         await sql.run(path, "SELECT json_extract('{}', text) FROM v_messages")
     except sql.SQLiteError as e:
         assert "Ціна" in str(e)
+
+
+async def only_chosen(path: Path) -> None:
+    """The owner lets agents see the chats he has chosen: the views have those, and what the log says of others is gone."""
+    db = await store.open_db(path)
+    await db.execute("INSERT INTO tool_calls (tool, args, head, tail, error) VALUES ('read_saved', $1, $2, $2, $2)", f'{{"chat": "{SECRET}"}}', SECRET)
+    ids = {"v_chats": "id", "v_dialogs": "id", "v_messages": "chat_id", "v_files": "chat_id", "v_doc_rows": "chat_id", "v_decisions": "chat_id"}
+
+    async def seen() -> dict[str, list[int]]:
+        return {view: [int(r[0]) for r in await run(path, f"SELECT DISTINCT {c} FROM {view} ORDER BY 1")] for view, c in ids.items()}
+    before = await seen()
+    log = "SELECT tool, coalesce(args, '') || coalesce(head, '') || coalesce(tail, '') || coalesce(error, '') FROM v_tool_calls"
+    assert SECRET in (await run(path, log))[0][1]
+    await db.execute("INSERT INTO chosen_only DEFAULT VALUES")
+    assert await seen() == {view: [] for view in ids} and await run(path, log) == [["read_saved", ""]]
+    await db.execute("INSERT INTO chosen_chats (chat_id) VALUES (1), (2)")   # the second one is closed too
+    await db.execute("UPDATE chats SET enabled = true WHERE id = 3")
+    assert await seen() == {view: [1] for view in ids}, await seen()
+    await walls(path)
+    await probes(path)
+    # a folder of Telegram, its name in any case; Telegram's own chat is in it as well
+    await db.execute("DELETE FROM chosen_chats")
+    await db.execute("INSERT INTO chosen_folders (name) VALUES ('WORK')")
+    assert await seen() == {view: [1, 3] for view in ids}, await seen()
+    await db.execute("UPDATE dialogs SET folders = $1 WHERE id = 3", ["Home"])
+    assert await seen() == {view: [1] for view in ids}, await seen()
+    # a group and the supergroup it became are one chat, whichever of them was chosen
+    await db.execute("INSERT INTO state (key, value) VALUES ('migrated:1', '3')")
+    assert await seen() == {view: [1, 3] for view in ids}, await seen()
+    await db.execute("UPDATE dialogs SET folders = $1", ["Home"])
+    await db.execute("INSERT INTO chosen_chats (chat_id) VALUES (3)")
+    assert await seen() == {view: [1, 3] for view in ids}, await seen()
+    await db.execute("DELETE FROM chosen_only")
+    await db.execute("UPDATE chats SET enabled = false WHERE id = 3")
+    assert await seen() == before, await seen()
+    await db.close()
 
 
 async def ceilings(path: Path) -> None:
@@ -236,7 +273,7 @@ async def refused_in(path: Path, query: str, seconds: float) -> str:
 async def main() -> None:
     path = HOME / "a.db"
     db = await seed(path)
-    for check in (patterns, answers, silent_mistakes, lists, walls, probes, ceilings):
+    for check in (patterns, answers, silent_mistakes, lists, walls, probes, only_chosen, ceilings):
         await check(path)
         print(f"{check.__name__}: ok")
     await db.close()
