@@ -63,7 +63,7 @@ def visible(chat: str, account: str = "", at: str = "") -> str:
     """SQL: agents may see this chat, the only place that says so. account: the column that tells whose chat it is, where the rows are
     the user's: a private chat has the same id in two accounts; NULL is the first one, from before there were several (scope.FIRST_ACCOUNT).
     at: where the tables are, with the dot. Arrays, not joins, as the views of schema/account.sql say; a parameter is $1::bigint."""
-    chosen = (f"EXISTS (SELECT 1 FROM {at}chosen_now n WHERE n.id = {chat} AND n.acc = coalesce({account}, 1))" if account
+    chosen = (f"(coalesce({account}, 1), {chat}) IN (SELECT acc, id FROM {at}chosen_now)" if account
               else f"{chat} = ANY (ARRAY(SELECT id FROM {at}chosen_now))")
     return (f"({chat} NOT IN ({SERVICE}) AND {chat} <> ALL (ARRAY(SELECT chat_id FROM {at}closed_chats)) "
             f"AND (NOT EXISTS (SELECT 1 FROM {at}chosen_only) OR {chosen}))")

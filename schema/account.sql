@@ -241,11 +241,12 @@ DELETE FROM doc_files WHERE error LIKE 'старий Excel (.xls) не чита�
     OR error LIKE 'не вдалося розібрати (%). Схоже, файл захищений паролем.';
 
 -- the chosen chats of now, for schema.visible(); acc: this account. A group and the supergroup it became are one chat. CASE: a
--- condition of a query comes down to every row of state, and most of the values there are no numbers
+-- condition of a query comes down to every row of state, and most of the values there are no numbers. NOT MATERIALIZED, and a join where
+-- an EXISTS would do: with either of those in it Postgres reads the archive by one process alone, even while the mode is off
 CREATE OR REPLACE VIEW chosen_now AS
-    WITH own AS (
+    WITH own AS NOT MATERIALIZED (
         SELECT chat_id AS id FROM chosen_chats UNION
-        SELECT d.id FROM dialogs d WHERE EXISTS (SELECT 1 FROM unnest(d.folders) AS f JOIN chosen_folders c ON lower(c.name) = lower(f)))
+        SELECT d.id FROM dialogs d CROSS JOIN unnest(d.folders) AS f JOIN chosen_folders c ON lower(c.name) = lower(f))
     SELECT substr('{acc}', 5)::int AS acc, id FROM own UNION
     SELECT substr('{acc}', 5)::int, CASE WHEN s.key LIKE 'migrated:%' THEN s.value::bigint END FROM state s JOIN own ON s.key = 'migrated:' || own.id UNION
     SELECT substr('{acc}', 5)::int, CASE WHEN s.key LIKE 'migrated:%' THEN substr(s.key, 10)::bigint END FROM state s JOIN own ON s.key LIKE 'migrated:%' AND s.value = own.id::text;

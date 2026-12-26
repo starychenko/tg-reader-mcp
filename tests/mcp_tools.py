@@ -1880,6 +1880,21 @@ async def chats_counted(pool) -> None:
     for view in ("open_chats", "v_dialogs"):
         [plan] = json.loads(await pool.fetchval(f"EXPLAIN (FORMAT JSON) SELECT * FROM {view}"))
         assert plan["Plan"]["Plan Rows"] > 100, (view, plan)
+    # what the owner may have chosen costs nothing while all is seen: a big archive is read by several processes at once, and a list of
+    # decisions is not so dear by its looks that Postgres compiles it first, for half a second
+    await pool.execute("INSERT INTO decisions (decided_on, topic, text, account_id, chat_id) SELECT current_date, 'план', 'x', 1, 50000 + g FROM generate_series(1, 300) g")
+    await pool.execute("ANALYZE decisions")
+    async with pool.acquire() as con:
+        as_big = con.transaction()
+        await as_big.start()
+        await con.execute("INSERT INTO messages (chat_id, msg_id, date, text) SELECT 50000 + g % 300 + 1, g, now(), repeat('x', 500) FROM generate_series(1, 20000) g")
+        await con.execute("SET LOCAL parallel_setup_cost = 0")   # of a bigger one it is a small part
+        plan = "\n".join(r[0] for r in await con.fetch("EXPLAIN SELECT count(*) FROM v_messages"))
+        await as_big.rollback()
+        assert "Finalize Aggregate" in plan and "Parallel Seq Scan on messages" in plan, plan
+    [plan] = json.loads(await pool.fetchval("EXPLAIN (FORMAT JSON) SELECT * FROM v_decisions"))
+    assert plan["Plan"]["Total Cost"] < float(await pool.fetchval("SHOW jit_above_cost")) / 10, plan
+    await pool.execute("DELETE FROM decisions WHERE topic = 'план'")
     for t in ("chats", "dialogs"):
         await pool.execute(f"DELETE FROM {t} WHERE id BETWEEN 50001 AND 50300")
         await pool.execute(f"ANALYZE {t}")
