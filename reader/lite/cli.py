@@ -9,6 +9,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
 
@@ -114,21 +115,30 @@ async def _me(pool) -> str | None:
     return json.loads(st["me"])["name"] if "me" in st and home.session_made() and st.get("session", "") in ("", "ok") else None
 
 
-def _in_a_package() -> bool:
-    """In a terminal that an application from the Microsoft Store has started. AppData is a copy of its own there."""
-    if os.name != "nt":
+def _apart() -> bool:
+    """In a terminal that an application from the Microsoft Store has started: what is written into AppData goes to a copy of its own there.
+    Windows does not say so (only the application itself has the name of a package), so a folder is made in it, to see where it is in fact."""
+    if not (at := os.environ.get("APPDATA")):   # not Windows
         return False
-    import ctypes
-    return ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(ctypes.c_uint32(0)), None) != 15700   # APPMODEL_ERROR_NO_PACKAGE
+    try:
+        made = tempfile.mkdtemp(prefix=home.NAME, dir=at)
+    except OSError:
+        return False
+    try:
+        return os.path.normcase(os.path.dirname(os.path.realpath(made))) != os.path.normcase(os.path.realpath(at))
+    finally:
+        os.rmdir(made)
 
 
 async def cmd_setup(args) -> None:
     from ..lang import tr
     from . import login
     _person("setup")
-    if _in_a_package():
-        raise login.Stop(tr("This terminal belongs to an application that keeps its files apart, and the others would not see what is set up here: open an ordinary terminal window.",
-                            "Цей термінал належить застосунку, який тримає свої файли окремо, і решта не побачить налаштованого тут: відкрий звичайне вікно терміналу."))
+    if _apart():
+        raise login.Stop(tr("This terminal belongs to an application that keeps its files apart, and the others would not see what is set up here: open an ordinary terminal window. "
+                            "If it is the same there, Python is from the Microsoft Store: run uv python install first.",
+                            "Цей термінал належить застосунку, який тримає свої файли окремо, і решта не побачить налаштованого тут: відкрий звичайне вікно терміналу. "
+                            "Якщо й там те саме, Python узято з Microsoft Store: спершу запусти uv python install."))
     if args.remove:
         await _disconnect()
         return

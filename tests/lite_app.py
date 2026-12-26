@@ -1485,7 +1485,7 @@ async def clients_found() -> None:
 
 async def setup_command() -> None:
     """All of it with one command: installed if uvx runs it, signed in, and every client asked about."""
-    said, asked, ran, answers = [], [], [], []
+    said, asked, ran, answers, apart = [], [], [], [], False
 
     async def typed(prompt, hidden=False):
         asked.append(prompt)
@@ -1497,7 +1497,8 @@ async def setup_command() -> None:
         ran.clear()
         answers[:] = given
         with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), patch.object(login, "typed", typed), \
-                patch.object(login, "person", lambda: True), patch.object(login, "drop_typed", lambda: None), patch.object(cli, "command", lambda: ["/new/tg-reader-mcp"]):
+                patch.object(login, "person", lambda: True), patch.object(login, "drop_typed", lambda: None), patch.object(cli, "_apart", lambda: apart), \
+                patch.object(cli, "command", lambda: ["/new/tg-reader-mcp"]):
             await cli.cmd_setup(SimpleNamespace(phone=False, remove=False, **args) if "remove" not in args else SimpleNamespace(phone=False, **args))
         assert not answers, (answers, said)
         return "\n".join(said)
@@ -1515,8 +1516,16 @@ async def setup_command() -> None:
         raise AssertionError("without a person")
     except login.Stop as e:
         assert "tg-reader-mcp setup yourself" in str(e), e
-    with patch.object(cli, "_in_a_package", lambda: True):
-        assert "ordinary terminal" in await stopped()
+    apart = True
+    assert "ordinary terminal" in await stopped()
+    apart = False
+    # what is written into AppData is somewhere else in fact: the only sign of it
+    with computer("Roaming", "Packages/x") as pc:
+        real, at = os.path.realpath, str(pc / "Roaming")
+        assert not cli._apart()
+        with patch.object(cli.os.path, "realpath", lambda p: str(pc / "Packages/x" / Path(p).name) if Path(p).parent == Path(at) else real(p)):
+            assert cli._apart()
+        assert not list((pc / "Roaming").iterdir())
     # by uvx: the very source it runs from is installed, and the installed one goes on with the same arguments
     source, code = "git+https://example.com/x@0123abc", 0
 
