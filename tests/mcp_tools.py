@@ -1209,6 +1209,11 @@ async def writing(pool) -> None:
         for call in (M.send_message, M.save_draft):
             assert "ASCII" in await failure(call(CHAT, "[тут](https://bank.example@shop.example)", markdown=True)), call.__name__
         assert "ASCII" in await failure(M.change_message(CHAT, 6, "edit", "[тут](https://ма\u0433азин.example)", markdown=True)) and len(await requests()) == 3
+        # Telegram keeps a hundred pieces of formatting and says nothing of the rest
+        many = " ".join(f"**{n}**" for n in range(101))
+        for call in (M.send_message(CHAT, many, markdown=True), M.save_draft(CHAT, many, markdown=True), M.change_message(CHAT, 6, "edit", many, markdown=True)):
+            assert "шматків форматування 101" in await failure(call)
+        assert M.written(many.removesuffix(" **100**"), True)["markdown"] and M.written(many, False) == {"text": many} and len(await requests()) == 3
         for args, kind, more, words in (
                 ((CHAT, 6, "edit", "Післязавтра"), "edit", {"text": "Післязавтра"}, ("Завтра", "Післязавтра")),
                 ((CHAT, 6, "delete"), "delete", {}, ("Завтра", "у всіх")),

@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 from . import permits
 from .lang import tr
 
+MOST = 100   # pieces of formatting in a message: Telegram takes it with more of them too and drops the rest without a word
 FENCE = re.compile(r"```([\w+#.-]*)[ \t]*")
 LINK = re.compile(r"\[((?:\\.|[^\[\]\\\n])+)\]\((https?://(?:[^\s()]|\([^\s()]*\))*)\)", re.I)
 BARE = re.compile(r"https?://[^\s*~`<>\[\]\\]*[^\s*~`<>\[\]\\_.,;:!?)]", re.I)   # an address in the text: an underscore in it is no mark
