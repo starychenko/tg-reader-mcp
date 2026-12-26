@@ -161,8 +161,9 @@ def needs_owner(key: str, then, c: Config) -> bool:
     now = getattr(c, key)
     if key == "work_folders":   # what is recognized in them; none chosen: all of them
         return not (now and then and set(then) <= set(now))
-    if key == "folders":   # these are then the ones whose voice messages and photos go to another service
-        return not c.work_folders and not set(then) <= set(now) and (c.stt_on and c.stt_scope == "work" or c.img_on and c.img_scope == "work")
+    if key == "folders":   # voice messages and photos of one more go to another service: by "all the saved chats", or as a work folder
+        reach = {scope for on, scope in ((c.stt_on, c.stt_scope), (c.img_on, c.img_scope)) if on}
+        return not set(then) <= set(now) and ("all" in reach or "work" in reach and not c.work_folders)
     if GROUP_OF[key] in ("voice", "photo"):
         return then is not False   # turning a thing off is the one harmless change here
     if key == "urgent_words":

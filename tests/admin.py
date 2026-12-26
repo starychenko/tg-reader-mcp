@@ -79,6 +79,17 @@ async def main() -> None:
         raise AssertionError("allowed: " + q)
     await con.close()
 
+    # the gateway stands in the same network, and whoever takes it over knows whom to name: its address is let nowhere
+    for at, code in (("127.0.0.1", 403), ("10.203.14.10", 200)):
+        runner = web.AppRunner(admin.build_app({"owner@example.com"}, ORIGIN, CONNECTOR, TOKEN, gateway=at))
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 8099).start()
+        async with httpx.AsyncClient(base_url="http://127.0.0.1:8099", headers=ME) as c:
+            for path in ("/", "/api/status", "/api/accounts"):
+                assert (await c.get(path)).status_code == code, (at, path)
+            assert (await c.get("/healthz")).status_code == 200
+        await runner.cleanup()
+
     runner = web.AppRunner(admin.build_app({"owner@example.com"}, ORIGIN, CONNECTOR, TOKEN))
     await runner.setup()
     await web.TCPSite(runner, "127.0.0.1", 8099).start()

@@ -1001,13 +1001,15 @@ async def settings_by_agent(pool) -> None:
         assert " *" in next(x for x in (await M.get_settings()).splitlines() if x.startswith("work_folders"))
         await pool.execute("INSERT INTO settings (key, value) VALUES ('folders', '[\"А\", \"Б\"]'), ('work_folders', '[\"А\"]')")
         await pool.execute("INSERT INTO state (key, value) VALUES ('folders', '[\"А\", \"Б\", \"В\"]')")
-        # and with none chosen, one more folder that is saved is one more whose voice messages are sent away
-        for on, work, then, asks in ((True, "[]", ["А", "Б", "В"], True), (False, "[]", ["А", "Б", "В"], False), (True, '["А"]', ["А", "Б", "В"], False), (True, "[]", ["А"], False)):
+        # and with none chosen, or with voice recognized in all the saved chats, one more folder is one more whose voice messages are sent away
+        more = ["А", "Б", "В"]
+        for on, scope, work, then, asks in ((True, "work", "[]", more, True), (False, "work", "[]", more, False), (True, "work", '["А"]', more, False), (True, "work", "[]", ["А"], False),
+                                            (True, "all", '["А"]', more, True), (True, "all", "[]", more, True), (False, "all", "[]", more, False), (True, "all", "[]", ["А"], False)):
             await pool.execute("DELETE FROM requests")
-            for table, key, value in (("user_settings", "stt_on", json.dumps(on)), ("user_settings", "stt_scope", '"work"'), ("settings", "work_folders", work), ("settings", "folders", '["А", "Б"]')):
+            for table, key, value in (("user_settings", "stt_on", json.dumps(on)), ("user_settings", "stt_scope", json.dumps(scope)), ("settings", "work_folders", work), ("settings", "folders", '["А", "Б"]')):
                 await pool.execute(f"INSERT INTO {table} (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = $2", key, value)
             r = await M.change_settings({"folders": then})
-            assert await pool.fetchval("SELECT count(*) FROM requests") == asks and await kept("folders") == (["А", "Б"] if asks else then), (on, work, then, r)
+            assert await pool.fetchval("SELECT count(*) FROM requests") == asks and await kept("folders") == (["А", "Б"] if asks else then), (on, scope, work, then, r)
         await pool.execute("DELETE FROM user_settings WHERE key LIKE 'stt%'")
         await pool.execute("UPDATE settings SET value = '[\"А\", \"Б\"]' WHERE key = 'folders'")
         await pool.execute("UPDATE settings SET value = '[\"А\"]' WHERE key = 'work_folders'")

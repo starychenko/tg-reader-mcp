@@ -16,7 +16,7 @@ who the user is, and neither keeps nor logs what was typed.
 Here the owner also allows an app to be connected (oauth.py) and takes it back. The page of that is /oauth/authorize, where the app sends him.
 
 Who enters: Pangolin signs the user in and sets Remote-Email (it overwrites whatever the client sent). The panel
-listens only on the edge address (ADMIN_BIND), where nothing but Pangolin and the gateway lives, and lets in only
+listens only on the edge address (ADMIN_BIND), where nothing but Pangolin and the gateway lives, refuses the gateway (GATEWAY_IP), and lets in only
 ADMIN_EMAILS. A change must be JSON sent from the panel's own page (Origin), so another site cannot click for the owner.
 """
 import asyncio
@@ -184,7 +184,8 @@ def load_pages(folder: Path) -> dict[str, tuple[bytes, str]]:
     return {path: (content(n), TYPES.get(Path(n).suffix, "application/octet-stream")) for path, n in names.items()}
 
 
-def build_app(emails: set[str], origin: str, connector_url: str = "", connector_token: str = "") -> web.Application:
+def build_app(emails: set[str], origin: str, connector_url: str = "", connector_token: str = "",
+              gateway: str = "") -> web.Application:
     pages = load_pages(WEB)
     # 6 for all accounts together. tries=1: a page gets its error at once
     pools = accounts.Pools(os.environ["ADMIN_DATABASE_URL"], 6, tries=1, connect=5)
@@ -214,7 +215,10 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         if request.path == "/healthz":
             return web.Response(text="ok")
         who = request.headers.getall("Remote-Email", [])
-        if len(who) != 1 or who[0].strip().lower() not in emails:
+        if gateway and request.remote == gateway:   # the internet talks to it, and it has no business here: taken over, it would name the owner
+            log.warning("the gateway asked for %s: refused", request.path[:80])
+            res = web.json_response({"error": tr("no access", "немає доступу")}, status=403)
+        elif len(who) != 1 or who[0].strip().lower() not in emails:
             res = web.json_response({"error": tr("no access", "немає доступу")}, status=403)
         elif request.method not in ("GET", "HEAD") and (
                 request.content_type != "application/json" or request.headers.get("Origin", "").lower() != origin):
@@ -1130,7 +1134,7 @@ async def run_admin() -> None:
     if not cfg.connector_token:
         log.warning("CONNECTOR_TOKEN is empty or still the one of .env.example: accounts cannot be connected")
     runner = web.AppRunner(build_app(emails, os.environ["ADMIN_ORIGIN"].strip().rstrip("/").lower(),
-                                     os.environ.get("CONNECTOR_URL", "").rstrip("/"), cfg.connector_token), access_log=None)
+                                     os.environ.get("CONNECTOR_URL", "").rstrip("/"), cfg.connector_token, os.environ.get("GATEWAY_IP", "")), access_log=None)
     await runner.setup()
     await web.TCPSite(runner, os.environ["ADMIN_BIND"], 8080).start()
     log.info("panel on %s:8080", os.environ["ADMIN_BIND"])

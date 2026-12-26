@@ -315,9 +315,9 @@ The list of requests allowed to Telegram, the levels of writing, the requests to
   server does not know this mode and shows agents everything but the closed chats** ([going back](operations.md#going-back-to-110)).
 - **Changes by the agent in the data of the service** (the directory, groups, rules, decisions, harmless settings) take effect at once: they are written down,
   sent to you and can be undone, but they do not wait for permission. The agent can also add a folder to those that are saved, or take one off, by itself. It
-  asks only if recognition is on and set to "only the work folders" and no work folders are chosen, because then every saved folder counts as one. With "all the saved
-  chats", as voice messages are set at first, nobody asks: what the agent starts to save goes to it too, within the month's limit. A shorter storage
-  time always needs a confirmation.
+  has to ask if recognition is on and would reach the new folder: with "all the saved chats", as voice messages are set at first, or with "only the work folders" when
+  no work folders are chosen, because then every saved folder counts as one. One chat (`save_chat`) it can start to save without a question, and with "all the saved
+  chats" that chat goes to recognition too, within the month's limit. A shorter storage time always needs a confirmation.
 
 **Writing**
 
@@ -341,8 +341,9 @@ The list of requests allowed to Telegram, the levels of writing, the requests to
   is saved" for a chat that must not be there at all. Live it gets only what agents see. It can write at once in the chats chosen for that, and make a request
   with any text: you decide when you read it. It has no way out to the internet, but if at least one app is connected, it can carry data out in pieces, written
   into an address that `courier` will go to.
-- **A `gateway` that was taken over**, or any other container in the network of the proxy, can open the panel as you if it knows an address from `ADMIN_EMAILS`:
-  the panel believes the header `Remote-Email`. In the panel it can answer requests, open chats and raise the level of writing.
+- **A container in the network of the proxy** that was taken over can open the panel as you if it knows an address from `ADMIN_EMAILS`: the panel believes the
+  header `Remote-Email`. In the panel it can answer requests, open chats and raise the level of writing. Only `gateway` is refused there, by its address: the
+  internet talks to it, and it has no business in the panel. But through `gateway` pass the keys of the agents and what they are answered.
 - **An old Docker** can let a service that has no way out look up names of sites on the internet, and data can be carried out in such names. This happens when
   the server has a DNS resolver of its own on a loopback address (`systemd-resolved`, for example). It is
   [fixed](https://github.com/moby/moby/security/advisories/GHSA-mq39-4gv4-mvpx) in 23.0.11, 25.0.5 and 26.0.0; `docker version` shows which one you have.
