@@ -1,0 +1,178 @@
+// Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { toast } from "sonner"
+import { afterEach, expect, it, vi } from "vitest"
+import { App } from "./app"
+import { LoadError } from "./components/load-error"
+import { LongText } from "./components/long-text"
+import { RefreshButton } from "./components/refresh-button"
+import { SearchInput } from "./components/search-input"
+import { usageLines } from "./features/settings/draft"
+import { withLevel } from "./features/settings/level"
+import { PAGES, titleOf, type Page } from "./features/shell/use-page"
+import { api, type Account, type AgentRequest, type AgentWork, type Chat, type Decision, type Person, type Settings, type Status } from "./lib/api"
+import { failedAway } from "./lib/failed"
+import { calendarDay, count, day, messages, moment, showTimesOf, size } from "./lib/format"
+import { LEFT } from "./lib/left"
+
+// The panel as somebody abroad sees it: nothing Ukrainian is left on its pages. What it does is checked elsewhere.
+const now = vi.hoisted(() => ({ page: "chats", wide: true }))
+vi.mock("@/lib/lang", () => ({ locale: "en-GB", tr: (english: unknown) => english }))   // not the document: sonner takes that for a browser
+vi.mock("@/hooks/use-mobile", () => ({ useIsMobile: () => false }))
+vi.mock("@/hooks/use-wide", () => ({ useWide: () => [() => {}, now.wide] }))
+vi.mock("@/lib/theme", () => ({ useTheme: () => ["auto", vi.fn()] }))
+vi.mock(import("@/features/shell/use-page"), async (original) => ({ ...await original(), usePage: () => now.page as Page }))
+
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
+
+const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString()
+const ACCOUNTS: Account[] = [
+  { id: 1, title: "Work", label: "Work", name: "Alex Example", session: "ok", session_at: ago(90), heartbeat: ago(0), messages: 41_250 },
+  { id: 2, title: "Shop", label: "", name: "Shop", session: "revoked", session_at: ago(90), heartbeat: null, messages: 1 },
+]
+const STATUS: Status = {
+  session: "ok", session_at: ago(90), heartbeat: ago(0), backup: ago(50), problems: ["The bot does not answer", "The disk is nearly full"], messages: 41_250,
+  since: ago(9000), files: 4_260_000_000, nfiles: 1200, disk_free: 9e9, disk_total: 1e11, text_days: 365, file_days: 90, regular_days: 8,
+}
+const CHAT: Chat = {
+  id: "0", kind: "group", title: "Team", username: null, work: true, in_folder: true, saved: true, closed: false, pending: false, done: true, purging: false, gone: false,
+  note: null, n: 1200, files: 5e6, since: ago(9000), last: ago(1), days: 12, capped: false, hint: null, direct: false, own: false,
+}
+const CHATS = ([
+  {}, { kind: "user", in_folder: false, direct: true }, { kind: "bot", hint: "drop", capped: true }, { pending: true }, { done: false, n: 0, since: null, last: null, days: null },
+  { kind: "channel", gone: true }, { kind: "supergroup", purging: true },
+] satisfies Partial<Chat>[]).map((c, i): Chat => ({ ...CHAT, id: String(i + 1), title: `Chat ${i + 1}`, ...c }))
+const PERSON: Person = { id: 1, person_id: "1001", username: "alex", name: "Alex Example", role: "buyer", groups: ["Stock", "Shops", "Prices", "Drivers"], n: 1, team: true, alert: true, note: "" }
+const PEOPLE: Person[] = [PERSON, { ...PERSON, id: 2, username: null, name: "Sam Sample", role: "", groups: [], n: 0, team: false, alert: false }]
+const DECISION: Decision = {
+  id: 1, decided_on: "2026-12-24", topic: "Prices", text: "The new list is from Monday", who: "Alex Example", status: "active", note: "until spring", chat: "Team", link: "https://t.me/c/1/2",
+}
+const KINDS: AgentRequest["kind"][] = ["setting", "purge", "send", "edit", "delete", "react", "forward", "undo"]
+const REQUEST: AgentRequest = {
+  id: 1, kind: "send", status: "waiting", result: "", change: null, late: false, decided_by: null, text: 'Write to "Team"\n\nOn my way', at: ago(1), decided_at: null, account: "Work",
+}
+const AGENT: AgentWork = {
+  requests: [
+    ...KINDS.map((kind, i) => ({ ...REQUEST, id: 10 + i, kind })),
+    ...(["done", "failed", "declined", "expired"] as const).map((status, i) => (
+      { ...REQUEST, id: i + 1, status, decided_by: ["panel", "bot", "terminal", "client"][i]!, decided_at: ago(1), result: status === "failed" ? "the chat is gone" : "" })),
+    { ...REQUEST, id: 5, kind: "undo", status: "failed", change: 1, decided_by: "panel", decided_at: ago(1), result: "the chat is gone" },
+    { ...REQUEST, id: 6, kind: "undo", status: "approved", change: 2, decided_by: "panel", decided_at: ago(1) },
+  ],
+  journal: (["agent", "agent", "owner", "owner"] as const).map((by, i) => (
+    { id: i + 1, at: ago(2), text: 'chat "Team": saved', by, account: "Work", undone: i === 2, can_undo: i !== 2 })),
+}
+const SETTINGS: Settings = {
+  groups: [
+    { id: "voice", title: "Voice messages", shared: true, items: [
+      { key: "stt_on", label: "Recognize voice messages", help: "", min: 0, max: 0, unit: "", kind: "bool", value: true },
+      { key: "stt_month_hours", label: "Voice limit per month", help: "", min: 1, max: 200, unit: "h", kind: "int", value: 20 },
+      { key: "stt_scope", label: "Voice from", help: "", min: 0, max: 0, unit: "", kind: "choice", value: "all", options: { all: "all saved chats" } },
+    ] },
+    { id: "store", title: "What is saved", shared: false, items: [
+      { key: "folders", label: "Folders saved", help: "", min: 0, max: 0, unit: "", kind: "folders", value: ["Work", "Old"] },
+      { key: "work_folders", label: "Work folders", help: "", min: 0, max: 0, unit: "", kind: "folders", value: [] },
+      { key: "urgent_words", label: "Urgent words", help: "", min: 0, max: 0, unit: "", kind: "words", value: ["urgent"] },
+    ] },
+  ],
+  folders: ["Work"],
+  used: { voice: { n: 1200, hours: 1.25, usd: 0.5, waiting: 3, note: "The key does not work" } },
+  keys: [
+    { name: "openai", title: "OpenAI", hint: "abcd", status: "ok" }, { name: "anthropic", title: "Anthropic", hint: null, status: null },
+    { name: "groq", title: "Groq", hint: "efgh", status: "" }, { name: "other", title: "Other", hint: "ijkl", status: "the key does not fit" },
+  ],
+}
+
+/** The answer each page shows: with something in it, and with nothing. */
+const ANSWERS: Record<Page, [full: unknown, empty: unknown]> = {
+  chats: [CHATS, []], people: [{ people: PEOPLE, groups: [{ id: 1, name: "Stock", count: 1 }] }, { people: [], groups: [] }],
+  decisions: [[DECISION, { ...DECISION, id: 2, chat: null, link: null }], []], agent: [AGENT, { requests: [], journal: [] }], accounts: [ACCOUNTS, []],
+  settings: [withLevel({ ...SETTINGS, writes: "send" }), withLevel({ groups: [], folders: [], used: {}, keys: [], writes: "off" })],
+}
+
+/** The whole panel on this page, in two parts: the page itself and the menu beside it. */
+async function draw(page: Page, answer: unknown, wide = true) {
+  Object.assign(now, { page, wide })
+  vi.stubGlobal("location", { search: "?account=1" })
+  vi.stubGlobal("window", { innerWidth: 1440 })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Infinity, networkMode: "always" } } })
+  client.setQueryData(["accounts"], ACCOUNTS)
+  client.setQueryData(["status", "1"], STATUS)
+  const queryKey = page === "accounts" ? [page] : [page, "1"]
+  if (answer instanceof Error) {
+    client.removeQueries({ queryKey })
+    await client.prefetchQuery({ queryKey, queryFn: () => Promise.reject(answer) })
+  } else client.setQueryData(queryKey, answer)
+  const html = renderToStaticMarkup(createElement(QueryClientProvider, { client }, createElement(App)))
+  const [before, main, after] = html.split(/<main\b|<\/main>/)
+  return { main: main!, menu: before! + after! }
+}
+
+/** The texts with Ukrainian letters in them, those that only a screen reader says too. */
+const ukrainian = (html: string) => html.match(/[^<>"]*\p{Script=Cyrillic}[^<>"]*/gu) ?? []
+
+/** Pages with words of another folder on them. */
+const ALSO: Partial<Record<Page, string>> = { chats: "status", accounts: "status", agent: "shell" }
+
+for (const page of PAGES) {
+  it.skipIf([page, ALSO[page] ?? page].some((folder) => LEFT.has(folder)))(`has nothing Ukrainian on the page ${page}`, async () => {
+    for (const answer of [...ANSWERS[page], new Error("the database does not answer")]) for (const wide of [true, false]) {
+      const { main } = await draw(page, answer, wide)
+      expect(main).toContain("<h1")
+      expect(ukrainian(main)).toEqual([])
+    }
+  })
+}
+
+it.skipIf(["shell", "accounts", "status"].some((folder) => LEFT.has(folder)))("has nothing Ukrainian in the menu", async () => {
+  for (const answer of ANSWERS.agent) {   // the menu tells of the requests too
+    const { menu } = await draw("agent", answer)
+    expect(menu).toContain("<nav")
+    expect(ukrainian(menu)).toEqual([])
+  }
+})
+
+it("has nothing Ukrainian in what the pages share", () => {
+  const shared = [
+    createElement(LoadError, { title: "", text: "", onRetry: vi.fn(), busy: false }), createElement(RefreshButton, { busy: false, onClick: vi.fn() }),
+    createElement(LongText, { text: "a\n".repeat(9) }), createElement(SearchInput, { ref: null, value: "a", onChange: vi.fn(), onClear: vi.fn(), placeholder: "", label: "" }),
+  ].map((part) => renderToStaticMarkup(part)).join("")
+  expect(ukrainian(shared)).toEqual([])
+  for (const text of ["Try again", "Refresh", "Show in full", "Clear the search"]) expect(shared).toContain(text)
+  expect(titleOf("chats")).toMatch(/ - Unofficial Telegram MCP$/)
+})
+
+it("writes numbers and dates as the English do, the month as a word", () => {
+  expect([0, 5, 3_400_000, 4_260_000_000, 52_000_000_000].map(size)).toEqual(["0 MB", "under 1 MB", "3 MB", "4.3 GB", "52 GB"])
+  expect([count(12345), ...[1, 2, 1200].map(messages)]).toEqual(["12,345", "1 message", "2 messages", "1,200 messages"])
+  expect([day("2026-12-23T22:30:00Z"), moment("2026-07-01T09:05:00Z"), day(null), moment(null)]).toEqual(["24 Dec 2026", "1 Jul, 12:05", "-", "not yet"])
+  try {
+    showTimesOf("America/New_York")
+    expect([day("2026-12-23T02:30:00Z"), calendarDay("2026-12-24")]).toEqual(["22 Dec 2026", "24 Dec 2026"])
+  } finally {
+    showTimesOf("Europe/Kyiv")
+  }
+})
+
+it.skipIf(LEFT.has("settings"))("counts what was spent with a point", () => {
+  expect(usageLines("voice", SETTINGS.used.voice!).join()).toMatch(/1\.25.*0\.50/)
+})
+
+it("tells what did not work", async () => {
+  const said = vi.spyOn(toast, "error"), last = () => said.mock.lastCall![0]
+  failedAway("Work", "renamed", "the name is taken", true)
+  expect(last()).toBe("Work: not renamed, the name is taken")
+  failedAway("Work", "renamed", "no connection", false)
+  expect(last()).toBe("Work: it is not known whether it was renamed (no connection). Open it and check")
+
+  const why = async (answer: () => Promise<Response>) => {
+    vi.stubGlobal("fetch", answer)
+    return api.accounts().then(String, (e: Error) => e.message)
+  }
+  expect(await why(async () => { throw new TypeError("Failed to fetch") })).toBe("the server does not answer, check your internet connection")
+  expect(await why(async () => new Response("Bad Gateway", { status: 502 }))).toBe("the server is not available now, try again in a minute")
+  expect(await why(async () => new Response("<h1>Sign in</h1>"))).toBe("your sign-in has ended, reload the page")
+  expect(await why(async () => Response.json({}, { status: 418 }))).toBe("error 418")
+})
