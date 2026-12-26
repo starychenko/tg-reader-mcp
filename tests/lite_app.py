@@ -1174,6 +1174,19 @@ async def signing_in() -> None:
             await login.login(phone)
     answers: list[str] = []
     app = ["12345", "0123456789abcdef0123456789abcdef"]
+    # stopped at the code, by the phone or the QR code: what Telegram has taken is not asked for again, what it has refused is
+    for phone, error, kept in ((True, errors.ApiIdInvalidError(None), False), (True, None, True), (False, None, True)):
+        client = Client()
+        client.code_errors = [errors.PhoneCodeInvalidError(None)] * 5
+        client.qr_login = AsyncMock(return_value=SimpleNamespace(_resp=None))   # "The sign-in failed" right after the code is there
+        if error:
+            client.send_code_request = AsyncMock(side_effect=error)
+        try:
+            await run(client, *app, *(["+380501234567"] + ["0"] * 5 * (not error)) * phone, phone=phone)
+            raise AssertionError("signed in")
+        except (login.Stop, errors.ApiIdInvalidError):
+            assert ("TG_API_ID" in home.settings()) is kept and not home.session_made(), (phone, error)
+            home.SETTINGS.unlink(missing_ok=True)
     client = Client()
     client.code_errors = [errors.PhoneCodeInvalidError(None), errors.SessionPasswordNeededError(None), errors.PasswordHashInvalidError(None)]
     await run(client, *app, "+380 50 123-45-67", "11111", "22222", "wrong", "right", "1")

@@ -126,10 +126,11 @@ async def typed(prompt: str, hidden: bool = False) -> str:
     return (await line).strip()
 
 
-async def by_qr(client):
+async def by_qr(client, taken):
     print(tr("In Telegram on the phone: Settings - Devices - Link Desktop Device. Scan this code (or stop with Ctrl+C and run the same command with --phone):",
              "У Telegram на телефоні: Налаштування - Пристрої - Підключити пристрій. Скануй код (або зупини Ctrl+C і запусти ту саму команду з --phone):"))
     qr = await client.qr_login()
+    taken()
     while True:   # a code lives half a minute; Telegram answers only a wait() that is running
         answer = qr._resp
         if not isinstance(answer, auth.LoginToken):   # accepted between wait() and recreate()
@@ -147,7 +148,7 @@ async def by_qr(client):
             await qr.recreate()
 
 
-async def by_phone(client):
+async def by_phone(client, taken):
     for left in range(TRIES, 0, -1):
         value = await typed(tr("Phone with the country code (+...): ", "Телефон з кодом країни (+...): "))
         phone = utils.parse_phone("".join(c for c in value if c != "." and unicodedata.category(c) not in ("Cf", "Pd")))
@@ -155,6 +156,7 @@ async def by_phone(client):
             if not phone:
                 raise errors.PhoneNumberInvalidError(None)
             sent = await client.send_code_request(phone)
+            taken()
             break
         except errors.PhoneNumberInvalidError:
             print(tr("Telegram does not take this number.", "Telegram не приймає цей номер."))
@@ -261,12 +263,17 @@ async def login(phone: bool = False, new_app: bool = False) -> None:
     if not person():   # an agent that runs it would see the code
         raise Stop(tr(f"Run {home.RUN} login yourself, in a terminal window.", f"Запусти {home.RUN} login сам, у вікні терміналу."))
     api_id, api_hash = await application(new_app)
+
+    def taken() -> None:
+        """Telegram knows them: whoever stops at the code, to go on with --phone, does not look for them again. Those of the last sign-in stay."""
+        if not home.settings().get("TG_API_ID"):
+            home.remember(TG_API_ID=str(api_id), TG_API_HASH=api_hash)
     client = make_client("", api_id, api_hash, SignIn)
     pool = await store.open_db(home.DATABASE)
     try:
         await client.connect()
         try:
-            user = await (by_phone(client) if phone else by_qr(client))
+            user = await (by_phone if phone else by_qr)(client, taken)
         except errors.SessionPasswordNeededError:
             user = await by_password(client)
         try:
