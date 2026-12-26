@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 // The API of reader/admin.py. The account is always an argument: nothing here remembers one.
 import { showTimesOf } from "@/lib/format"
+import { tr } from "@/lib/lang"
 
 export interface Account {
   id: number
@@ -208,6 +209,8 @@ export class ApiError extends Error {
   }
 }
 
+const OFFLINE = tr("the server does not answer, check your internet connection", "сервер не відповідає, перевір інтернет")
+
 async function request<T>(path: string, body?: unknown, account?: string): Promise<T> {
   const url = account == null ? path : `${path}?account=${encodeURIComponent(account)}`
   let answer: Response
@@ -217,7 +220,7 @@ async function request<T>(path: string, body?: unknown, account?: string): Promi
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     }) })
   } catch {
-    throw new ApiError("сервер не відповідає, перевір інтернет", 0, {}, true)
+    throw new ApiError(OFFLINE, 0, {}, true)
   }
   let data: unknown
   try {
@@ -226,13 +229,13 @@ async function request<T>(path: string, body?: unknown, account?: string): Promi
     // the proxy answers for a panel that restarts, else it shows its sign-in and lets nothing through; a connection lost in the
     // middle of an answer is a TypeError in every browser, but what is no JSON is no instance of SyntaxError in Safari
     const down = answer.status >= 500, broken = e instanceof TypeError
-    throw new ApiError(down ? "сервер зараз недоступний, спробуй за хвилину"
-      : broken ? "сервер не відповідає, перевір інтернет" : "вхід завершився, онови сторінку", answer.status, {}, down || broken)
+    throw new ApiError(down ? tr("the server is not available now, try again in a minute", "сервер зараз недоступний, спробуй за хвилину")
+      : broken ? OFFLINE : tr("your sign-in has ended, reload the page", "вхід завершився, онови сторінку"), answer.status, {}, down || broken)
   }
   if (!answer.ok) {
     const fields = (data ?? {}) as Record<string, unknown>
     const reason = typeof fields.error === "string" ? fields.error : null   // the panel always names one, a proxy that answers for it does not
-    throw new ApiError(reason ?? `помилка ${answer.status}`, answer.status, fields, reason == null)
+    throw new ApiError(reason ?? tr(`error ${answer.status}`, `помилка ${answer.status}`), answer.status, fields, reason == null)
   }
   showTimesOf(answer.headers.get("X-Time-Zone"))   // with every answer: before the first of its dates is shown
   return data as T

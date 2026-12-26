@@ -23,7 +23,9 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
+import { tr } from "@/lib/lang"
 
+const TOGGLE = tr("Show or hide the menu", "Показати або сховати меню")
 const SIDEBAR_WIDTH = "16rem"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
@@ -201,8 +203,8 @@ function Sidebar({
           onCloseAutoFocus={focusTrigger}
         >
           <SheetHeader className="sr-only">
-            <SheetTitle>Меню</SheetTitle>
-            <SheetDescription>Акаунт, розділи панелі, стан збирача і тема.</SheetDescription>
+            <SheetTitle>{tr("Menu", "Меню")}</SheetTitle>
+            <SheetDescription>{tr("Account, pages of the panel, state of the collector and theme.", "Акаунт, розділи панелі, стан збирача і тема.")}</SheetDescription>
           </SheetHeader>
           <div className="flex h-full w-full flex-col">{children}</div>
         </SheetContent>
@@ -279,7 +281,7 @@ function SidebarTrigger({
       {...props}
     >
       <PanelLeftIcon />
-      <span className="sr-only">Показати або сховати меню</span>
+      <span className="sr-only">{TOGGLE}</span>
     </Button>
   )
 }
@@ -291,10 +293,10 @@ function SidebarRail({ className, ...props }: React.ComponentProps<"button">) {
     <button
       data-sidebar="rail"
       data-slot="sidebar-rail"
-      aria-label="Показати або сховати меню"
+      aria-label={TOGGLE}
       tabIndex={-1}
       onClick={toggleSidebar}
-      title="Показати або сховати меню"
+      title={TOGGLE}
       className={cn(
         "absolute inset-y-0 z-20 hidden w-4 -translate-x-1/2 transition-all ease-linear group-data-[side=left]:-right-4 group-data-[side=right]:left-0 after:absolute after:inset-y-0 after:left-1/2 after:w-[2px] hover:after:bg-sidebar-border sm:flex",
         "in-data-[side=left]:cursor-w-resize in-data-[side=right]:cursor-e-resize",

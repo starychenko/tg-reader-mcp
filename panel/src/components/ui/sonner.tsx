@@ -7,6 +7,7 @@ import {
 } from "lucide-react"
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
+import { tr } from "@/lib/lang"
 import { useTheme } from "@/lib/theme"
 
 const Toaster = ({ ...props }: ToasterProps) => {
@@ -16,8 +17,8 @@ const Toaster = ({ ...props }: ToasterProps) => {
     <Sonner
       theme={theme === "auto" ? "system" : theme}
       className="toaster group font-sans!"
-      containerAriaLabel="Сповіщення"
-      toastOptions={{ closeButtonAriaLabel: "Закрити", classNames: { closeButton: "touch-target" } }}
+      containerAriaLabel={tr("Notifications", "Сповіщення")}
+      toastOptions={{ closeButtonAriaLabel: tr("Close", "Закрити"), classNames: { closeButton: "touch-target" } }}
       icons={{
         success: <CircleCheckIcon className="size-4" />,
         info: <InfoIcon className="size-4" />,
