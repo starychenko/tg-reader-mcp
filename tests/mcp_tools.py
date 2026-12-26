@@ -2169,7 +2169,14 @@ async def sql_answers(pool) -> None:
     await logged(pool, "sql")   # rows are written in the background: the one of this call could come after the next one
     text = await failure(M.sql("SELECT nothing FROM v_messages"))   # where the agent errs must stay visible
     assert '"nothing" does not exist' in text, text
+    assert '"nothing" does not exist' in text, text
+    # and what there is in the views it has named: the description does not list the columns of all of them
+    assert "\nv_messages: chat_id, chat, msg_id, date, " in text and ", recognized, " in text and "v_chats" not in text, text
     assert (await logged(pool, "sql"))["error"] == "UndefinedColumnError"
+    text = await failure(M.sql("SELECT c.nothing FROM V_Decisions c JOIN v_tool_calls t ON true"))
+    assert re.search(r"\nv_decisions: id, .*\nv_tool_calls: id, at, tool, ", text), text
+    text = await failure(M.sql("SELECT nothing FROM (SELECT 1 AS one) x"))
+    assert text.count("\n") == 0, text
 
     # what a message has besides its words; an edit that only shows a reaction is none
     await message(pool, CHAT, 43, "за", edited_at=NOW, edit_hide=True, quote="хто за?", links="https://example.com тут",

@@ -3547,6 +3547,14 @@ async def _sql_rows(q: str) -> tuple[list, bool]:
     return [r["cells"] or [] for r in rows[:500]], len(rows) > 500
 
 
+async def _columns(q: str) -> str:
+    """The columns of the views a query names: the description does not list them all."""
+    rows = await (await sql_db()).fetch(
+        "SELECT v || ': ' || string_agg(attname, ', ' ORDER BY attnum) FROM unnest($1::text[]) v JOIN pg_attribute ON attrelid = to_regclass(v) "
+        "AND attnum > 0 AND NOT attisdropped GROUP BY v ORDER BY v", sorted(set(re.findall(r"\bv_\w+", q.lower()))))
+    return "\n".join(r[0] for r in rows)
+
+
 @tool(READ, "user", title=("Count with SQL", "Підрахунок через SQL"),
       uk="""Довільний SELECT лише на читання - для підрахунків і зведень. Views:
     v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id,
@@ -3591,7 +3599,11 @@ async def sql(query: str) -> str:
     q = query.strip().rstrip(";").strip()
     if not q:
         raise ValueError(tr("the query is empty", "порожній запит"))
-    rows, more = await _sql_rows(q)
+    try:
+        rows, more = await _sql_rows(q)
+    except asyncpg.UndefinedColumnError as e:
+        e.add_note(await _columns(q))
+        raise
     if not rows:
         return tr("0 rows", "0 рядків") + (f".{note}" if (note := await some_only()) else "")
     cols = [c[0] for c in rows[0]]   # by position: two columns may share a name (cells[1], cells[2])

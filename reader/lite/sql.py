@@ -308,6 +308,12 @@ def _words(e: sqlite3.Error, seconds: float) -> str:
     return f"SQLite: {text}"
 
 
+def _columns(con: sqlite3.Connection, query: str) -> str:
+    """The columns of the views the query names: the description does not list them all."""
+    return "".join(f"\n{v}: {', '.join(c[0] for c in con.execute(f'SELECT * FROM {v} LIMIT 0').description)}"
+                   for v in VIEWS if re.search(rf"\b{v}\b", query, re.I))
+
+
 async def run(path: Path, query: str, seconds: float = SECONDS) -> tuple[list[list[tuple[str, str | None, str]]], bool]:
     """The rows of the answer, each a list of (column, text, kind), and whether there are more."""
     if not re.match(r"(?:SELECT|WITH|VALUES)\b", query[_SKIP.match(query).end():], re.I):
@@ -332,7 +338,7 @@ async def run(path: Path, query: str, seconds: float = SECONDS) -> tuple[list[li
             rows = [[_shown(n, v) for n, v in zip(names, r)] for r in islice(cur, ROWS + 1)]
             return rows[:ROWS], len(rows) > ROWS
         except (sqlite3.Error, UnicodeEncodeError) as e:
-            raise SQLiteError(_words(e, seconds)) from None
+            raise SQLiteError(_words(e, seconds) + (_columns(con, query) if "no such column" in str(e) else "")) from None
         finally:
             con.close()
     task = asyncio.ensure_future(asyncio.to_thread(work))

@@ -129,6 +129,9 @@ async def silent_mistakes(path: Path) -> None:
         await sql.run(path, f"SELECT count(*), cell(cells, 1) FROM v_doc_rows r WHERE {what}")
     for query in ('SELECT count(*) FROM v_messages WHERE "sendername" = \'Ann\'', 'SELECT "nothing" FROM v_messages'):
         assert "no such column" in await refused_in(path, query, 5), query
+    # the description does not list the columns of all the views: the answer does, of those the query names
+    said = await refused_in(path, "SELECT d.none FROM V_Decisions d JOIN v_tool_calls ON 1", 5)
+    assert "\nv_decisions: id, " in said and "\nv_tool_calls: id, at, tool, " in said and "v_messages" not in said, said
     said = await refused_in(path, "SELECT date::date FROM v_messages", 5)
     assert "CAST(" in said and "token" not in said, said      # "token:" would be taken for the beginning of a secret
     assert "WITH" in await refused_in(path, "WITH people AS (SELECT DISTINCT sender_id FROM v_messages) SELECT count(*) FROM people", 5)
