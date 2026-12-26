@@ -40,9 +40,13 @@ export function ConnectPage() {
   return (
     <main tabIndex={-1} aria-busy={!data && !failure} className="mx-auto flex min-h-dvh w-full max-w-xl flex-col justify-center gap-4 px-4 py-6 outline-none">
       <p className="text-center text-sm text-muted-foreground">{PANEL}</p>
-      {failure ? <LoadError title={tr("Could not connect the app", "Не вдалося підключити застосунок")} text={failure} onRetry={() => void again()} busy={isFetching} />
-        : data ? <Question question={data} answering={answering} onAnswer={(yes) => void answer(data, yes)} />
-          : <p role="status" className="flex items-center justify-center gap-2 text-sm"><Spinner role="none" aria-hidden />{tr("Asking the app who it is...", "Питаємо застосунок, хто він...")}</p>}
+      {failure ? (
+        <LoadError title={tr("Could not connect the app", "Не вдалося підключити застосунок")} text={failure} onRetry={() => void again()} busy={isFetching} />
+      ) : data ? <Question question={data} answering={answering} onAnswer={(yes) => void answer(data, yes)} /> : (
+        <p role="status" className="flex items-center justify-center gap-2 text-sm">
+          <Spinner role="none" aria-hidden /> {tr("Asking the app who it is...", "Питаємо застосунок, хто він...")}
+        </p>
+      )}
     </main>
   )
 }
@@ -63,7 +67,9 @@ export function Question({ question: q, answering, onAnswer }: { question: AppQu
           <Alert key={text + site} role="note" className="border-warning/40 bg-warning/8 text-warning">
             <TriangleAlertIcon />
             {/* the name of a site is broken only where it is longer than the line */}
-            <AlertDescription className="text-foreground"><p>{text} <strong className="inline-block max-w-full font-medium wrap-anywhere">{site}</strong></p></AlertDescription>
+            <AlertDescription className="text-foreground">
+              <p>{text} <strong className="inline-block max-w-full font-medium wrap-anywhere">{site}</strong></p>
+            </AlertDescription>
           </Alert>
         ))}
         <dl className="grid gap-3">
@@ -75,8 +81,10 @@ export function Question({ question: q, answering, onAnswer }: { question: AppQu
           ))}
         </dl>
         <p className="text-sm text-muted-foreground">
-          {tr("It gets the same access as your agent, with every later change of it. You can take it back on the Agent page. Agree only if you have just started this in the app yourself.",
-            'Це той самий доступ, що має твій агент, з усіма його майбутніми змінами. Відкликати його можна на сторінці "Агент". Погоджуйся, лише якщо ти сам щойно почав це в застосунку.')}
+          {tr("It gets the same access as your agent, with every later change of it. You can take it back on the Agent page. "
+            + "Agree only if you have just started this in the app yourself.",
+            'Це той самий доступ, що має твій агент, з усіма його майбутніми змінами. Відкликати його можна на сторінці "Агент". '
+              + "Погоджуйся, лише якщо ти сам щойно почав це в застосунку.")}
         </p>
       </CardContent>
       <CardFooter className="gap-3 px-5 sm:justify-end">

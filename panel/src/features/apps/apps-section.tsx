@@ -59,14 +59,16 @@ export function AppsSection({ data, error, busy, onRetry }: { data: Apps | undef
           {data.apps.map((app) => (
             <li key={app.id} className="flex items-center gap-4 px-4 py-3">
               <div className="min-w-0 flex-1">
-                <p className="text-sm wrap-anywhere"><span className="font-medium">{app.host}</span> <span className="text-muted-foreground">"{app.name}"</span></p>
+                <p className="text-sm wrap-anywhere">
+                  <span className="font-medium">{app.host}</span> <span className="text-muted-foreground">"{app.name}"</span>
+                </p>
                 <p className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-muted-foreground tabular-nums">
                   <span>{tr(`connected ${moment(app.connected_at)}`, `підключено ${moment(app.connected_at)}`)}</span>
                   <span>{tr(`last used ${moment(app.used_at)}`, `востаннє ${moment(app.used_at)}`)}</span>
                 </p>
               </div>
-              <BusyButton variant="outline" size="sm" busy={revoking === app.id} aria-label={tr(`Revoke the access of ${app.host}`, `Відкликати доступ ${app.host}`)}
-                onClick={() => { focus.remember(); setAsking({ app, open: true }) }}>
+              <BusyButton variant="outline" size="sm" busy={revoking === app.id} onClick={() => { focus.remember(); setAsking({ app, open: true }) }}
+                aria-label={tr(`Revoke the access of ${app.host}`, `Відкликати доступ ${app.host}`)}>
                 {revoking === app.id && <Spinner />}{tr("Revoke", "Відкликати")}
               </BusyButton>
             </li>

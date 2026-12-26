@@ -92,7 +92,8 @@ def client_of(query: str) -> str:
     if q.get("resource") != RESOURCE:
         raise Wrong(tr(f"the app must be given exactly this address: {RESOURCE}", f"застосунку треба дати саме таку адресу: {RESOURCE}"))
     if "redirect_uri" not in q or len(q.get("state", "")) > 4096:
-        raise Wrong(tr("the app has not said where to answer, or wants too much carried back", "застосунок не сказав, куди відповідати, або просить передати назад забагато"))
+        raise Wrong(tr("the app has not said where to answer, or wants too much carried back",
+                       "застосунок не сказав, куди відповідати, або просить передати назад забагато"))
     host_of(q.get("client_id", ""))
     return q["client_id"]
 
@@ -166,7 +167,8 @@ async def issue(con, grant: int) -> dict:
     out = {}
     for kind, prefix, lives in (("access", "tga_", ACCESS), ("refresh", "tgr_", REFRESH)):
         out[kind] = prefix + secrets.token_urlsafe(32)
-        await con.execute("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ($1, $2, $3, now() + $4::interval)", _hash(out[kind]), grant, kind, lives)
+        await con.execute("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ($1, $2, $3, now() + $4::interval)",
+                          _hash(out[kind]), grant, kind, lives)
     await con.execute("UPDATE core.app_grants SET used_at = now() WHERE id = $1", grant)
     await con.execute("DELETE FROM core.app_tokens WHERE grant_id = $1 AND expires_at <= now()", grant)
     await con.execute("DELETE FROM core.app_grants g WHERE NOT EXISTS (SELECT 1 FROM core.app_tokens WHERE grant_id = g.id AND expires_at > now())")

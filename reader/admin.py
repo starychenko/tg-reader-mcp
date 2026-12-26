@@ -857,7 +857,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         async with (await pools.user(user_id())).acquire() as con, con.transaction():
             r = await con.fetchrow("DELETE FROM core.app_grants WHERE id = $1 RETURNING client_id, name", int(request.match_info["id"]))
             if r is None:
-                return web.json_response({"error": tr("this app is not connected any more, reload the page", "цей застосунок уже не підключено, онови сторінку")}, status=404)
+                return web.json_response({"error": tr("this app is not connected any more, reload the page",
+                                                      "цей застосунок уже не підключено, онови сторінку")}, status=404)
             await audit(con, of_app(r["client_id"], r["name"]) + tr("revoked", "відкликано"))
         return web.json_response({"ok": True})
 

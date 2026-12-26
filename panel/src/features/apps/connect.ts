@@ -12,17 +12,19 @@ function mayDo({ writes, direct }: Account) {
   if (writes === "self") return alone
   const chats = tr(`${count(direct)} ${plural(direct, "chat", "chats")}`, `${count(direct)} ${plural(direct, "чаті", "чатах")}`)
   return alone + (direct
-    ? tr(`; write to others in your name: in ${chats} at once, in the rest after you have confirmed it`, `; писати іншим від твого імені: у ${chats} одразу, в решті після твого підтвердження`)
+    ? tr(`; write to others in your name: in ${chats} at once, in the rest after you have confirmed it`,
+      `; писати іншим від твого імені: у ${chats} одразу, в решті після твого підтвердження`)
     : tr("; write to others in your name after you have confirmed it", "; писати іншим від твого імені після твого підтвердження"))
 }
 
 /** What the app gets with a yes, in lines of a name and its text. */
 export function givenBy({ accounts, closed }: AppQuestion): [name: string, text: string][] {
   const does = [...new Set(accounts.map(mayDo))]
-  const all = tr("read all of them", "читати всі")
+  const titles = accounts.map((a) => a.title).join(", "), all = tr("read all of them", "читати всі")
   return [
-    [plural(accounts.length, tr("Account", "Акаунт"), tr("Accounts", "Акаунти")), accounts.map((a) => a.title).join(", ") || tr("none is connected yet", "ще жодного не підключено")],
-    [tr("Chats", "Чати"), closed ? tr(`${all}, but not those closed to the agent (${count(closed)})`, `${all}, крім закритих для агента (${count(closed)})`) : all],
+    [plural(accounts.length, tr("Account", "Акаунт"), tr("Accounts", "Акаунти")), titles || tr("none is connected yet", "ще жодного не підключено")],
+    [tr("Chats", "Чати"), !closed ? all
+      : tr(`${all}, but not those closed to the agent (${count(closed)})`, `${all}, крім закритих для агента (${count(closed)})`)],
     ...(does.length < 2 ? does.map((text) => [tr("In Telegram", "У Telegram"), text] as [string, string])
       : accounts.map((a) => [tr(`In Telegram, ${a.title}`, `У Telegram, ${a.title}`), mayDo(a)] as [string, string])),
   ]
@@ -30,10 +32,16 @@ export function givenBy({ accounts, closed }: AppQuestion): [name: string, text:
 
 /** What the owner has to look at twice before a yes, and the site it is about. */
 export function doubtsOf({ host, to, loopback }: AppQuestion): [text: string, site: string][] {
-  return [
-    ...(loopback ? [[tr("Any program on this computer can receive the access. It goes to", "Отримати доступ може будь-яка програма на цьому компʼютері. Він піде на"), to] as [string, string]]
-      : to !== host ? [[tr("The access goes to another site:", "Доступ піде на інший сайт:"), to] as [string, string]] : []),
-    ...[...new Set([host, to])].filter((name) => /(^|\.)xn--/.test(name)).map((name) => [
-      tr("Letters of other alphabets in the address may only look like a site you know:", "Літери інших абеток в адресі можуть лише вдавати знайомий сайт:"), name] as [string, string]),
-  ]
+  const doubts: [string, string][] = []
+  if (loopback) {
+    doubts.push([tr("Any program on this computer can receive the access. It goes to",
+      "Отримати доступ може будь-яка програма на цьому компʼютері. Він піде на"), to])
+  } else if (to !== host) doubts.push([tr("The access goes to another site:", "Доступ піде на інший сайт:"), to])
+  for (const name of new Set([host, to])) {
+    if (/(^|\.)xn--/.test(name)) {
+      doubts.push([tr("Letters of other alphabets in the address may only look like a site you know:",
+        "Літери інших абеток в адресі можуть лише вдавати знайомий сайт:"), name])
+    }
+  }
+  return doubts
 }

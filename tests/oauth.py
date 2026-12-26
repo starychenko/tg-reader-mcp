@@ -37,7 +37,8 @@ CLIENT, CALLBACK = "https://chat.example/oauth/client.json", "https://chat.examp
 CODER = "https://code.example/client"   # a program on the computer of the owner
 VERIFIER = "v" * 50
 CHALLENGE = base64.urlsafe_b64encode(hashlib.sha256(VERIFIER.encode()).digest()).decode().rstrip("=")
-SITES = {CLIENT: {"client_id": CLIENT, "client_name": "Чат\u202e", "redirect_uris": [CALLBACK, "https://chat.example/other"], "token_endpoint_auth_method": "private_key_jwt"},
+SITES = {CLIENT: {"client_id": CLIENT, "client_name": "Чат\u202e", "redirect_uris": [CALLBACK, "https://chat.example/other"],
+                  "token_endpoint_auth_method": "private_key_jwt"},   # as ChatGPT has it, which can do without as well
          CODER: {"client_id": CODER, "client_name": "Coder", "redirect_uris": ["http://localhost/callback", "http://127.0.0.1:1234/callback"]}}
 
 
@@ -89,7 +90,8 @@ def words() -> None:
     for uri in (CALLBACK + "/", CALLBACK + "?a", "https://chat.example:8443/connector/callback", "http://chat.example/connector/callback", "https://evil.example/callback",
                 "javascript:alert(1)", "app://callback", "http://localhost/callback"):
         assert "не назвав" in wrong(query(redirect_uri=uri)), uri
-    for uri in ("http://chat.example/cb", "app://callback", "https://1.2.3.4/cb", "https://chat.example/cb#x", "https://chat.example\\@evil.example/", "http://localhost.evil.example/", "http://192.168.0.5/cb"):
+    for uri in ("http://chat.example/cb", "app://callback", "https://1.2.3.4/cb", "https://chat.example/cb#x", "https://chat.example\\@evil.example/",
+                "http://localhost.evil.example/", "http://192.168.0.5/cb"):
         assert "не назвав" in wrong(query(redirect_uri=uri), SITES[CLIENT] | {"redirect_uris": [uri]}), uri   # not even when it names it
     assert oauth.asked(query(), json.dumps(SITES[CLIENT] | {"client_name": "\ud800 a\n b" + "c" * 100})).name == "a b" + "c" * 57
     # a program on his computer: at any port, the rest as it is
@@ -185,7 +187,8 @@ class Way:
 
     async def call(self, token: str, tool: str | None = None) -> httpx.Response:
         body = {"method": "tools/call", "params": {"name": tool, "arguments": {}}} if tool else {"method": "tools/list"}
-        return await self.http.post("/mcp", headers={"Accept": "application/json, text/event-stream", "Authorization": "Bearer " + token}, json={"jsonrpc": "2.0", "id": 1, **body})
+        headers = {"Accept": "application/json, text/event-stream", "Authorization": "Bearer " + token}
+        return await self.http.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1, **body})
 
     async def apps(self) -> list[dict]:
         return (await self.panel.get("/api/apps", headers=ME)).json()["apps"]
@@ -219,7 +222,8 @@ async def whole(way: Way, pool) -> None:
     assert await pool.fetchval("SELECT count(*) FROM core.app_clients") == 0
     asked = await way.ask(client_id=CODER, redirect_uri="http://localhost:5555/callback")
     assert (asked["name"], asked["host"], asked["to"], asked["loopback"]) == ("Coder", "code.example", "localhost", True), asked
-    for change, why in (({"resource": None}, MCP + "/mcp"), ({"client_id": "https://nobody.example/c"}, "не відповідає"), ({"redirect_uri": "https://evil.example/"}, "не назвав")):
+    for change, why in (({"resource": None}, MCP + "/mcp"), ({"client_id": "https://nobody.example/c"}, "не відповідає"),
+                        ({"redirect_uri": "https://evil.example/"}, "не назвав")):
         r = await way.post("ask", {"query": query(**change)})
         assert r.status_code == 400 and why in r.json()["error"], r.text
     with patch.object(admin, "APP_SEC", 0.5), patch.object(courier, "answer", lambda *_a: asyncio.sleep(0)):
@@ -248,7 +252,8 @@ async def whole(way: Way, pool) -> None:
     dead(await way.token(grant_type="authorization_code"), "invalid_request")
     dead(await way.token(), "invalid_request")
     dead(await way.http.post("/oauth/token", json={"grant_type": "authorization_code"}), "invalid_request")
-    dead(await way.http.post("/oauth/token", content="grant_type=refresh_token&grant_type=refresh_token", headers={"Content-Type": "application/x-www-form-urlencoded"}), "invalid_request")
+    twice = {"content": "grant_type=refresh_token&grant_type=refresh_token", "headers": {"Content-Type": "application/x-www-form-urlencoded"}}
+    dead(await way.http.post("/oauth/token", **twice), "invalid_request")
     r = await way.exchange(code)
     first = r.json()
     assert r.status_code == 200 and r.headers["cache-control"] == "no-store" and (first["token_type"], first["expires_in"]) == ("Bearer", 3600), r.text
@@ -349,7 +354,8 @@ async def refreshing(way: Way, pool) -> None:
     await pool.execute("UPDATE core.app_tokens SET expires_at = now() WHERE kind = 'access'")
     assert (await way.call(one["access_token"])).status_code == 401
     assert (await way.refresh(one["refresh_token"], client_id=None)).status_code == 200
-    assert await pool.fetchval("SELECT count(*) FROM core.app_tokens t JOIN core.app_grants g ON g.id = grant_id WHERE client_id = $1 AND expires_at <= now()", CLIENT) == 0
+    assert await pool.fetchval("SELECT count(*) FROM core.app_tokens t JOIN core.app_grants g ON g.id = grant_id WHERE client_id = $1 AND expires_at <= now()",
+                               CLIENT) == 0
     await pool.execute("UPDATE core.app_tokens SET expires_at = now() WHERE grant_id = (SELECT id FROM core.app_grants WHERE client_id = $1)", CODER)
     new = (await way.exchange(await way.code())).json()
     assert await pool.fetchval("SELECT array_agg(client_id) FROM core.app_grants") == [CLIENT]

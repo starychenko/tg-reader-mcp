@@ -8,7 +8,10 @@ import type { AppQuestion } from "@/lib/api"
 import { ConnectPage } from "./connect-page"
 
 // As in load-errors.test.ts: the state lives outside, and every look at the page is a new drawing.
-const page = vi.hoisted(() => ({ state: [] as unknown[], at: 0, ask: undefined as unknown, settled: true, buttons: {} as Record<string, ComponentProps<"button"> & { busy: boolean }>, notice: undefined as unknown }))
+const page = vi.hoisted(() => ({
+  state: [] as unknown[], at: 0, ask: undefined as unknown, settled: true, notice: undefined as unknown,
+  buttons: {} as Record<string, ComponentProps<"button"> & { busy: boolean }>,
+}))
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
   useState: (first: unknown) => {
@@ -19,11 +22,15 @@ vi.mock("react", async (original) => ({
 }))
 vi.mock(import("@tanstack/react-query"), async (original) => ({ ...await original(), useQuery: ((options: unknown) => (page.ask as (o: unknown) => unknown)(options)) as never }))
 vi.mock("@/hooks/use-settled", () => ({ useSettled: () => page.settled }))
-vi.mock("@/components/busy-button", () => ({ BusyButton: (props: never) => { page.buttons[String((props as { children: unknown[] }).children.at(-1))] = props; return null } }))
+vi.mock("@/components/busy-button", () => ({
+  BusyButton: (props: never) => { page.buttons[String((props as { children: unknown[] }).children.at(-1))] = props; return null },
+}))
 vi.mock("@/components/load-error", () => ({ LoadError: (props: { text: string }) => { page.notice = props; return props.text } }))
 
 const QUERY = "?response_type=code&state=a%26b%2Bc", BACK = "https://chat.example/callback?code=c"
-const question: AppQuestion = { id: "q1", name: "Чат", host: "chat.example", to: "chat.example", loopback: false, accounts: [{ title: "Робочий", writes: "off", direct: 0 }], closed: 0 }
+const question: AppQuestion = {
+  id: "q1", name: "Чат", host: "chat.example", to: "chat.example", loopback: false, accounts: [{ title: "Робочий", writes: "off", direct: 0 }], closed: 0,
+}
 let sent: [path: string, body: unknown][], answers: (() => Response)[], went: string[], stop: () => void, client: QueryClient
 
 beforeEach(() => {
@@ -86,7 +93,10 @@ it("says what is wrong with the question and goes nowhere", async () => {
 })
 
 it("asks anew after an answer that was not taken", async () => {
-  answers = [() => Response.json(question), () => Response.json({ error: "це чекало задовго" }, { status: 409 }), () => Response.json({ ...question, id: "q2" }), () => Response.json({ to: BACK })]
+  answers = [
+    () => Response.json(question), () => Response.json({ error: "це чекало задовго" }, { status: 409 }),
+    () => Response.json({ ...question, id: "q2" }), () => Response.json({ to: BACK }),
+  ]
   await settled()
   press("Підключити")
   await vi.waitFor(() => expect(draw().notice?.text).toBe("це чекало задовго"))
