@@ -68,6 +68,12 @@ it("shows and hides the chat of its own row, and tells the rows and the texts th
   expect(seen.html).toContain("Агент шукає лише в тих чатах, які бачить")
 })
 
+it("has the card of what the agent sees above the views", () => {
+  draw([chat("a", "2026-12-03")])
+  expect(seen.html.indexOf("Що бачить агент")).toBeGreaterThan(-1)
+  expect(seen.html.indexOf("Що бачить агент")).toBeLessThan(seen.html.indexOf("Пошук за назвою"))
+})
+
 it("asks before the agent may write at once, takes that back without a question, and leaves the keyboard in the list", async () => {
   const allow = vi.fn(async () => {}), body = { closest: () => null }
   draw([chat("a", "2026-12-03"), { ...chat("b", "2026-12-02"), direct: true }], undefined, undefined, undefined, allow)

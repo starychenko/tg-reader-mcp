@@ -28,6 +28,7 @@ import { ChatsTable } from "./chats-table"
 import { ChatsToolbar } from "./chats-toolbar"
 import { purgeQuestion, writeQuestion } from "./describe"
 import { PageAlerts } from "./page-alerts"
+import { SightCard } from "./sight-card"
 import type { ChatActions } from "./use-chat-actions"
 import { useChats } from "./use-chats"
 import { chatsOf, countViews, viewOf, type Sort, type ViewId } from "./views"
@@ -110,6 +111,7 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
           {failure && <LoadError title={tr("Could not load the data", "Не вдалося отримати дані")} text={failure.message} onRetry={refresh} busy={busy} />}
           <PageAlerts accounts={accounts} status={status} onSignIn={onSignIn} />
           {(status.data || !failure) && <StatusCards status={status.data} />}
+          {chats && sight ? <SightCard {...{ sight, chats, accounts }} /> : !failure && <Skeleton className="h-13 shrink-0 rounded-lg" />}
           <div ref={box} className="flex flex-col gap-3">
             {(chats || !failure) && (
               <>
