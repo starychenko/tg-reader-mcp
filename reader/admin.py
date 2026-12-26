@@ -142,7 +142,7 @@ async def rename(con: asyncpg.Connection, account_id: int, label: str) -> None:
                                user_id(), account_id)
         return {plain(x).lower() for r in rows for x in r}
     if label and label.lower() in await others():
-        raise Refused(tr("another account is called so already", "так уже зветься інший акаунт"))
+        raise Refused(tr("another account already has this name", "так уже зветься інший акаунт"))
     await con.execute("UPDATE core.accounts SET label = $2 WHERE id = $1", account_id, label)
     title = await con.fetchval("SELECT title FROM core.account_titles WHERE id = $1", account_id)
     if plain(title).lower() in await others():   # an empty label: the name in Telegram may be another one's label
@@ -692,14 +692,14 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             raise web.HTTPBadRequest(reason=BAD) from None
         value = value.strip() if value is not None else None
         if value is not None and not settings.KEY_RE.fullmatch(value):
-            return web.json_response({"error": tr("this does not look like a key: copy the whole of it once more",
+            return web.json_response({"error": tr("this does not look like a key: copy all of it again",
                                                   "це не схоже на ключ: скопіюй його ще раз повністю")}, status=400)
         pool = request["db"]
         async with pool.acquire() as con, con.transaction():
             await con.execute("DELETE FROM secrets WHERE name = $1", name)
             if value is not None:
                 await con.execute("INSERT INTO secrets (name, value, hint) VALUES ($1, $2, $3)", name, value, value[-4:])
-            await audit(con, tr(f"key of {settings.PROVIDERS[name]}: ", f"ключ {settings.PROVIDERS[name]}: ")
+            await audit(con, tr(f"{settings.PROVIDERS[name]} key: ", f"ключ {settings.PROVIDERS[name]}: ")
                         + (tr("saved", "збережено") if value else tr("deleted", "видалено")))
         return web.json_response({"ok": True})
 
@@ -746,7 +746,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             status = await confirm.decide(con, n, yes, "panel")
             result = await con.fetchval("SELECT result FROM requests WHERE id = $1", n)
         if status == "expired":
-            return web.json_response({"error": tr("the time of the request is up: let the agent ask once more",
+            return web.json_response({"error": tr("the request has expired: let the agent ask again",
                                                   "строк запиту минув: нехай агент попросить ще раз")}, status=409)
         return web.json_response({"ok": True, "status": status} | ({"result": result} if result else {}))
 

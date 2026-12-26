@@ -562,7 +562,7 @@ async def in_the_panel(pool) -> None:
             "writing of the agent in Telegram: only reading -> only for yourself", 'chat "Bob": closed to the agent', 'chat "Bob": open to the agent', 'chat "Bob": do not save',
             'chat "Bob": delete what is saved', 'directory, Ann: role "", groups "Shop", team False, urgent False', "; taken out of groups: Shop",
             'group of people "Stock": made', 'group of people "Sales": new name "Sales 2"', 'group of people "Sales 2": deleted, people in it: 0',
-            'group of people "Shop": merged into "Stock", people there 0 -> 0', 'setting "Check the chats every": 120 -> 300', "key of OpenAI: saved", "key of OpenAI: deleted",
+            'group of people "Shop": merged into "Stock", people there 0 -> 0', 'setting "Check the chats every": 120 -> 300', "OpenAI key: saved", "OpenAI key: deleted",
             'decision #1 "prices": cancelled', 'decision #1 "prices": active again, Prices grow', 'account "Private": name "Home"')
     await pool.execute("DELETE FROM purge_requests; UPDATE core.accounts SET label = '' WHERE id = 1; DELETE FROM dialogs WHERE id IN (5, 111)")
 
@@ -592,7 +592,7 @@ async def recognition(pool) -> None:
         q = recognizer.Queue(pool, http, "voice", T.MEDIA_ROOT)
         await pool.execute("INSERT INTO user_settings (key, value) VALUES ('stt_on', 'true')")
         await q.step(await settings.values(pool))
-        english(q.note, "there is no key of ElevenLabs")
+        english(q.note, "there is no ElevenLabs key")
         await pool.execute("INSERT INTO secrets (name, value, hint) VALUES ('elevenlabs', 'k', 'k')")
         (T.MEDIA_ROOT / "voice.bin").write_bytes(b"OggS\0\0" + struct.pack("<q", 48000) + bytes(999))
         await T.message(pool, TEAM, 40, media="voice message", media_kind="voice", media_status="stored", media_path="voice.bin")

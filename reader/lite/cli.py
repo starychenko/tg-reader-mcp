@@ -707,11 +707,11 @@ async def _key_of(source: str, saved: str | None) -> tuple[str, str]:
     from ..lang import tr
     from . import login
     service = settings.PROVIDERS[source]
-    ask = tr(f"The key of {service} (not shown; Enter - the saved one): ", f"Ключ {service} (не видно; Enter - збережений): ") if saved else \
-        tr(f"The key of {service} (not shown): ", f"Ключ {service} (не видно): ")
+    ask = tr(f"The {service} key (not shown; Enter - the saved one): ", f"Ключ {service} (не видно; Enter - збережений): ") if saved else \
+        tr(f"The {service} key (not shown): ", f"Ключ {service} (не видно): ")
     key = await login.typed(ask, hidden=True) or saved or ""
     if not settings.KEY_RE.fullmatch(key):
-        raise login.Stop(tr("This does not look like a key: copy the whole of it once more. Nothing is changed.",
+        raise login.Stop(tr("This does not look like a key: copy all of it again. Nothing is changed.",
                             "Це не схоже на ключ: скопіюй його ще раз повністю. Нічого не змінено."))
     logging.getLogger("httpx").setLevel(logging.WARNING)   # the library of the tools turns the log on: a line of it for every request
     async with recognizer.web() as http:

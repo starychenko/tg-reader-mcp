@@ -1340,7 +1340,7 @@ async def voice_by_key() -> None:
     await pool.execute("UPDATE recognition_usage SET seconds = 3600")
     await voices(pool, 2)
     q, n = recognizer.Queue(pool, None, "voice", home.MEDIA / "acc_1"), len(got)
-    assert await q.step(await settings.values(pool)) == 60 and "limit of the month" in q.note and len(got) == n, q.note
+    assert await q.step(await settings.values(pool)) == 60 and "monthly limit" in q.note and len(got) == n, q.note
     # another program holds the archive when the answer comes: what is paid for waits, and is not sent anew
     await pool.execute("UPDATE recognition_usage SET seconds = 0")
     await pool.change(lambda con: con.execute("PRAGMA busy_timeout = 50"))
@@ -1373,7 +1373,7 @@ async def voice_command() -> None:
         return httpx.Response(401 if bad in request.headers.get("Authorization", "") else 200, json={})
 
     async def typed(prompt, hidden=False):
-        assert hidden == prompt.startswith("The key of"), prompt
+        assert hidden == (" key (not shown" in prompt), prompt
         said.append(prompt)
         return words.pop(0)
 

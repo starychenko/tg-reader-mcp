@@ -262,14 +262,14 @@ for label in ("пароль", "пароль від", "pin", "pass", "api key", "
               "password for a b c d e f g", "password changed to", "login code for x", "otp is", "your otp", "4821 is your", "4821 is your x"):
     for space in " \t\n\u00a0":
         for end in ("x", "."):
-            t0 = time.perf_counter()
+            t0 = time.process_time()
             mask(label + space * 4000 + end)
-            assert time.perf_counter() - t0 < 0.5, (label, space, end, time.perf_counter() - t0)
+            assert time.process_time() - t0 < 0.5, (label, space, end, time.process_time() - t0)
 # nor does one long word of nothing but labels: it is not read to its end from each of them
 for raw in ("пін:" * 7500, "token=abc1&pin=1&" * 1700, "pass:" * 6000, "password for " * 2500 + "pin:x"):
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     assert mask(raw).count("[приховано]") == 1, mask(raw)[:200]
-    assert time.perf_counter() - t0 < 0.5, (raw[:20], time.perf_counter() - t0)
+    assert time.process_time() - t0 < 0.5, (raw[:20], time.process_time() - t0)
 # nor does a text made of nothing but the first letters of tokens. A token is hidden after them too, however long it is,
 # and with "-eyJ" at the very end of its own first part: {"alg":"HS256","kid":"a>{"}
 for raw in ("eyJ-" * 7500, "eyJabcdefgh-" * 2500, "eyJabcdefgh.eyJ" + "-eyJ" * 7000):

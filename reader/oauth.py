@@ -156,7 +156,7 @@ async def take(con, token: str, kind: str):
                                    "це загублена відповідь; якщо просить підключити його знову, спершу відклич його в адмінці"))
     else:
         await con.execute("DELETE FROM core.app_grants WHERE id = $1", row["id"])
-        await journal.told(con, tr(f"app {app} is cut off: an old key of it was used again, so somebody may have a copy. Connect it anew if you need it",
+        await journal.told(con, tr(f"app {app} is cut off: its old key was used again, so somebody may have a copy. Connect it again if you need it",
                                    f"застосунок {app} відключено: його старий ключ використали ще раз, тож у когось може бути копія. "
                                    "Якщо він потрібен, підключи його заново"))
     return None

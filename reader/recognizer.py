@@ -258,7 +258,7 @@ class Queue:
         own = provider == "telegram"   # no key, and nothing to pay for
         key = "-" if own else await self.pool.fetchval("SELECT value FROM secrets WHERE name = $1", provider)
         if not key:
-            self.note = tr(f"there is no key of {settings.PROVIDERS[provider]}", f"немає ключа {settings.PROVIDERS[provider]}")
+            self.note = tr(f"there is no {settings.PROVIDERS[provider]} key", f"немає ключа {settings.PROVIDERS[provider]}")
             return 30
         asks = key, self.model(c), c.stt_lang
         if self.asks and self.asks != asks:   # what was refused or not answered before may be taken now
@@ -269,7 +269,7 @@ class Queue:
             self.note = self.stopped[1]
             return 30
         if not own and await self.over_limit(c):
-            self.note = tr("the limit of the month is used up", "місячний ліміт вичерпано")
+            self.note = tr("the monthly limit is used up", "місячний ліміт вичерпано")
             return 60
         if not self.media_dir.is_dir():   # a missing file is recorded as an error; a missing folder is waited for
             self.note = tr("there is no folder with the files", "немає теки з файлами")
