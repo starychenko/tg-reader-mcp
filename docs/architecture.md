@@ -300,5 +300,5 @@ edition it is run by the process that holds the connection, and it asks Telegram
 photo recognition, the panel, the bot, the digest, several accounts, a sealed session, connecting apps by OAuth, or events for them.
 
 `uvx` runs a program from the cache of uv, which can be cleaned at any time, so `setup` first installs it with `uv tool install` from the same source
-it was started from (`home.source()`: a commit in Git, an archive, a folder or a name on PyPI) and hands over to the installed one. For this reason what was installed from Git
-stays at its commit, and `uv tool upgrade` does not change it: a new version is installed by the same line with `uvx`.
+it was started from (`home.source()`: a name on PyPI, a commit in Git, an archive or a folder) and hands over to the installed one. For this reason what was installed from Git
+stays at its commit, and `uv tool upgrade` does not change it: a new version is installed by the same line with `uvx --from git+...`.

@@ -5,6 +5,12 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+### Changed
+- The light edition is installed from [PyPI](https://pypi.org/project/tg-reader-mcp/), without Git: `uvx tg-reader-mcp setup`. After that
+  `uv tool upgrade tg-reader-mcp` updates it. What you installed from Git or the archive moves to PyPI once, with
+  `uv tool install --force tg-reader-mcp`.
+- Releases are listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `io.github.starychenko/tg-reader-mcp`, beginning with the next one.
+
 ## [1.2.0] - 2026-12-26
 
 You can now show agents only the chats you choose. Messages can be formatted, carry a file and be scheduled. The light edition is set up with one
@@ -16,9 +22,8 @@ light edition, OAuth and events have passed tests with stand-ins, but have not b
 
 **When updating**
 
-- Light edition: close the AI clients and `tg-reader-mcp serve`, then run the command from step 2 of the
-  [README](README.md#light-edition-start-in-five-minutes) again. After that version 1.1.0 can no longer open the database: if you may want to go back,
-  copy `~/.tg-reader` first.
+- Light edition: close the AI clients and `tg-reader-mcp serve`, then run `uv tool install --force tg-reader-mcp`. After that version 1.1.0 can no
+  longer open the database: if you may want to go back, copy `~/.tg-reader` first.
 - Server: `./deploy.sh` as usual. There is a new container, `courier`, and `deploy.sh` makes the password for it, `COURIER_DB_PASSWORD`. If you
   update by hand, put your own in `.env`: letters and digits, 16 or more.
 - `AGENT_LANG` now sets the language of the panel and the digest too: with `en` they switch to English. What is already stored (labels of

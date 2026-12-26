@@ -604,8 +604,8 @@ FROM v_tool_calls WHERE at > now() - interval '7 days' GROUP BY 1 ORDER BY 2 DES
 
 ## Випуск
 
-Легкий варіант потрапляє на PyPI з GitHub Actions (`.github/workflows/publish.yml`), коли на GitHub опубліковано реліз. Пароля чи токена немає:
-PyPI впізнає сам workflow.
+Легкий варіант потрапляє на PyPI, а його опис (`server.json`) - у [реєстр MCP](https://registry.modelcontextprotocol.io), з GitHub Actions
+(`.github/workflows/publish.yml`), коли на GitHub опубліковано реліз. Пароля чи токена немає: обидва впізнають сам workflow.
 
 Один раз, до першого релізу:
 
@@ -615,7 +615,7 @@ PyPI впізнає сам workflow.
 
 Кожна версія:
 
-1. Номер у `pyproject.toml` і розділ у `CHANGELOG.md`, усе в `main`.
+1. Той самий номер у `pyproject.toml` і двічі в `server.json` (`tests/texts.py` звіряє), розділ у `CHANGELOG.md`, усе в `main`.
 2. Реліз на GitHub з тегом `vX.Y.Z`, той самий номер: з іншим workflow зупиниться.
 3. Actions > publish > Review deployments > Approve.
 

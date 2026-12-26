@@ -382,8 +382,8 @@ A new sign-in helps only when `secrets/master.key` and `secrets/master.pub` are 
 
 ## Releasing
 
-The light edition gets to PyPI from GitHub Actions (`.github/workflows/publish.yml`) when a release is published on GitHub. There is no password or token: PyPI
-recognizes the workflow itself.
+The light edition gets to PyPI, and what `server.json` says of it to the [MCP registry](https://registry.modelcontextprotocol.io), from GitHub Actions
+(`.github/workflows/publish.yml`) when a release is published on GitHub. There is no password or token: both recognize the workflow itself.
 
 Once, before the first release:
 
@@ -393,7 +393,7 @@ Once, before the first release:
 
 For every version:
 
-1. The number in `pyproject.toml` and a section in `CHANGELOG.md`, all in `main`.
+1. The same number in `pyproject.toml` and twice in `server.json` (`tests/texts.py` compares them), a section in `CHANGELOG.md`, all in `main`.
 2. A release on GitHub with the tag `vX.Y.Z`, the same number: with another one the workflow stops.
 3. Actions > publish > Review deployments > Approve.
 

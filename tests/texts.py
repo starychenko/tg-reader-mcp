@@ -132,8 +132,11 @@ for _name, _line in (("README.md", "# Unofficial Telegram MCP\n"), ("README.uk.m
     assert _line in (_root / _name).read_text(encoding="utf-8"), _name
 # PyPI shows README.md without the repository around it, and the registry of MCP servers looks in it for the name and
 # takes a description of up to 100 characters
-_readme, _said = (_root / "README.md").read_text(encoding="utf-8"), tomllib.loads((_root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["description"]
-assert "\n<!-- mcp-name: io.github.starychenko/tg-reader-mcp -->\n" in _readme and len(_said) <= 100, len(_said)
+_readme, _project = (_root / "README.md").read_text(encoding="utf-8"), tomllib.loads((_root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+_server = json.loads((_root / "server.json").read_text(encoding="utf-8"))
+assert f"\n<!-- mcp-name: {_server['name']} -->\n" in _readme and len(_project["description"]) <= 100, len(_project["description"])
+assert _server["description"] == _project["description"] and _server["packages"][0]["identifier"] == _project["name"]
+assert {_server["version"], *(p["version"] for p in _server["packages"])} == {_project["version"]}, "raise the version in server.json too"
 _there = re.findall(r"\]\(([^)#][^)]*)\)|src=\"([^\"]+)\"", _readme)
 assert len(_there) > 20 and not (_bad := [a or b for a, b in _there if not (a or b).startswith("https://")]), _bad
 for _path in re.findall(r"https://(?:github\.com/starychenko/tg-reader-mcp/blob|raw\.githubusercontent\.com/starychenko/tg-reader-mcp)/main/([^)\"#]+)", _readme):
