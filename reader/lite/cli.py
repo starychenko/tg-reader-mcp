@@ -6,11 +6,10 @@ import json
 import os
 import re
 import secrets
-import shlex
-import shutil
 import socket
+import subprocess
 import sys
-import zlib
+import tomllib
 from pathlib import Path
 
 from . import home
@@ -29,50 +28,63 @@ def _terminal() -> None:
             k32.SetConsoleMode(out, mode.value | 4)
 
 
+def _uv_command() -> Path | None:
+    """The command that uv has made of this copy. uvx runs an installed one as well, by another path, and a client must not get two."""
+    try:
+        made = tomllib.loads((Path(sys.prefix) / "uv-receipt.toml").read_text(encoding="utf-8"))["tool"]["entrypoints"]
+        return next(Path(e["install-path"]) for e in made if e["name"] == home.NAME)
+    except (OSError, ValueError, LookupError, StopIteration):   # not installed by uv
+        return None
+
+
 def command() -> list[str]:
     """How a client starts it. The full path: an application with windows does not know the PATH of a terminal."""
     if Path(sys.argv[0]).suffix == ".py":   # python -m reader.lite
         return [sys.executable, "-m", __package__]
-    here = shutil.which(sys.argv[0]) or shutil.which(home.NAME) or home.NAME
+    if home.UVX:   # not by its path in the cache, which is gone after a cleaning
+        return [home.program("uvx") or "uvx", *home.CALL[1:]]
+    if made := _uv_command():
+        return [str(made)]
+    here = home.program(sys.argv[0]) or home.program(home.NAME) or home.NAME
     return [str(Path(here).absolute()) if os.path.exists(here) else here]
 
 
 def snippets(cmd: str, *args: str) -> str:
     from ..lang import tr
-    server, name = {"command": cmd, "args": list(args)}, "telegram"
-    env = {"TG_READER_HOME": str(home.HOME)} if os.environ.get("TG_READER_HOME") else {}
-    if env:
-        server["env"] = env
-        # another name: a client has one server under one. Of letters that every client takes
-        name += "-" + (re.sub(r"[^a-z0-9]+", "-", home.HOME.name.lower()).strip("-") or f"{zlib.crc32(str(home.HOME).encode()):08x}")
-    # in quotes always: Git Bash takes the backslashes out of a path without them
-    quoted = (lambda x: f'"{x}"') if os.name == "nt" else shlex.quote
-    # -e is not the last one: where "--" gets lost (claude.ps1 of npm), it would take what follows for one more variable
-    line = " ".join(["claude mcp add", *(f"-e {k}={quoted(v)}" for k, v in env.items()), f"--scope user {name} --", *map(quoted, (cmd, *args))])
-    toml = "\n".join([f"[mcp_servers.{name}]", f"command = {json.dumps(cmd)}", *([f"args = {json.dumps(args)}"] if args else []), "startup_timeout_sec = 60", "tool_timeout_sec = 120",
-                      *(["env = { " + ", ".join(f"{k} = {json.dumps(v)}" for k, v in env.items()) + " }"] if env else [])])
+    from . import clients
+    name, server = clients.entry(cmd, *args)
+    line, toml = clients.claude_line(name, server), clients.toml(name, server | clients.WAITS)
+    usual, copilot = (json.dumps({"mcpServers": {name: x}}, indent=2, ensure_ascii=False) for x in (server, {"type": "stdio", **server, "tools": ["*"]}))
     return tr(f"""Claude Code:
 
 {line}
 
 Claude Desktop (Settings - Developer - Edit Config), Cursor (~/.cursor/mcp.json); restart the application after that:
 
-{json.dumps({"mcpServers": {name: server}}, indent=2)}
+{usual}
 
 Codex (~/.codex/config.toml):
 
 {toml}
+
+A recent VS Code, Copilot CLI (~/.copilot/mcp-config.json):
+
+{copilot}
 """, f"""Claude Code:
 
 {line}
 
 Claude Desktop (Налаштування - Developer - Edit Config), Cursor (~/.cursor/mcp.json); після цього перезапусти програму:
 
-{json.dumps({"mcpServers": {name: server}}, indent=2)}
+{usual}
 
 Codex (~/.codex/config.toml):
 
 {toml}
+
+Нещодавній VS Code, Copilot CLI (~/.copilot/mcp-config.json):
+
+{copilot}
 """)
 
 
@@ -96,12 +108,141 @@ async def cmd_connect(_args) -> None:
     print(snippets(*command()))
 
 
+async def _me(pool) -> str | None:
+    """Who is signed in; None: nobody, or the session is over."""
+    st = {r["key"]: r["value"] for r in await pool.fetch("SELECT key, value FROM state WHERE key IN ('me', 'session')")}
+    return json.loads(st["me"])["name"] if "me" in st and home.session_made() and st.get("session", "") in ("", "ok") else None
+
+
+def _in_a_package() -> bool:
+    """In a terminal that an application from the Microsoft Store has started. AppData is a copy of its own there."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    return ctypes.windll.kernel32.GetCurrentPackageFullName(ctypes.byref(ctypes.c_uint32(0)), None) != 15700   # APPMODEL_ERROR_NO_PACKAGE
+
+
+async def cmd_setup(args) -> None:
+    from ..lang import tr
+    from . import login
+    _person("setup")
+    if _in_a_package():
+        raise login.Stop(tr("This terminal belongs to an application that keeps its files apart, and the others would not see what is set up here: open an ordinary terminal window.",
+                            "Цей термінал належить застосунку, який тримає свої файли окремо, і решта не побачить налаштованого тут: відкрий звичайне вікно терміналу."))
+    if args.remove:
+        await _disconnect()
+        return
+    if home.UVX:
+        raise SystemExit(await _install())
+    if me := await _with_db(_me):
+        print(tr(f"Signed in to Telegram as {me}.", f"Вхід у Telegram уже виконано: {me}."))
+    else:
+        try:
+            await login.login(args.phone)
+        except EOFError:
+            raise
+        except Exception as e:
+            raise login.Stop(login.reason(e)) from None
+    # ----- "chosen chats": the question which chats agents see (login.ask_sight) goes here, before any client can start the server -----
+    await _connect()
+
+
+async def _install() -> int:
+    """uvx runs the program out of a cache, and it has to stay: the clients start it, and the owner has commands for it. So the very same
+    one is installed and goes on from here. Returns what it has ended with."""
+    from ..lang import tr
+    from .login import Stop, yes
+    uv, install = os.environ.get("UV") or home.program("uv") or "uv", ["tool", "install", home.source()]
+    line = " ".join(["uv", *install])
+    print(tr(f"The program has to be installed, so that the AI clients can start it: {line}", f"Програму треба встановити, щоб AI-клієнти могли її запускати: {line}"))
+    if not await yes(tr("Install it? y - yes, n - no: ", "Встановити? y - так, n - ні: ")):
+        raise Stop(tr("Nothing is changed.", "Нічого не змінено."))
+    if subprocess.run([uv, *install]).returncode:
+        raise Stop(tr(f"It is not installed. Close the AI clients, if any is open, then run: {line}\nAnd after that: {home.NAME} setup",
+                      f"Не встановлено. Закрий AI-клієнти, якщо якийсь відкрито, потім запусти: {line}\nА після цього: {home.NAME} setup"))
+    folder = subprocess.run([uv, "tool", "dir", "--bin"], stdout=subprocess.PIPE, check=True).stdout.decode().strip()
+    return subprocess.call([str(Path(folder) / (home.NAME + ".exe" * (os.name == "nt"))), *sys.argv[1:]])
+
+
+async def _connect() -> None:
+    from ..lang import tr
+    from . import clients
+    from .login import yes
+    name, server = clients.entry(*command())
+    there, by_hand, done = clients.found(), False, False
+    for c in there:
+        print()
+        try:
+            text = clients.read(c.path)
+            mine = clients.names(text, c.kind)
+            entry = server if mine else server | c.extra
+            if clients.edited(text, c.kind, name, entry) == text:
+                print(tr(f"{c.title}: connected already.", f"{c.title}: уже підключено."))
+                done = True
+                continue
+            print(f"{c.title}, {c.path}:\n{clients.shown(c, mine[0] if mine else name, entry)}")
+            if c.title == "Claude Desktop":
+                print(tr("If it is open, quit it first, not only close its window (its icon near the clock, Quit; on a Mac Cmd+Q): it writes this file itself while it runs.",
+                         "Якщо його відкрито, спершу вийди з нього, а не лише закрий вікно (значок біля годинника, Quit; на Mac Cmd+Q): поки він працює, він сам пише цей файл."))
+            if not await yes(tr("Connect it? y - yes, n - no: ", "Підключити? y - так, n - ні: ")):
+                print(tr("It is left as it was.", "Залишено як було."))
+                continue
+            clients.put(c, name, entry)
+            print(tr(f"{c.title}: connected.", f"{c.title}: підключено."))
+            done = True
+        except (clients.Unfit, OSError, subprocess.SubprocessError) as e:
+            _not_changed(c, e)
+            by_hand = True
+    if not there:
+        print(tr("No AI client that can be connected by itself is found here.", "Тут не знайдено AI-клієнтів, які можна підключити автоматично."))
+    if by_hand or not there:
+        print(tr(f"To connect one by hand:\n\n{snippets(*command())}", f"Підключити вручну:\n\n{snippets(*command())}"))
+    if done:
+        print(tr("\nRestart the clients that are open; in Claude Code begin a new session. Then ask, for example: what in Telegram is waiting for my answer?",
+                 "\nПерезапусти відкриті клієнти; у Claude Code почни нову сесію. Потім спитай, наприклад: що в Telegram чекає моєї відповіді?"))
+    if (made := _uv_command()) and made.parent not in map(Path, os.environ.get("PATH", "").split(os.pathsep)):
+        print(tr(f"\nThe terminal does not find {home.NAME} yet: run uv tool update-shell and open a new one.",
+                 f"\nТермінал ще не знаходить {home.NAME}: запусти uv tool update-shell і відкрий новий."))
+
+
+def _not_changed(c, e: Exception) -> None:
+    from ..lang import tr
+    from . import clients
+    print(f"{c.title}, {c.path}: {e}.")
+    if (old := clients.backup(c.path)).exists():
+        print(tr(f"As it was before: {old}", f"Яким він був до цього: {old}"))
+
+
+async def _disconnect() -> None:
+    from ..lang import tr
+    from . import clients
+    from .login import yes
+    was = False
+    for c in clients.found():
+        try:
+            if not (mine := clients.names(clients.read(c.path), c.kind)):
+                continue
+            was = True
+            print(f"{c.title}, {c.path}: {', '.join(mine)}")
+            if await yes(tr("Take it out? y - yes, n - no: ", "Прибрати? y - так, n - ні: ")):
+                clients.put(c, mine[0], None)
+                print(tr("It is taken out.", "Прибрано."))
+        except (clients.Unfit, OSError, subprocess.SubprocessError) as e:
+            _not_changed(c, e)
+    if not was:
+        print(tr("It is in none of the AI clients found here.", "Його немає в жодному зі знайдених тут AI-клієнтів."))
+    print(tr(f"What stays: the folder {home.HOME} with the archive and the sign-in; the session \"Reader\" in Telegram, Settings - Devices; the program itself, "
+             f"uv tool uninstall {home.NAME} removes it.",
+             f"Що лишається: тека {home.HOME} з архівом і входом; сесія \"Reader\" у Telegram, Налаштування - Пристрої; сама програма, "
+             f"її видаляє uv tool uninstall {home.NAME}."))
+
+
 def _not_yet() -> str:
     from ..lang import tr
-    return tr("The chats and folders are not known yet: they are read when the program connects. Run tg-reader-mcp login, then "
-              "tg-reader-mcp serve for a minute, or open an AI client.",
-              "Чати й папки ще невідомі: вони читаються, коли програма підключиться. Запусти tg-reader-mcp login, потім "
-              "tg-reader-mcp serve на хвилину або відкрий AI-клієнт.")
+    return tr(f"The chats and folders are not known yet: they are read when the program connects. Run {home.RUN} setup, then "
+              f"{home.RUN} serve for a minute, or open an AI client.",
+              f"Чати й папки ще невідомі: вони читаються, коли програма підключиться. Запусти {home.RUN} setup, потім "
+              f"{home.RUN} serve на хвилину або відкрий AI-клієнт.")
 
 
 async def cmd_folders(_args) -> None:
@@ -224,7 +365,7 @@ def _person(what: str) -> None:
     from ..lang import tr
     from .login import Stop, person
     if not person():
-        raise Stop(tr(f"Run {home.NAME} {what} yourself, in a terminal window.", f"Запусти {home.NAME} {what} сам, у вікні терміналу."))
+        raise Stop(tr(f"Run {home.RUN} {what} yourself, in a terminal window.", f"Запусти {home.RUN} {what} сам, у вікні терміналу."))
 
 
 def _level(level: str) -> str:
@@ -263,8 +404,8 @@ async def cmd_writes(args) -> None:
         if args.level and args.level != "off":
             print(tr("The AI client sees the new tools after it is started again.", "Нові інструменти AI-клієнт побачить після перезапуску."))
         if args.level == "send":
-            print(tr(f"To let agents write in a chat at once: {home.NAME} allow <chat>. To answer what an agent asks: {home.NAME} approve, if the client itself does not ask you.",
-                     f"Щоб агенти писали в чат одразу: {home.NAME} allow <чат>. Відповісти на запит агента: {home.NAME} approve, якщо клієнт не питає сам."))
+            print(tr(f"To let agents write in a chat at once: {home.RUN} allow <chat>. To answer what an agent asks: {home.RUN} approve, if the client itself does not ask you.",
+                     f"Щоб агенти писали в чат одразу: {home.RUN} allow <чат>. Відповісти на запит агента: {home.RUN} approve, якщо клієнт не питає сам."))
     await _with_db(writes)
 
 
@@ -277,7 +418,7 @@ async def cmd_allow(args) -> None:
         if not args.chat:
             rows = await pool.fetch("SELECT chat_id, coalesce(d.title, w.title) AS title FROM direct_chats w LEFT JOIN dialogs d ON d.id = w.chat_id ORDER BY 2, 1")
             print("\n".join(f"{r['chat_id']:>16}  {line(r['title'])}" for r in rows)
-                  or tr(f"There is no chat where agents write at once. To allow one: {home.NAME} allow <chat>.", f"Немає чатів, куди агенти пишуть одразу. Дозволити: {home.NAME} allow <чат>."))
+                  or tr(f"There is no chat where agents write at once. To allow one: {home.RUN} allow <chat>.", f"Немає чатів, куди агенти пишуть одразу. Дозволити: {home.RUN} allow <чат>."))
             return
         if not args.no:   # to take it back needs nobody
             _person("allow")
@@ -329,8 +470,8 @@ async def cmd_approve(_args) -> None:
                 now = await confirm.decide(con, r["id"], yes, "terminal")
             if now == "approved":
                 if nobody():
-                    print(tr("Confirmed. No copy of the program is connected to Telegram: open the AI client or run tg-reader-mcp serve within 10 minutes, or it will not be done.",
-                             "Підтверджено. Жодна копія програми зараз не підключена до Telegram: відкрий AI-клієнт або запусти tg-reader-mcp serve протягом 10 хвилин, інакше виконано не буде."))
+                    print(tr(f"Confirmed. No copy of the program is connected to Telegram: open the AI client or run {home.RUN} serve within 10 minutes, or it will not be done.",
+                             f"Підтверджено. Жодна копія програми зараз не підключена до Telegram: відкрий AI-клієнт або запусти {home.RUN} serve протягом 10 хвилин, інакше виконано не буде."))
                     continue
                 print(tr("Being done...", "Виконується..."))
             print((await confirm.outcome(pool, r["id"], min(confirm.WAIT_SEC, 10.0)))[1])
@@ -346,19 +487,17 @@ async def cmd_status(_args) -> None:
     async def status(pool) -> None:
         await settings.load(pool)
         st = {r["key"]: r for r in await pool.fetch("SELECT key, value, updated_at FROM state")}
-        me = json.loads(st["me"]["value"])["name"] if "me" in st else None
-        session = st["session"]["value"] if "session" in st else ""
         beat = local(st["heartbeat"]["updated_at"]) if "heartbeat" in st else "-"
         n = await pool.fetchrow("SELECT (SELECT count(*) FROM chats WHERE enabled) AS chats, (SELECT count(*) FROM messages) AS messages, "
                                 "(SELECT count(*) FROM chats WHERE enabled AND NOT backfill_done) AS left, (SELECT count(*) FROM closed_chats) AS closed")
-        signed = me if me and home.session_made() and session in ("", "ok") else tr("not signed in: run login", "вхід не виконано: запусти login")
+        signed = await _me(pool) or tr(f"not signed in: run {home.RUN} setup", f"вхід не виконано: запусти {home.RUN} setup")
         print(tr(f"Folder: {home.HOME}\nTelegram: {signed}\nLast read: {beat}\nFolders saved: {', '.join(cfg.folders) or '-'}\n"
                  f"Chats saved: {n['chats']}, messages {n['messages']}, history still being read: {n['left']}\nClosed to the agent: {n['closed']}",
                  f"Тека: {home.HOME}\nTelegram: {signed}\nВостаннє читалось: {beat}\nПапки, що зберігаються: {', '.join(cfg.folders) or '-'}\n"
                  f"Чатів зберігається: {n['chats']}, повідомлень {n['messages']}, історія ще дочитується: {n['left']}\nЗакрито для агента: {n['closed']}"))
         print(tr("Writing in Telegram: ", "Запис у Telegram: ") + _level(await permits.level(pool)))
         if waiting := await pool.fetchval(f"SELECT count(*) FROM requests WHERE {confirm.OPEN}"):
-            print(tr(f"Waiting for your answer: {waiting}. To answer: {home.NAME} approve", f"Чекає твоєї відповіді: {waiting}. Відповісти: {home.NAME} approve"))
+            print(tr(f"Waiting for your answer: {waiting}. To answer: {home.RUN} approve", f"Чекає твоєї відповіді: {waiting}. Відповісти: {home.RUN} approve"))
         for text in json.loads(st["problems"]["value"] or "[]") if "problems" in st else ():
             print("!", line(text))
         if rows := await pool.fetch("SELECT at, text FROM audit WHERE made_by = 'agent' ORDER BY id DESC LIMIT 10"):
@@ -403,11 +542,16 @@ def parser() -> argparse.ArgumentParser:
                                 "which an AI client starts itself.", epilog=f"Settings, session and archive: {home.HOME} (TG_READER_HOME)")
     p.add_argument("--version", action="version", version=f"{home.NAME} {number}\n{home.AUTHOR}")
     sub = p.add_subparsers(dest="cmd", metavar="command")
+    phone, lang = {"action": "store_true", "help": "by phone number and code instead"}, {"choices": ("en", "uk"), "help": "the language of the program and of its answers"}
+    c = sub.add_parser("setup", help="all of it at once: sign in, choose the folders to save, connect Claude Code, Claude Desktop, Cursor and Codex if they are here")
+    c.add_argument("--phone", **phone)
+    c.add_argument("--lang", **lang)
+    c.add_argument("--remove", action="store_true", help="take the program out of these clients")
     c = sub.add_parser("login", help="sign in to Telegram by a QR code and choose the folders to save")
-    c.add_argument("--phone", action="store_true", help="by phone number and code instead")
+    c.add_argument("--phone", **phone)
     c.add_argument("--new-app", action="store_true", help="ask for api_id and api_hash again")
-    c.add_argument("--lang", choices=("en", "uk"), help="the language of the program and of its answers")
-    sub.add_parser("connect", help="show how to connect Claude, Cursor or Codex")
+    c.add_argument("--lang", **lang)
+    sub.add_parser("connect", help="show how to connect Claude, Cursor, Codex or VS Code by hand")
     sub.add_parser("folders", help="choose again which folders of Telegram are saved")
     c = sub.add_parser("close", help="close a chat to the agent; without a chat: list the closed ones")
     c.add_argument("chat", nargs="?", help="number, @name or title")

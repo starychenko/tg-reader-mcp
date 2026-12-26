@@ -80,8 +80,8 @@ async def ask(path: str, payload: dict, headers: dict[str, str]) -> httpx.Respon
         if at and at.get("db") != VERSION:   # it may not know what is asked for, and answers in another way
             if time.monotonic() - began > OTHER:
                 raise ValueError(tr("another copy of this program, of another version, holds the connection to Telegram: close all AI clients and "
-                                    "tg-reader-mcp serve, then open them again. The saved archive is available",
-                                    "зʼєднання з Telegram тримає інша копія цієї програми, іншої версії: закрий усі AI-клієнти і tg-reader-mcp serve, "
+                                    f"{home.RUN} serve, then open them again. The saved archive is available",
+                                    f"зʼєднання з Telegram тримає інша копія цієї програми, іншої версії: закрий усі AI-клієнти і {home.RUN} serve, "
                                     "потім відкрий знову. Збережене доступне"))
         elif at:
             try:
