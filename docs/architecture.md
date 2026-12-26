@@ -23,11 +23,12 @@ collector (it alone has the private key), the recognition keys only for the reco
 | `digest` | An optional digest through the Claude API (profile `digest`, off) | the database, the bot token, the Anthropic key | internal, egress |
 | `login` | A one-time interactive sign-in to Telegram (profile `login`): writes the session sealed from the start (`data/session.sealed`) | `data/`, the public key `secrets/master.pub` | egress |
 
-The network `internal` has no way out to the internet. `edge` is the network of the reverse proxy (Pangolin or another one): only `gateway`
-and `admin` are in it. Only those who need a way out (`egress`) have one.
+The network `internal` has no way out to the internet. `egress` is for those who need one. `edge` is the network of the reverse proxy (Pangolin or another
+one): of these services only `gateway` and `admin` are in it. They need no way out, but an ordinary Docker network gives them one
+([known limits](security.md#known-limits)).
 
-All the containers of the program have a read-only file system, `cap_drop: ALL`, `no-new-privileges`, limits of memory and
-processes, and log rotation.
+All the containers of the program have a read-only file system, `cap_drop: ALL`, `no-new-privileges` and log rotation, and all but the one-time `login`
+have limits of memory and processes.
 
 The texts for the agent, the bot and the panel are kept in the code in pairs, `tr("<English>", "<Ukrainian>")`: in Python that is `reader/lang.py`, in the
 panel `panel/src/lib/lang.ts`. The description of a tool is its English docstring and `uk=` in the decorator. `AGENT_LANG` chooses the language at start, and

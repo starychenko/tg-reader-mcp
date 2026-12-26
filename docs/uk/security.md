@@ -248,7 +248,7 @@ nginx, і застосунок; з порожнім токеном або при
 бути контейнерів, яким не довіряєш.
 
 Файлова система контейнерів - лише на читання (крім `db`), `cap_drop: ALL` (`db` і `gateway` повернуто кілька прав, потрібних для старту),
-`no-new-privileges`, ліміти памʼяті й процесів. `mcp`, `indexer`, `db` і `backup` виходу в інтернет не мають. `collector`, `connector`, `notifier`,
+`no-new-privileges`, ліміти памʼяті й процесів (одноразовий `login` їх не має). `mcp`, `indexer`, `db` і `backup` виходу в інтернет не мають. `collector`, `connector`, `notifier`,
 `recognizer`, `courier` і `digest` мають, бо для цього вони й потрібні.
 
 Паролі ролей генерує `deploy.sh`, слабкі й шаблонні відкидаються. Приклади `POSTGRES_PASSWORD`, `INTERNAL_TOKEN` і `CONNECTOR_TOKEN` - ні: якщо встановлюєш
