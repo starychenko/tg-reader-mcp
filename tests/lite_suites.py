@@ -31,6 +31,7 @@ from reader.lite.translate import translate  # noqa: E402
 LEFT_OUT = {
     "collector": {
         "deletions_in_the_digest", "grown_team",                   # the digest and the urgent alerts of the bot
+        "grown_wakes",                                             # apps connected by OAuth
         "downloaded_and_changed_at_once", "replaced_meanwhile", "busy_start",    # locks of Postgres
         "account_process", "foreign_session", "login_gone", "without_login", "whose_log",    # the process of one of several accounts
         "login_folder"},                                           # the sealed session
