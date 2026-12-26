@@ -528,9 +528,10 @@ async def in_the_panel(pool) -> None:
         answered(await c.post("/api/writes", json={}, headers={"Origin": "https://evil.test"}), 403, "a page of the panel")
         person = {"person_id": "7", "name": "Bob", "role": "", "note": "", "team": False, "alert": False, "groups": []}
         for path, body, status, part in (
-                ("/api/chats/5", {"save": 1}, 400, "reload the page"), ("/api/chats/5", {"save": "x" * 20000}, 413, "too much text"),
+                ("/api/chats/5", {"save": 1}, 400, "reload the page"), ("/api/chats/5", {"save": "x" * 70000}, 413, "too much text"),
                 ("/api/chats/6", {"save": True}, 404, "no such chat"), (f"/api/chats/{HIDDEN}", {"save": True}, 409, "closed to the agent"),
                 (f"/api/chats/{HIDDEN}/direct", {"on": True}, 409, "closed to the agent"), ("/api/chats/111/direct", {"on": True}, 409, "Saved Messages"),
+                ("/api/sight/chats", {"ids": ["5", str(HIDDEN)], "on": True}, 409, "closed to the agent, open it first"),
                 (f"/api/chats/{TEAM}/purge", {}, 409, ""), ("/api/chats/5?account=9", {"save": True}, 404, "no such account"),
                 ("/api/people", person | {"name": ""}, 400, "there is no name"), ("/api/people", person | {"groups": [""]}, 400, "up to 20 groups"),
                 ("/api/people", person, 409, "changed or removed"), ("/api/groups", {"name": ""}, 400, "from 1 to 60 characters"),
