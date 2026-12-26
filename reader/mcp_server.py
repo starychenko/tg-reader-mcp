@@ -45,7 +45,7 @@ from .chats import link as msg_link
 from .config import SERVICE_CHATS, cfg, internal_port
 from .docs import Doc, col_letter, parse_columns, parse_rows
 from .groups import as_seen
-from .lang import ALLOWING, ANSWER_AT, CLOSING, OPENING, SIGN_IN, STATE, tr
+from .lang import ALLOWING, ANSWER_AT, CLOSING, OPENING, RUN, SIGN_IN, STATE, tr
 from .lite import owner as lite_owner, sql as lite_sql
 from .scope import (account_arg, account_note, account_tip, as_shown, chosen, db, explain, mine, room, several,
                     user_db)
@@ -747,9 +747,9 @@ async def health() -> str:
                             "жоден з вибраних чатів ще не зберігається: список чатів саме переглядається, або вибрані папки порожні. "
                             "Чати - у read_live і search_live") if chosen else
                          tr("no chat is saved, so there is nothing here to look in: the chats are in read_live and search_live. The owner "
-                            "chooses the folders to save with the command tg-reader-mcp folders",
+                            f"chooses the folders to save with the command {RUN} folders",
                             "жоден чат не зберігається, тож шукати тут немає в чому: чати - у read_live і search_live. Папки, які "
-                            "зберігати, власник вибирає командою tg-reader-mcp folders"))
+                            f"зберігати, власник вибирає командою {RUN} folders"))
     if alerts := [r["value"] for k, r in rows.items() if k.startswith("alert:")]:   # one row per kind: common.raise_alert
         notes += alerts
     elif out:   # the alert is emptied once the owner has it; the agent must still see that the account stands still

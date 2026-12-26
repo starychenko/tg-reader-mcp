@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 from reader import config
@@ -128,6 +129,14 @@ _root = Path(config.__file__).parent.parent
 for _name, _line in (("README.md", "# Unofficial Telegram MCP\n"), ("README.uk.md", "# Unofficial Telegram MCP\n"),
                      ("pyproject.toml", '\ndescription = "Unofficial Telegram MCP: ')):
     assert _line in (_root / _name).read_text(encoding="utf-8"), _name
+# PyPI shows README.md without the repository around it, and the registry of MCP servers looks in it for the name and
+# takes a description of up to 100 characters
+_readme, _said = (_root / "README.md").read_text(encoding="utf-8"), tomllib.loads((_root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["description"]
+assert "\n<!-- mcp-name: io.github.starychenko/tg-reader-mcp -->\n" in _readme and len(_said) <= 100, len(_said)
+_there = re.findall(r"\]\(([^)#][^)]*)\)|src=\"([^\"]+)\"", _readme)
+assert len(_there) > 20 and not (_bad := [a or b for a, b in _there if not (a or b).startswith("https://")]), _bad
+for _path in re.findall(r"https://(?:github\.com/starychenko/tg-reader-mcp/blob|raw\.githubusercontent\.com/starychenko/tg-reader-mcp)/main/([^)\"#]+)", _readme):
+    assert (_root / _path).exists() or _path.startswith("docs/") and (_root / "docs/uk" / _path[5:]).exists(), _path   # the English docs come after the others
 
 # every service that runs our code is told the language and the time zone: one that is not would answer in another
 _compose = (_root / "docker-compose.yml").read_text(encoding="utf-8")

@@ -26,26 +26,28 @@
 ## Легкий варіант: старт за пʼять хвилин
 
 1. Візьми свої `api_id` і `api_hash` на [my.telegram.org/apps](https://my.telegram.org/apps) (назва й платформа будь-які).
-2. Встанови через [uv](https://docs.astral.sh/uv/getting-started/installation/) (Python він принесе сам):
+2. Встанови [uv](https://docs.astral.sh/uv/getting-started/installation/) (Python він принесе сам) і [Git](https://git-scm.com/downloads). Потім
+   запусти у своєму терміналі, а не через агента:
 
    ```bash
-   uv tool install git+https://github.com/starychenko/tg-reader-mcp
+   uvx --from git+https://github.com/starychenko/tg-reader-mcp tg-reader-mcp setup --lang uk
    ```
-   Якщо на компʼютері немає Git: `uv tool install https://github.com/starychenko/tg-reader-mcp/archive/refs/heads/main.zip`. Якщо термінал після цього не знаходить `tg-reader-mcp`, виконай `uv tool update-shell` і відкрий новий.
-   У Windows роби це у своєму терміналі, а не через агента в застосунку Claude: те, що ставить він, бачить лише сам застосунок, а
-   в інших місцях команда пише "uv trampoline failed to canonicalize script path".
-3. Увійди за QR-кодом і вибери папки Telegram, чати яких зберігати: `tg-reader-mcp login --lang uk` (з номером і кодом -
-   `login --phone`). Наприкінці будуть готові налаштування для Claude Code, Claude Desktop, Cursor і Codex; ще раз їх покаже
-   `tg-reader-mcp connect`.
+   Команда встановить програму, проведе вхід за QR-кодом (`--phone` - за номером і кодом), спитає, які папки Telegram зберігати, і
+   підключить Claude Code, Claude Desktop, Cursor і Codex: ті, що є на компʼютері, і кожен лише після твого "так".
+3. Перезапусти клієнт і спитай: "Що в Telegram чекає моєї відповіді?"
 
-Щоб закрити чати ще до того, як агент щось побачить, спершу запусти `tg-reader-mcp serve` на хвилину: список чатів
-читається, коли програма підключається. Потім закрий їх командою `close` і підключай агента.
+Без Git постав на місце `git+https://...` адресу `https://github.com/starychenko/tg-reader-mcp/archive/refs/heads/main.zip`. Для інших клієнтів
+готові налаштування показує `tg-reader-mcp connect`. Якщо термінал не знаходить `tg-reader-mcp`, виконай `uv tool update-shell` і відкрий новий.
+
+Щоб закрити чати ще до того, як агент щось побачить, відповідай "ні" про кожен клієнт і запусти `tg-reader-mcp serve` на хвилину: список
+чатів читається, коли програма підключається. Потім закрий їх командою `close` і підключи клієнти: `tg-reader-mcp setup`.
 
 Далі програму запускає сам клієнт. Спершу приходить найсвіжіше, потім історія за 90 днів: від хвилин до годин, залежно від
 обсягу. Доки вона дочитується, агент про це знає. Онлайн будь-який чат можна читати одразу.
 
 | Команда | Що робить |
 |---|---|
+| `tg-reader-mcp setup` | підключити клієнти, що зʼявились пізніше; `--remove` - прибрати програму з них |
 | `tg-reader-mcp status` | що збережено, що не так, що останнім змінювали агенти |
 | `tg-reader-mcp folders` | вибрати папки заново |
 | `tg-reader-mcp close "Сімʼя"` | закрити чат для агента, в архіві й онлайн; `--delete` - ще й видалити збережене з нього |
@@ -59,14 +61,15 @@
 одного компʼютера: не клади її в теку, що синхронізується. У `settings.env` можна змінити `AGENT_LANG` (`en` або `uk`),
 `TZ_NAME`, `BACKFILL_DAYS` (90), `TEXT_RETENTION_DAYS` (365), `RETENTION_DAYS` для файлів (90), `MEDIA_MAX_GB` (2) і
 `MEDIA_MAX_MB` (20); після цього перезапусти AI-клієнт. Для другого акаунта задай у `TG_READER_HOME` іншу теку і запусти з нею
-`login`: у показаних налаштуваннях будуть ця тека й окрема назва.
+`setup`: у клієнтах він матиме цю теку й окрему назву.
 
 Перед оновленням чи видаленням закрий AI-клієнти і `serve` на будь-якій системі: нова версія змінює базу, а Windows програму,
 що працює, взагалі не замінює.
 
-- Оновити: `uv tool upgrade tg-reader-mcp`. Встановлене з архіву ставиться заново:
-  `uv tool install --force --refresh-package tg-reader-mcp <та сама адреса>`.
-- Видалити: `uv tool uninstall tg-reader-mcp`, стерти теку і завершити сесію "Reader" у Telegram, Налаштування >
+- Оновити: ще раз рядок з кроку 2. Встановлене з архіву:
+  `uv tool install --force --refresh-package tg-reader-mcp <та сама адреса>`; те, що ставилось самостійно через
+  `uv tool install git+...`: `uv tool upgrade tg-reader-mcp`.
+- Видалити: `tg-reader-mcp setup --remove`, `uv tool uninstall tg-reader-mcp`, стерти теку і завершити сесію "Reader" у Telegram, Налаштування >
   Пристрої.
 
 ## Сервер

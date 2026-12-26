@@ -2,10 +2,14 @@
 """The folder of the light edition: its settings, the session of Telegram, the database, the files of the chats.
 
 Nothing else of reader is imported here: what the settings say has to be in the environment before reader.config is read."""
+import json
 import os
 import re
 import secrets
+import shutil
+import sys
 import time
+from importlib.metadata import PackageNotFoundError, distribution
 from pathlib import Path
 
 NAME = "tg-reader-mcp"      # of the command
@@ -17,8 +21,37 @@ HOME = Path(os.environ.get("TG_READER_HOME") or Path.home() / ".tg-reader").expa
 SETTINGS, SESSION, DATABASE, MEDIA = HOME / "settings.env", HOME / "session", HOME / "reader.db", HOME / "media"
 LOCK, OWNER = HOME / "owner.lock", HOME / "owner.json"
 PORT = 8766
+# run by uvx, out of the cache of uv: a folder that any cleaning of it deletes, and no command in the terminal
+UVX = any(part.startswith("archive-v") for part in Path(sys.prefix).parts)
 # a computer of one person, not a server: fewer files, and they are fetched from Telegram when they are needed
 DEFAULTS = {"AGENT_LANG": "en", "READ_FOLDERS": "", "BACKFILL_DAYS": "90", "MEDIA_MAX_GB": "2", "MEDIA_MAX_MB": "20"}
+
+
+def source() -> str:
+    """Where this very copy was installed from, as uv takes it: a Git address with the commit, an archive, a folder, or PyPI."""
+    try:
+        told = json.loads(distribution(NAME).read_text("direct_url.json") or "{}")
+    except PackageNotFoundError:   # a copy of the repository
+        told = {}
+    git = told.get("vcs_info")
+    return f"{git['vcs']}+{told['url']}@{git['commit_id']}" if git else told.get("url") or NAME
+
+
+def _called() -> list[str]:
+    if not UVX:
+        return [NAME]
+    return ["uvx", *(["--from", at] if (at := source()) != NAME else []), NAME]
+
+
+CALL = _called()
+RUN = " ".join(CALL)        # what a person types to run it
+
+
+def program(name: str) -> str | None:
+    """The full path of a program. Never one from the current folder, which may be somebody else's: Windows looks there first, and an
+    empty or a relative entry of PATH leads there on any system."""
+    os.environ["NoDefaultCurrentDirectoryInExePath"] = "1"
+    return shutil.which(name, path=os.pathsep.join(p for p in os.environ.get("PATH", "").split(os.pathsep) if os.path.isabs(p)))
 
 
 def make() -> None:
@@ -39,17 +72,20 @@ def write(path: Path, text: str) -> None:
     """Whole or not at all, readable by the user alone. Somebody may be reading the old one, and Windows then refuses."""
     tmp = path.with_name(f"{path.name}.{secrets.token_hex(4)}")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    for left in range(40, -1, -1):
-        try:
-            os.replace(tmp, path)
-            return
-        except PermissionError:
-            if not left:
-                tmp.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        for left in range(40, -1, -1):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                if not left:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def read(path: Path) -> str:
