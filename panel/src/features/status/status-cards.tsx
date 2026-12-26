@@ -3,18 +3,34 @@ import { CalendarClockIcon, DatabaseBackupIcon, FilesIcon, HardDriveIcon, Messag
 import { Card } from "@/components/ui/card"
 import { Skeleton } from "@/components/ui/skeleton"
 import type { Status } from "@/lib/api"
-import { count, day, moment, size } from "@/lib/format"
+import { count, day, moment, plural, size } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
 import { backupIsOld } from "./health"
 
 interface Stat { icon: LucideIcon; name: string; value: (s: Status) => string; about: (s: Status) => string; bad?: (s: Status) => boolean }
 
 const STATS: Stat[] = [
-  { icon: MessagesSquareIcon, name: "Повідомлення", value: (s) => count(s.messages), about: (s) => (s.since ? `з ${day(s.since)}` : "ще немає") },
-  { icon: FilesIcon, name: "Файли і фото", value: (s) => size(s.files), about: (s) => `${count(s.nfiles)} шт.` },
-  { icon: DatabaseBackupIcon, name: "Копія бази", value: (s) => moment(s.backup), about: (s) => (backupIsOld(s.backup) ? "давно не було" : "остання"), bad: (s) => backupIsOld(s.backup) },
-  { icon: HardDriveIcon, name: "Вільно на диску", value: (s) => size(s.disk_free), about: (s) => `з ${size(s.disk_total)}`, bad: (s) => s.disk_free / s.disk_total < 0.1 },
-  { icon: CalendarClockIcon, name: "Зберігання", value: (s) => `${s.text_days} / ${s.file_days} днів`, about: () => "текст / файли" },
+  {
+    icon: MessagesSquareIcon, name: tr("Messages", "Повідомлення"), value: (s) => count(s.messages),
+    about: (s) => (s.since ? tr(`since ${day(s.since)}`, `з ${day(s.since)}`) : tr("none yet", "ще немає")),
+  },
+  {
+    icon: FilesIcon, name: tr("Files and photos", "Файли і фото"), value: (s) => size(s.files),
+    about: (s) => tr(`${count(s.nfiles)} ${plural(s.nfiles, "file", "files")}`, `${count(s.nfiles)} шт.`),
+  },
+  {
+    icon: DatabaseBackupIcon, name: tr("Backup", "Копія бази"), value: (s) => moment(s.backup),
+    about: (s) => (backupIsOld(s.backup) ? tr("overdue", "давно не було") : tr("latest", "остання")), bad: (s) => backupIsOld(s.backup),
+  },
+  {
+    icon: HardDriveIcon, name: tr("Free disk space", "Вільно на диску"), value: (s) => size(s.disk_free),
+    about: (s) => tr(`of ${size(s.disk_total)}`, `з ${size(s.disk_total)}`), bad: (s) => s.disk_free / s.disk_total < 0.1,
+  },
+  {
+    icon: CalendarClockIcon, name: tr("Kept for", "Зберігання"), value: (s) => tr(`${s.text_days} / ${s.file_days} days`, `${s.text_days} / ${s.file_days} днів`),
+    about: () => tr("text / files", "текст / файли"),
+  },
 ]
 
 // A phone gets one short list, so that the chats are on the first screen; a tablet 3 + 2 cards, a desktop one line.
@@ -38,7 +54,7 @@ function StatCard({ stat: { icon: Icon, name, value, about, bad }, status, class
 }
 
 export const StatusCards = ({ status }: { status: Status | undefined }) => (
-  <section aria-label="Стан" aria-busy={!status} className="grid grid-cols-1 rounded-lg border @max-lg:divide-y @lg:grid-cols-6 @lg:gap-3 @lg:border-0 @4xl:grid-cols-5">
+  <section aria-label={tr("Status", "Стан")} aria-busy={!status} className="grid grid-cols-1 rounded-lg border @max-lg:divide-y @lg:grid-cols-6 @lg:gap-3 @lg:border-0 @4xl:grid-cols-5">
     {STATS.map((stat, i) => <StatCard key={stat.name} stat={stat} status={status} className={i > 2 ? "@lg:col-span-3" : undefined} />)}
   </section>
 )

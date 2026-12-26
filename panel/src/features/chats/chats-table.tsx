@@ -3,6 +3,7 @@ import { ArrowDownIcon, ArrowUpIcon } from "lucide-react"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { count, day, size } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
 import { ChatMenu, ChatNote, KindIcon, PickBox, SaveSwitch, WriteMark, type ChatItemProps } from "./chat-parts"
 import { daysOf, originOf } from "./describe"
@@ -52,7 +53,7 @@ export function ChatsTable({ items, sort, onSort, all, onPickAll }: {
       <Table>
         <TableHeader className="bg-muted/50">
           <TableRow className="hover:bg-transparent">
-            <TableHead className="w-10 pl-4"><Checkbox checked={all} onCheckedChange={(v) => onPickAll(v === true)} aria-label="Вибрати всі показані чати" /></TableHead>
+            <TableHead className="w-10 pl-4"><Checkbox checked={all} onCheckedChange={(v) => onPickAll(v === true)} aria-label={tr("Select all the chats shown", "Вибрати всі показані чати")} /></TableHead>
             {COLUMNS.map(({ key, name }) => {
               const active = sort.key === key, Arrow = sort.down ? ArrowDownIcon : ArrowUpIcon
               return (
@@ -65,7 +66,7 @@ export function ChatsTable({ items, sort, onSort, all, onPickAll }: {
                 </TableHead>
               )
             })}
-            <TableHead className="w-11 pr-3 pl-0"><span className="sr-only">Дії</span></TableHead>
+            <TableHead className="w-11 pr-3 pl-0"><span className="sr-only">{tr("Actions", "Дії")}</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody data-rows>{items.map((item) => <ChatRow key={item.chat.id} {...item} />)}</TableBody>

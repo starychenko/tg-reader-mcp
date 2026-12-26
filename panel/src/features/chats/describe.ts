@@ -2,26 +2,29 @@
 import type { Question } from "@/components/confirm-dialog"
 import type { Chat } from "@/lib/api"
 import { day, messages, plural, size } from "@/lib/format"
+import { tr } from "@/lib/lang"
 
-const KIND: Record<string, string> = { user: "особистий", group: "група", supergroup: "група", channel: "канал", bot: "бот" }
+const KIND: Record<string, string> = {
+  user: tr("private chat", "особистий"), group: tr("group", "група"), supergroup: tr("group", "група"), channel: tr("channel", "канал"), bot: tr("bot", "бот"),
+}
 
 export function originOf(c: Chat) {
-  const kind = KIND[c.kind] ?? "інше"
+  const kind = KIND[c.kind] ?? tr("other", "інше")
   if (c.closed) return kind   // neither the folder nor the rule counts
-  return c.in_folder ? `${kind}, з папки, що зберігається` : c.saved ? `${kind}, додано вручну` : kind
+  return c.in_folder ? tr(`${kind}, from a saved folder`, `${kind}, з папки, що зберігається`) : c.saved ? tr(`${kind}, added by hand`, `${kind}, додано вручну`) : kind
 }
 
 /** What is going on with the chat or what the rule advises; null when there is nothing to say. `noLogin`: see needsLogin(). */
 export function noteOf(c: Chat, noLogin = false): { text: string; about: "advice" | "progress" | "gone" | "closed" } | null {
   const advice = (text: string) => ({ text, about: "advice" as const }), progress = (text: string) => ({ text, about: "progress" as const })
-  if (c.closed && !c.purging) return { text: "закрито для агента", about: "closed" }
-  if (c.gone && !c.purging) return { text: "немає в Telegram", about: "gone" }   // nothing more will happen to it
-  if (c.hint === "add") return advice("спілкуєтесь часто, але не зберігається")
-  if (c.hint === "drop") return advice("спілкуєтесь рідко, можна вимкнути")
-  if (c.purging) return progress("видаляється, до кількох хвилин")
-  if (c.pending && !c.saved) return progress("вимикається, до кількох хвилин")
-  if (c.pending) return progress(noLogin ? "почне зберігатись після входу" : "вмикається, до кількох хвилин")
-  if (c.saved && c.done === false) return progress(noLogin ? "історія дочитається після входу" : "історія ще дочитується")
+  if (c.closed && !c.purging) return { text: tr("closed to the agent", "закрито для агента"), about: "closed" }
+  if (c.gone && !c.purging) return { text: tr("no longer in Telegram", "немає в Telegram"), about: "gone" }   // nothing more will happen to it
+  if (c.hint === "add") return advice(tr("you often talk, but it is not saved", "спілкуєтесь часто, але не зберігається"))
+  if (c.hint === "drop") return advice(tr("you rarely talk, you can turn it off", "спілкуєтесь рідко, можна вимкнути"))
+  if (c.purging) return progress(tr("deleting, up to a few minutes", "видаляється, до кількох хвилин"))
+  if (c.pending && !c.saved) return progress(tr("turning off, up to a few minutes", "вимикається, до кількох хвилин"))
+  if (c.pending) return progress(noLogin ? tr("will be saved once you sign in", "почне зберігатись після входу") : tr("turning on, up to a few minutes", "вмикається, до кількох хвилин"))
+  if (c.saved && c.done === false) return progress(noLogin ? tr("history resumes once you sign in", "історія дочитається після входу") : tr("history is still being read", "історія ще дочитується"))
   return null
 }
 
@@ -34,27 +37,40 @@ export const canPurge = (c: Chat) => !c.saved && c.n > 0 && !c.purging
 export const canSwitch = (c: Chat) => !c.closed && (!c.gone || c.saved)
 
 export const purgeText = (c: Chat) =>
-  `"${c.title}": ${messages(c.n)}${c.files ? ` і файли, ${size(c.files)}` : ""}. З бази зникне назавжди, `
-  + (c.gone ? "а завантажити знову не вийде: чату вже немає в Telegram." : "у самому Telegram нічого не зміниться.")
-  + " У щоденних копіях бази текст лишатиметься, доки не мине строк їх зберігання, зазвичай близько двох тижнів."
+  `"${c.title}": ${messages(c.n)}${c.files ? tr(` and files, ${size(c.files)}`, ` і файли, ${size(c.files)}`) : ""}. `
+  + (c.gone ? tr("This is deleted from the database for good and cannot be downloaded again: the chat is no longer in Telegram.",
+    "З бази зникне назавжди, а завантажити знову не вийде: чату вже немає в Telegram.")
+    : tr("This is deleted from the database for good, nothing changes in Telegram itself.", "З бази зникне назавжди, у самому Telegram нічого не зміниться."))
+  + tr(" The daily backups keep the text until they expire, usually for about two weeks.",
+    " У щоденних копіях бази текст лишатиметься, доки не мине строк їх зберігання, зазвичай близько двох тижнів.")
 
-export const purgeQuestion = (c: Chat): Question => ({ title: "Видалити збережене?", text: purgeText(c), yes: "Видалити" })
+export const purgeQuestion = (c: Chat): Question => ({
+  title: tr("Delete what is saved?", "Видалити збережене?"), text: purgeText(c), yes: tr("Delete", "Видалити"),
+})
 
 export const canAllow = (c: Chat) => !c.closed && !c.gone && !c.own
 
 /** The agent writes in the chat at once. `noSend`: see useNoSend(). */
 export const writeMark = (c: Chat, noSend: boolean) =>
-  !c.direct || !canAllow(c) ? null : noSend ? { text: "дозвіл писати ще не діє", works: false } : { text: "агент пише одразу", works: true }
+  !c.direct || !canAllow(c) ? null : noSend ? { text: tr("write permission not active yet", "дозвіл писати ще не діє"), works: false }
+    : { text: tr("the agent writes at once", "агент пише одразу"), works: true }
 
 export const writeQuestion = (c: Chat, noSend: boolean): Question => ({
-  title: "Дозволити писати сюди одразу?", yes: "Дозволити", calm: true,
-  text: `"${c.title}": коли попросиш, агент надсилатиме, правитиме й пересилатиме сюди повідомлення, ставитиме реакції та "прочитано" без окремого підтвердження. Видалення й далі підтверджуєш ти, крім того, що агент сам тут написав одразу.`
-    + (noSend ? ' Поки що це нічого не змінить: повідомлення вимкнено, дозволити їх можна на сторінці "Налаштування".' : ""),
+  title: tr("Allow writing here at once?", "Дозволити писати сюди одразу?"), yes: tr("Allow", "Дозволити"), calm: true,
+  text: tr(
+    `"${c.title}": when you ask, the agent will send, edit and forward messages here, react and mark the chat as read without a confirmation each time. You still confirm deletions, except of messages the agent itself wrote here at once.`,
+    `"${c.title}": коли попросиш, агент надсилатиме, правитиме й пересилатиме сюди повідомлення, ставитиме реакції та "прочитано" без окремого підтвердження. Видалення й далі підтверджуєш ти, крім того, що агент сам тут написав одразу.`)
+    + (noSend ? tr(' For now this changes nothing: messages are turned off, you can allow them on the "Settings" page.',
+      ' Поки що це нічого не змінить: повідомлення вимкнено, дозволити їх можна на сторінці "Налаштування".') : ""),
 })
 
 /** The numbers of a chat in words, line by line, for a narrow screen. */
 export function factsOf(c: Chat) {
-  const stored = [c.n > 0 && messages(c.n), c.files > 0 && size(c.files), c.since && `з ${day(c.since)}`]
-  const active = [c.days != null && `${daysOf(c)} ${c.capped ? "днів" : plural(c.days, "день", "дні", "днів")} за місяць`, c.last && `останнє ${day(c.last)}`]
+  const stored = [c.n > 0 && messages(c.n), c.files > 0 && size(c.files), c.since && tr(`since ${day(c.since)}`, `з ${day(c.since)}`)]
+  const active = [
+    c.days != null && tr(`${daysOf(c)} ${c.capped ? "days" : plural(c.days, "day", "days")} a month`,
+      `${daysOf(c)} ${c.capped ? "днів" : plural(c.days, "день", "дні", "днів")} за місяць`),
+    c.last && tr(`last on ${day(c.last)}`, `останнє ${day(c.last)}`),
+  ]
   return [stored, active].map((line) => line.filter((fact) => typeof fact === "string")).filter((line) => line.length)
 }

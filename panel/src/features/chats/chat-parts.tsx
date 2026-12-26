@@ -7,6 +7,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Switch } from "@/components/ui/switch"
 import { useMenu } from "@/hooks/use-menu"
 import type { Chat } from "@/lib/api"
+import { tr } from "@/lib/lang"
 import { canAllow, canPurge, canSwitch, noteOf, writeMark } from "./describe"
 
 /** What a row of the table and a card of the narrow list get: the same parts in two arrangements. */
@@ -46,18 +47,21 @@ export function WriteMark({ chat, noSend }: ChatItemProps) {
   const mark = writeMark(chat, noSend)
   if (!mark) return null
   return mark.works ? <Badge variant="secondary" className="bg-primary/10 text-brand dark:bg-primary/20"><PenLineIcon />{mark.text}</Badge>
-    : <Badge variant="outline" className="text-muted-foreground" title="Повідомлення вимкнено в налаштуваннях"><PenOffIcon />{mark.text}</Badge>
+    : <Badge variant="outline" className="text-muted-foreground" title={tr("Messages are turned off in the settings", "Повідомлення вимкнено в налаштуваннях")}><PenOffIcon />{mark.text}</Badge>
 }
 
 export const PickBox = ({ chat, picked, onPick }: ChatItemProps) =>
-  <Checkbox checked={picked} onCheckedChange={(v) => onPick(v === true)} aria-label={`Вибрати чат ${chat.title}`} />
+  <Checkbox checked={picked} onCheckedChange={(v) => onPick(v === true)} aria-label={tr(`Select the chat ${chat.title}`, `Вибрати чат ${chat.title}`)} />
 
 /** It ignores presses itself: `disabled` would throw the keyboard out of the row that is being saved. */
 export function SaveSwitch({ chat, target, onSave }: ChatItemProps) {
   const still = target != null || !canSwitch(chat)
   return (
-    <Switch checked={target ?? chat.saved} aria-disabled={still} onCheckedChange={() => { if (!still) onSave() }} aria-label={`Зберігати чат ${chat.title}`}
-      title={canSwitch(chat) ? undefined : chat.closed ? "Чат закрито для агента, спершу відкрий його в меню" : "Чату вже немає в Telegram, увімкнути його не можна"} className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" />
+    <Switch checked={target ?? chat.saved} aria-disabled={still} onCheckedChange={() => { if (!still) onSave() }}
+      aria-label={tr(`Save the chat ${chat.title}`, `Зберігати чат ${chat.title}`)}
+      title={canSwitch(chat) ? undefined : chat.closed ? tr("The chat is closed to the agent, open it in the menu first", "Чат закрито для агента, спершу відкрий його в меню")
+        : tr("The chat is no longer in Telegram, it cannot be turned on", "Чату вже немає в Telegram, увімкнути його не можна")}
+      className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50" />
   )
 }
 
@@ -66,12 +70,21 @@ export function ChatMenu({ chat, onWrite, onClose, onPurge }: ChatItemProps) {
   return (
     <DropdownMenu {...menu}>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon-sm" aria-label={`Дії з чатом ${chat.title}`}><EllipsisIcon /></Button>
+        <Button variant="ghost" size="icon-sm" aria-label={tr(`Actions for the chat ${chat.title}`, `Дії з чатом ${chat.title}`)}><EllipsisIcon /></Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {canAllow(chat) && <DropdownMenuItem onSelect={onWrite}>{chat.direct ? <><PenOffIcon /> Писати лише з підтвердженням</> : <><PenLineIcon /> Дозволити писати одразу</>}</DropdownMenuItem>}
-        <DropdownMenuItem onSelect={onClose}>{chat.closed ? <><LockOpenIcon /> Відкрити для агента</> : <><LockIcon /> Закрити для агента</>}</DropdownMenuItem>
-        {canPurge(chat) && <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={onPurge}><Trash2Icon /> Видалити збережене</DropdownMenuItem></>}
+        {canAllow(chat) && (
+          <DropdownMenuItem onSelect={onWrite}>
+            {chat.direct ? <><PenOffIcon /> {tr("Write only with confirmation", "Писати лише з підтвердженням")}</>
+              : <><PenLineIcon /> {tr("Allow writing at once", "Дозволити писати одразу")}</>}
+          </DropdownMenuItem>
+        )}
+        <DropdownMenuItem onSelect={onClose}>
+          {chat.closed ? <><LockOpenIcon /> {tr("Open to the agent", "Відкрити для агента")}</> : <><LockIcon /> {tr("Close to the agent", "Закрити для агента")}</>}
+        </DropdownMenuItem>
+        {canPurge(chat) && (
+          <><DropdownMenuSeparator /><DropdownMenuItem variant="destructive" onSelect={onPurge}><Trash2Icon /> {tr("Delete what is saved", "Видалити збережене")}</DropdownMenuItem></>
+        )}
       </DropdownMenuContent>
     </DropdownMenu>
   )

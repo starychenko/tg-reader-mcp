@@ -13,6 +13,7 @@ import { SHEET } from "@/features/people/person-dialog"
 import { useShown } from "@/hooks/use-shown"
 import { answered, api, errorText, type Decision } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
+import { tr } from "@/lib/lang"
 import { changeOf, formOf, LIMIT, mistakeIn, type DecisionForm } from "./decisions"
 
 /** One window for one decision: the caller gives each opening its own key, so a late answer finds only its own window. */
@@ -40,13 +41,13 @@ export function DecisionDialog({ account, decision, open, onClose, onSaved, onCl
     setError(null)
     try {
       await api.saveDecision(account, decision.id, change)
-      toast.success("Домовленість збережено")
+      toast.success(tr("Decision saved", "Домовленість збережено"))
       onClose()
       await client.invalidateQueries({ queryKey: ["decisions"] })
       onSaved()
     } catch (err) {
-      if (shown.current) setError({ text: `Не вийшло: ${errorText(err)}` })
-      else failedAway(`Домовленість "${decision.topic}"`, "збережено", errorText(err), answered(err))
+      if (shown.current) setError({ text: tr(`It did not work: ${errorText(err)}`, `Не вийшло: ${errorText(err)}`) })
+      else failedAway(tr(`Decision "${decision.topic}"`, `Домовленість "${decision.topic}"`), tr("saved", "збережено"), errorText(err), answered(err))
       void client.invalidateQueries({ queryKey: ["decisions"] })   // without an answer it may be saved too
     }
     setSaving(false)
@@ -59,29 +60,29 @@ export function DecisionDialog({ account, decision, open, onClose, onSaved, onCl
       <DialogContent className={`max-h-[92dvh] overflow-y-auto sm:max-w-xl ${SHEET}`} onCloseAutoFocus={onCloseAutoFocus} onInteractOutside={(e) => e.preventDefault()}>
         <form onSubmit={save} noValidate className="grid min-w-0 gap-5 max-md:gap-4">
           <DialogHeader className="text-left">
-            <DialogTitle>Змінити домовленість</DialogTitle>
-            <DialogDescription>Агент спирається на цей запис, коли питаєш, про що домовились.</DialogDescription>
+            <DialogTitle>{tr("Edit decision", "Змінити домовленість")}</DialogTitle>
+            <DialogDescription>{tr("The agent relies on this record when you ask what was decided.", "Агент спирається на цей запис, коли питаєш, про що домовились.")}</DialogDescription>
           </DialogHeader>
           <div className="grid min-w-0 gap-4">
             <Field data-invalid={error?.of === "topic"} className="gap-2">
-              <FieldLabel htmlFor="decision-topic">Тема</FieldLabel>
+              <FieldLabel htmlFor="decision-topic">{tr("Topic", "Тема")}</FieldLabel>
               <Input id="decision-topic" ref={topic} value={form.topic} onChange={(e) => set({ topic: e.target.value })} maxLength={LIMIT.topic} autoComplete="off" required {...wrong("topic")} />
               {error?.of === "topic" && <FieldError id="decision-error">{error.text}</FieldError>}
             </Field>
             <Field data-invalid={error?.of === "text"} className="gap-2">
-              <FieldLabel htmlFor="decision-text">Про що домовились</FieldLabel>
+              <FieldLabel htmlFor="decision-text">{tr("What was decided", "Про що домовились")}</FieldLabel>
               <Textarea id="decision-text" ref={text} value={form.text} onChange={(e) => set({ text: e.target.value })} maxLength={LIMIT.text} rows={5} required {...wrong("text")} className="max-h-[40dvh]" />
               {error?.of === "text" && <FieldError id="decision-error">{error.text}</FieldError>}
             </Field>
             <Field className="gap-2">
-              <FieldLabel htmlFor="decision-note">Нотатка</FieldLabel>
+              <FieldLabel htmlFor="decision-note">{tr("Note", "Нотатка")}</FieldLabel>
               <Textarea id="decision-note" value={form.note} onChange={(e) => set({ note: e.target.value })} maxLength={LIMIT.note} rows={2} className="max-h-[20dvh]" />
             </Field>
           </div>
           {error && !error.of && <FieldError>{error.text}</FieldError>}
           <DialogFooter className="max-md:flex-row max-md:*:flex-1">
-            <Button type="button" variant="outline" onClick={onClose}>Скасувати</Button>
-            <BusyButton type="submit" busy={saving}>{saving && <Spinner />} Зберегти</BusyButton>
+            <Button type="button" variant="outline" onClick={onClose}>{tr("Cancel", "Скасувати")}</Button>
+            <BusyButton type="submit" busy={saving}>{saving && <Spinner />} {tr("Save", "Зберегти")}</BusyButton>
           </DialogFooter>
         </form>
       </DialogContent>

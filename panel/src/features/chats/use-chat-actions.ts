@@ -4,6 +4,8 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { api, errorText, type Chat } from "@/lib/api"
 import { failed } from "@/lib/failed"
+import { plural } from "@/lib/format"
+import { tr } from "@/lib/lang"
 
 export interface ChatActions {
   /** what is being saved now and to what: the switches show it at once */
@@ -17,6 +19,8 @@ export interface ChatActions {
   allow: (chat: Chat, noSend: boolean) => Promise<void>
   purge: (chat: Chat) => Promise<void>
 }
+
+const notDone = (e: unknown) => failed(tr(`It did not work: ${errorText(e)}`, `Не вийшло: ${errorText(e)}`))
 
 /** `noLogin`: see needsLogin(). */
 export function useChatActions(account: string | null, noLogin: boolean): ChatActions {
@@ -41,26 +45,31 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
       mark([chat], save)
       try {
         await api.saveChat(account!, chat, save)
-        if (save) toast.success(`"${chat.title}": ${noLogin ? "почне зберігатись після входу" : "вмикаю, історія завантажиться сама"}`)
-        else toast.success(`"${chat.title}": нове більше не зберігається`
-          + (chat.n > 0 ? ". Уже збережене лишається, видалити можна в меню біля чату" : ""), { duration: 8_000 })
-      } catch (e) { failed(`Не вийшло: ${errorText(e)}`) }
+        if (save) toast.success(`"${chat.title}": ${noLogin ? tr("will be saved once you sign in", "почне зберігатись після входу")
+          : tr("turning on, the history will load by itself", "вмикаю, історія завантажиться сама")}`)
+        else toast.success(tr(`"${chat.title}": new messages are no longer saved`, `"${chat.title}": нове більше не зберігається`)
+          + (chat.n > 0 ? tr(". What is already saved stays, you can delete it in the menu next to the chat",
+            ". Уже збережене лишається, видалити можна в меню біля чату") : ""), { duration: 8_000 })
+      } catch (e) { notDone(e) }
       await reload()
       unmark([chat])
     },
     async saveMany(chats, save) {
       const open = chats.filter((c) => !c.closed), closed = save ? chats.length - open.length : 0
-      const passed = closed ? `. Закритих пропущено: ${closed}` : ""
+      const passed = closed ? tr(`. Closed chats skipped: ${closed}`, `. Закритих пропущено: ${closed}`) : ""
       const list = open.filter((c) => c.saved !== save), changed: string[] = []
       let reason = ""
       mark(list, save)
       for (const c of list) {
         try { await api.saveChat(account!, c, save); changed.push(c.id) } catch (e) { reason = errorText(e) }
       }
-      if (reason) failed(`Змінено ${changed.length} з ${list.length}: ${reason}${passed}`)
-      else if (list.length) toast.success(`${!save ? "Вимикаю" : noLogin ? "Після входу ввімкну" : "Вмикаю"} чатів: ${changed.length}${passed}`)
-      else if (closed && !open.length) toast.info("Вибрані чати закрито для агента, спершу відкрий їх")
-      else toast.info(closed ? `Решта вже зберігається${passed}` : "Вибрані чати вже в цьому стані")
+      const n = changed.length
+      if (reason) failed(tr(`Changed ${n} of ${list.length}: ${reason}`, `Змінено ${n} з ${list.length}: ${reason}`) + passed)
+      else if (list.length) toast.success((!save ? tr(`Turning off ${n} ${plural(n, "chat", "chats")}`, `Вимикаю чатів: ${n}`)
+        : noLogin ? tr(`${n} ${plural(n, "chat", "chats")} will be saved once you sign in`, `Після входу ввімкну чатів: ${n}`)
+          : tr(`Turning on ${n} ${plural(n, "chat", "chats")}`, `Вмикаю чатів: ${n}`)) + passed)
+      else if (closed && !open.length) toast.info(tr("The selected chats are closed to the agent, open them first", "Вибрані чати закрито для агента, спершу відкрий їх"))
+      else toast.info(closed ? tr("The rest are saved already", "Решта вже зберігається") + passed : tr("Nothing to change in the selected chats", "Вибрані чати вже в цьому стані"))
       await reload()
       unmark(list)
       return { changed, complete: !reason }
@@ -68,25 +77,29 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
     async close(chat) {
       try {
         await api.closeChat(account!, chat, !chat.closed)
-        if (chat.closed) toast.success(`"${chat.title}": знову відкрито для агента`)
-        else toast.success(`"${chat.title}": закрито, агент його більше не бачить`
-          + (chat.n > 0 ? ". Уже збережене лишається в базі, видалити можна в меню біля чату" : ""), { duration: 8_000 })
-      } catch (e) { failed(`Не вийшло: ${errorText(e)}`) }
+        if (chat.closed) toast.success(tr(`"${chat.title}": open to the agent again`, `"${chat.title}": знову відкрито для агента`))
+        else toast.success(tr(`"${chat.title}": closed, the agent no longer sees it`, `"${chat.title}": закрито, агент його більше не бачить`)
+          + (chat.n > 0 ? tr(". What is already saved stays in the database, you can delete it in the menu next to the chat",
+            ". Уже збережене лишається в базі, видалити можна в меню біля чату") : ""), { duration: 8_000 })
+      } catch (e) { notDone(e) }
       await reload()
     },
     async allow(chat, noSend) {
       try {
         await api.allowWriting(account!, chat, !chat.direct)
-        toast.success(`"${chat.title}": ${chat.direct ? noSend ? "дозвіл писати одразу знято" : "тепер кожне повідомлення сюди підтверджуєш ти"
-          : noSend ? "дозвіл збережено. Запрацює, коли дозволиш повідомлення в налаштуваннях" : "агент писатиме сюди одразу, коли попросиш"}`, { duration: 8_000 })
-      } catch (e) { failed(`Не вийшло: ${errorText(e)}`) }
+        const now = chat.direct
+          ? noSend ? tr("permission to write at once taken back", "дозвіл писати одразу знято") : tr("you now confirm each message here", "тепер кожне повідомлення сюди підтверджуєш ти")
+          : noSend ? tr("permission saved. It takes effect once you allow messages in the settings", "дозвіл збережено. Запрацює, коли дозволиш повідомлення в налаштуваннях")
+            : tr("the agent will write here at once when you ask", "агент писатиме сюди одразу, коли попросиш")
+        toast.success(`"${chat.title}": ${now}`, { duration: 8_000 })
+      } catch (e) { notDone(e) }
       await reload()
     },
     async purge(chat) {
       try {
         await api.purgeChat(account!, chat)
-        toast.success(`"${chat.title}": видаляю, це займе до кількох хвилин`)
-      } catch (e) { failed(`Не вийшло: ${errorText(e)}`) }
+        toast.success(tr(`"${chat.title}": deleting, this takes up to a few minutes`, `"${chat.title}": видаляю, це займе до кількох хвилин`))
+      } catch (e) { notDone(e) }
       await reload()
     },
   }

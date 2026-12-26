@@ -1,16 +1,19 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import type { Decision, DecisionChange } from "@/lib/api"
+import { tr } from "@/lib/lang"
 
 export type DecisionView = Decision["status"] | "all"
 
 export const DECISION_VIEWS: { id: DecisionView; name: string; none: string; test: (d: Decision) => boolean }[] = [
-  { id: "active", name: "Чинні", none: "Чинних домовленостей немає", test: (d) => d.status === "active" },
-  { id: "replaced", name: "Замінені", none: "Замінених домовленостей немає", test: (d) => d.status === "replaced" },
-  { id: "cancelled", name: "Скасовані", none: "Скасованих домовленостей немає", test: (d) => d.status === "cancelled" },
-  { id: "all", name: "Усі", none: "Домовленостей ще немає", test: () => true },
+  { id: "active", name: tr("Active", "Чинні"), none: tr("No active decisions", "Чинних домовленостей немає"), test: (d) => d.status === "active" },
+  { id: "replaced", name: tr("Replaced", "Замінені"), none: tr("No replaced decisions", "Замінених домовленостей немає"), test: (d) => d.status === "replaced" },
+  { id: "cancelled", name: tr("Cancelled", "Скасовані"), none: tr("No cancelled decisions", "Скасованих домовленостей немає"), test: (d) => d.status === "cancelled" },
+  { id: "all", name: tr("All", "Усі"), none: tr("No decisions yet", "Домовленостей ще немає"), test: () => true },
 ]
 
-export const STATUS_NAME: Record<Decision["status"], string> = { active: "чинна", replaced: "замінена", cancelled: "скасована" }
+export const STATUS_NAME: Record<Decision["status"], string> = {
+  active: tr("active", "чинна"), replaced: tr("replaced", "замінена"), cancelled: tr("cancelled", "скасована"),
+}
 
 /** The same limits as on the server, and how many the server sends at most. */
 export const LIMIT = { topic: 100, text: 2000, note: 500 }, MOST = 1000
@@ -33,7 +36,8 @@ export type DecisionForm = Pick<Decision, "topic" | "text" | "note">
 export const formOf = ({ topic, text, note }: Decision): DecisionForm => ({ topic, text, note })
 
 export const mistakeIn = (form: DecisionForm): { of: "topic" | "text"; text: string } | null =>
-  !form.topic.trim() ? { of: "topic", text: "Впиши тему" } : !form.text.trim() ? { of: "text", text: "Впиши, про що домовились" } : null
+  !form.topic.trim() ? { of: "topic", text: tr("Enter a topic", "Впиши тему") }
+    : !form.text.trim() ? { of: "text", text: tr("Enter what was decided", "Впиши, про що домовились") } : null
 
 /** Only what the owner has changed, or null: what somebody else changes meanwhile in another field stays. */
 export function changeOf(d: Decision, form: DecisionForm): DecisionChange | null {

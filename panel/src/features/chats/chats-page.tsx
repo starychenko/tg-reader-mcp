@@ -18,6 +18,7 @@ import { useWide } from "@/hooks/use-wide"
 import type { Account, Chat } from "@/lib/api"
 import { count } from "@/lib/format"
 import { inRow, keepFocus } from "@/lib/keep-focus"
+import { tr } from "@/lib/lang"
 import { useReturnFocus } from "@/lib/return-focus"
 import { BulkBar } from "./bulk-bar"
 import type { ChatItemProps } from "./chat-parts"
@@ -99,11 +100,11 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   const nowhere = accounts.list && !accounts.own   // no accounts at all, or the address names one that is gone
 
   return (
-    <Page title="Чати" about="Які чати зберігаються, щоб агент міг у них шукати."
+    <Page title={tr("Chats", "Чати")} about={tr("Which chats are saved for the agent to search.", "Які чати зберігаються, щоб агент міг у них шукати.")}
       action={<RefreshButton onClick={refresh} busy={busy} />}>
       {nowhere ? <NoAccount list={accounts.list!} onConnect={() => onSignIn(null)} /> : (
         <>
-          {failure && <LoadError title="Не вдалося отримати дані" text={failure.message} onRetry={refresh} busy={busy} />}
+          {failure && <LoadError title={tr("Could not load the data", "Не вдалося отримати дані")} text={failure.message} onRetry={refresh} busy={busy} />}
           <PageAlerts accounts={accounts} status={status} onSignIn={onSignIn} />
           {(status.data || !failure) && <StatusCards status={status.data} />}
           <div ref={box} className="flex flex-col gap-3">
@@ -119,7 +120,7 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
                   : wide ? <ChatsTable {...{ items, sort }} onSort={setSort} onPickAll={(on) => pick(shown.map((c) => c.id), on)}
                     all={pickedShown === shown.length || (pickedShown > 0 && "indeterminate")} />
                     : <ChatsList items={items} />}
-              {found.length > limit && <Button variant="outline" className="mx-auto" onClick={more}>Показати ще ({count(found.length - limit)})</Button>}
+              {found.length > limit && <Button variant="outline" className="mx-auto" onClick={more}>{tr("Show more", "Показати ще")} ({count(found.length - limit)})</Button>}
             </div>
           </div>
           <BulkBar n={pickedChats.length} busy={actions.busy.size > 0} onSave={(save) => void saveMany(save)} onClear={clear} />
