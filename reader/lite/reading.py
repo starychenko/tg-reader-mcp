@@ -17,7 +17,7 @@ from telethon.tl.functions.messages import TranscribeAudioRequest
 from telethon.tl.functions.updates import GetStateRequest
 from telethon.tl.types import InputPeerChannel, InputPeerChat, InputPeerSelf, InputPeerUser, PeerChannel, PeerChat, UpdateTranscribedAudio
 
-from .. import config, settings
+from .. import ahead, config, settings
 from ..collect import FLOOD, LOST, NO_LOGIN_ALERT, Collector, NotYet, extend_backfill, make_client, permit, person_name, without_login
 from ..common import get_state, raise_alert, set_state
 from ..config import SERVICE_CHATS, cfg
@@ -177,7 +177,8 @@ class Reader(Collector):
 
     async def cleanup(self) -> None:
         await super().cleanup()
-        await self.pool.execute("DELETE FROM audit WHERE at < now() - interval '90 days'")
+        # as in notify.send_audit()
+        await self.pool.execute("DELETE FROM audit WHERE at < now() - interval '90 days' AND NOT coalesce(ref, '') = ANY($1::text[])", [r["ref"] for r in await ahead.found(self.pool)])
         kept = {r["media_path"] for r in await self.pool.fetch("SELECT media_path FROM messages WHERE media_path IS NOT NULL")}
         await asyncio.to_thread(sweep, Path(cfg.media_dir), kept)
 

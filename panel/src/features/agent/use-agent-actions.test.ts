@@ -114,12 +114,21 @@ it("does not call a change in Telegram undone before the collector has undone it
   stop()
 })
 
+it("asks what to do with scheduled messages when the change undone was the opening of a chat", async () => {
+  const asked = now().undo(entry), text = "відкладено агентом і ще не надіслано: 3"
+  answer({ error: text, scheduled: 3 }, 409)
+  expect([await asked, said(toast.error), now().undoing.size]).toEqual([{ text, deletes: false, scheduled: 3 }, [], 0])
+  const done = now().undo(entry, true, false)
+  answer({ ok: true })
+  expect([await done, sent[1]![1]]).toEqual([null, { sure: true, cancel: false }])
+})
+
 it("deletes stored data or opens a chat only after a yes", async () => {
   for (const [text, deletes] of [["агенти знову бачитимуть чат: Рада", false], ["це видалить частину збереженого: Файли", true]] as const) {
     sent.length = 0
     const asked = now().undo(entry)
     answer({ error: text, sure: true, ...(deletes && { deletes }) }, 409)
-    expect([await asked, said(toast.error), now().undoing.size]).toEqual([{ text, deletes }, [], 0])
+    expect([await asked, said(toast.error), now().undoing.size]).toEqual([{ text, deletes, scheduled: 0 }, [], 0])
   }
   const done = now().undo(entry, true)
   answer({ ok: true })

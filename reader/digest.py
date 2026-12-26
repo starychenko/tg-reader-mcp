@@ -22,6 +22,7 @@ from pydantic import BaseModel
 from .common import get_state, sent_key, set_state
 from .config import cfg
 from .lang import tr
+from .markup import IP
 
 log = logging.getLogger("digest")
 MAX_CHARS = 200_000          # message text to the model per digest
@@ -114,7 +115,7 @@ LABELS = {"task": tr("On you", "На тобі"), "question": tr("You are asked",
 URL_RE = re.compile(r"(https?://\S+|www\.\S+|\b[\w-]+(\.[\w-]+)*\.(com|ua|net|org|io|me|ru|xyz|info|biz|link|app)\b\S*)",
                     re.IGNORECASE)
 LINK_RE = re.compile(r"(?<=\S)\.(?=[^\W\d_])|:(?=//)")   # the dot before any zone there is, the colon of any scheme
-IP_RE = re.compile(r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.]*\d)")   # four numbers: not a date, a time or a sum
+IP_RE = re.compile(IP)
 
 
 def defang(text: str) -> str:

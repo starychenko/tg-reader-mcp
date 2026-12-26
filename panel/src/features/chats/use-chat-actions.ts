@@ -2,12 +2,13 @@
 import { useQueryClient } from "@tanstack/react-query"
 import { useEffect, useState } from "react"
 import { toast } from "sonner"
-import { api, errorText, type Chat } from "@/lib/api"
+import type { Ask } from "@/hooks/use-ask"
+import { api, errorText, type Chat, type SightChanged } from "@/lib/api"
 import { failed } from "@/lib/failed"
 import { plural } from "@/lib/format"
 import { tr } from "@/lib/lang"
-import { changeSight, lostWriting, sightChanged } from "./change-sight"
-import { sightOf } from "./describe"
+import { changeSight, sightChanged } from "./change-sight"
+import { sightOf, takeQuestion } from "./describe"
 
 interface Changed { changed: string[]; complete: boolean }
 
@@ -17,14 +18,14 @@ export interface ChatActions {
   save: (chat: Chat) => Promise<void>
   /** returns the ids that were changed; all of them went well when `complete` */
   saveMany: (chats: Chat[], save: boolean) => Promise<Changed>
-  /** closes an open chat to the agent, opens a closed one; `only`: the agent sees only what is chosen */
-  close: (chat: Chat, only: boolean) => Promise<void>
+  /** closes an open chat to the agent, opens a closed one; `only`: the agent sees only what is chosen. `ask`, here and in the three below: see changeSight() */
+  close: (chat: Chat, only: boolean, ask: Ask) => Promise<void>
   /** while the agent sees only what is chosen: shows it this chat, or hides one that was shown */
-  show: (chat: Chat) => Promise<void>
-  /** the same as saveMany */
-  showMany: (chats: Chat[], on: boolean) => Promise<Changed>
+  show: (chat: Chat, ask: Ask) => Promise<void>
+  /** the same as saveMany, but all of them or none */
+  showMany: (chats: Chat[], on: boolean, ask: Ask) => Promise<Changed>
   /** lets the agent write to the chat, or takes that back; `noSend`: see useNoSend() */
-  allow: (chat: Chat, noSend: boolean) => Promise<void>
+  allow: (chat: Chat, noSend: boolean, ask: Ask) => Promise<void>
   purge: (chat: Chat) => Promise<void>
 }
 
@@ -89,55 +90,61 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
       unmark(list)
       return { changed, complete: !reason }
     },
-    async close(chat, only) {
+    async close(chat, only, ask) {
       const stored = chat.n > 0 ? tr(". What is already saved stays in the database, you can delete it in the menu next to the chat",
         ". Уже збережене лишається в базі, видалити можна в меню біля чату") : ""
       try {
-        const off = await changeSight(() => api.closeChat(account!, chat, !chat.closed)) || Number(!chat.closed && chat.direct)   // not counted by the server
+        const done = await changeSight((cancel) => api.closeChat(account!, chat, !chat.closed, cancel), ask, (n) => takeQuestion("close", [chat], n))
+        if (!done) return
         sightChanged(!chat.closed ? (chat.sees ? tr(`"${chat.title}": closed, the agent no longer sees it`, `"${chat.title}": закрито, агент його більше не бачить`)
           : tr(`"${chat.title}": closed, the agent will not see it through a folder either`, `"${chat.title}": закрито, агент не побачить його й через папку`)) + stored
           : !only || chat.chosen || chat.by_folder != null ? tr(`"${chat.title}": open to the agent again`, `"${chat.title}": знову відкрито для агента`)
-            : tr(`"${chat.title}": not closed any more, but the agent sees it only once you show it`, `"${chat.title}": більше не закрито, але агент побачить його, лише коли покажеш`), off)
+            : tr(`"${chat.title}": not closed any more, but the agent sees it only once you show it`, `"${chat.title}": більше не закрито, але агент побачить його, лише коли покажеш`), done)
       } catch (e) { notDone(e) }
       await reload()
     },
-    async show(chat) {
+    async show(chat, ask) {
       try {
-        const off = await changeSight(() => api.showChat(account!, chat, !chat.chosen))
+        const done = await changeSight((cancel) => api.showChats(account!, [chat], !chat.chosen, cancel), ask, (n) => takeQuestion("hide", [chat], n))
+        if (!done) return
         sightChanged(!chat.chosen ? tr(`"${chat.title}": the agent sees it now`, `"${chat.title}": тепер агент його бачить`)
           : tr(`"${chat.title}": the agent no longer sees it`, `"${chat.title}": агент його більше не бачить`)
-            + (chat.saved ? tr(", but it is still being saved", ", але чат і далі зберігається") : ""), off)
+            + (chat.saved ? tr(", but it is still being saved", ", але чат і далі зберігається") : ""), done)
       } catch (e) { notDone(e) }
       await reload()
     },
-    async showMany(chats, on) {
+    async showMany(chats, on, ask) {
       const count = (test: (c: Chat) => boolean) => chats.filter(test).length
       const list = chats.filter((c) => sightOf(c, true) === (on ? "show" : "hide"))
       const never = on ? count((c) => c.closed || (c.gone && !c.chosen)) : 0, folder = on ? 0 : count((c) => sightOf(c, true) === "folder")
       const rest = never ? tr(`. Closed or no longer in Telegram, skipped: ${never}`, `. Закритих і тих, яких немає в Telegram, пропущено: ${never}`)
         : folder ? tr(`. Still seen through a folder: ${folder}`, `. Далі видно через папку: ${folder}`) : ""
-      let off = 0
+      const n = list.length
+      let done: SightChanged | null = null
       mark(list)
-      const { changed, n, reason } = await each(list, async (c) => { off += await changeSight(() => api.showChat(account!, c, on)) })
-      if (reason) partly(n, list.length, reason, rest + lostWriting(off))
-      else if (list.length) sightChanged((on ? tr(`Shown to the agent: ${n} ${plural(n, "chat", "chats")}`, `Показано агентові чатів: ${n}`)
-        : tr(`Hidden from the agent: ${n} ${plural(n, "chat", "chats")}`, `Сховано від агента чатів: ${n}`)) + rest, off)
-      else if (on && never === chats.length) toast.info(tr("These chats are closed or no longer in Telegram, they cannot be shown", "Ці чати закрито або їх уже немає в Telegram, показати їх не можна"))
+      if (n) {
+        try {
+          done = await changeSight((cancel) => api.showChats(account!, list, on, cancel), ask, (ahead) => takeQuestion("hide", list, ahead))
+          if (done) sightChanged((on ? tr(`Shown to the agent: ${n} ${plural(n, "chat", "chats")}`, `Показано агентові чатів: ${n}`)
+            : tr(`Hidden from the agent: ${n} ${plural(n, "chat", "chats")}`, `Сховано від агента чатів: ${n}`)) + rest, done)
+        } catch (e) { notDone(e) }
+      } else if (on && never === chats.length) toast.info(tr("These chats are closed or no longer in Telegram, they cannot be shown", "Ці чати закрито або їх уже немає в Telegram, показати їх не можна"))
       else if (on) toast.info(tr("The agent sees these chats already", "Агент уже бачить ці чати") + rest)
       else toast.info(folder ? tr(`Seen through a folder: ${folder}. Untick the folder above, or move the chats out of it in Telegram`, `Через папку видно чатів: ${folder}. Зніми позначку з папки вгорі або забери з неї чати в Telegram`)
         : tr("The agent does not see these chats as it is", "Агент і так не бачить цих чатів"))
       await reload()
       unmark(list)
-      return { changed, complete: !reason }
+      return { changed: done ? list.map((c) => c.id) : [], complete: !n || done != null }
     },
-    async allow(chat, noSend) {
+    async allow(chat, noSend, ask) {
       try {
-        await api.allowWriting(account!, chat, !chat.direct)
+        const done = await changeSight((cancel) => api.allowWriting(account!, chat, !chat.direct, cancel), ask, (n) => takeQuestion("take", [chat], n))
+        if (!done) return
         const now = chat.direct
           ? noSend ? tr("permission to write at once taken back", "дозвіл писати одразу знято") : tr("you now confirm each message here", "тепер кожне повідомлення сюди підтверджуєш ти")
           : noSend ? tr("permission saved. It takes effect once you allow messages in the settings", "дозвіл збережено. Запрацює, коли дозволиш повідомлення в налаштуваннях")
             : tr("the agent will write here at once when you ask", "агент писатиме сюди одразу, коли попросиш")
-        toast.success(`"${chat.title}": ${now}`, { duration: 8_000 })
+        sightChanged(`"${chat.title}": ${now}`, done)
       } catch (e) { notDone(e) }
       await reload()
     },

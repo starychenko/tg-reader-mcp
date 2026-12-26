@@ -28,7 +28,7 @@ There are two editions of the same code:
 | Runs on | your computer: Windows, macOS, Linux | a Linux server with Docker Compose |
 | Consists of | one program and a SQLite file | eleven containers with Postgres |
 | Reads new messages | while an agent (or `serve`) is running, and catches up after a break | all the time |
-| The agent's 36 tools, 29 of them while writing is off | the same | the same |
+| The agent's 38 tools, 29 of them while writing is off | the same | the same |
 | You confirm what the agent asks for | in the AI client itself, if it can ask you, or in a terminal | in the web panel, or by a button of the bot |
 | Telegram accounts | one per folder | several |
 | Voice messages as text | through Telegram Premium or your own key | by your own key |
@@ -76,7 +76,7 @@ Everything is in `~/.tg-reader` (on Windows `%USERPROFILE%\.tg-reader`): `settin
 and the files. In `settings.env` you can change `AGENT_LANG` (`en` or `uk`), `TZ_NAME`, `BACKFILL_DAYS` (90), `TEXT_RETENTION_DAYS`
 (365), `RETENTION_DAYS` of files (90), `MEDIA_MAX_GB` (2) and `MEDIA_MAX_MB` (20); restart the AI client after that.
 For a second account set `TG_READER_HOME` to another folder and run `setup` with it: in the clients it gets the folder and a name of
-its own.
+its own. A file the agent is to send goes into `~/.tg-reader/outbox`: put it there and name it.
 
 Before an update or a removal close the AI clients and `serve`, on any system: a new version changes the database, and Windows
 does not replace a program that is running at all.
@@ -111,10 +111,11 @@ does not replace a program that is running at all.
 | What agents have changed, and to put it back | `changes`, `undo_change` |
 | For you alone: a note to Saved Messages, a draft in a chat, folders, archive, sound | `note_to_self`, `save_draft`, `organize_chat`, `forward_message` |
 | For others, at once in the chats you choose, elsewhere once you have confirmed it: send, reply, forward, edit, react; a deletion always waits for you | `send_message`, `forward_message`, `change_message` |
+| Send later, up to a year ahead, and see, change or cancel what waits for its time | `send_message`, `scheduled_messages`, `change_scheduled` |
 | Mark a chat as read, only in the chats you choose | `mark_read` |
 
 <details>
-<summary>All 36 tools, a line for each</summary>
+<summary>All 38 tools, a line for each</summary>
 
 | Tool | What it does |
 |---|---|
@@ -148,7 +149,7 @@ does not replace a program that is running at all.
 | `changes` | What agents have changed, and how the requests ended |
 | `undo_change` | Put one change back |
 
-These 7 appear once you allow [writing](#writing-in-telegram):
+These 9 appear once you allow [writing](#writing-in-telegram):
 
 | Tool | Level | What it does |
 |---|---|---|
@@ -156,8 +157,10 @@ These 7 appear once you allow [writing](#writing-in-telegram):
 | `save_draft` | `self` | A draft in a chat: you look at it and send it yourself |
 | `organize_chat` | `self` | Put a chat in a folder or in the archive, turn its sound off |
 | `forward_message` | `self`, to others `send` | Forward to yourself or, with `send`, to a chat |
-| `send_message` | `send` | Send or answer |
+| `send_message` | `send` | Send or answer, now or at a set time, with formatting and a file if need be |
 | `change_message` | `send` | Edit or delete your own message, react to any |
+| `scheduled_messages` | `send` | What waits for its time in a chat |
+| `change_scheduled` | `send` | Change the text or the time of such a message, or cancel it |
 | `mark_read` | `send` | Mark a chat as read, only where the agent writes at once |
 
 </details>
@@ -205,7 +208,8 @@ and a model can be wrong; what holds it is your list of chats, which the server 
 
 What is done lands in the journal, and most of it can be put back from there: a draft, a folder, an edit, a reaction; a message that was
 sent is deleted for everybody. An agent can put back its own changes too, when you ask for it, and of what others see only where it writes
-at once. A deletion and a read mark cannot be taken back. No more than 30 changes go out in 10 minutes. There are no
+at once. A deletion and a read mark cannot be taken back. A scheduled message is sent by Telegram itself, so when you take writing away, or
+close or hide a chat, you are told how many of them are still to go, and they are cancelled unless you say to leave them. No more than 30 changes go out in 10 minutes. There are no
 mass mailings, no administrator's rights, no blocking, no payments, and there will not be.
 
 After you change the level, start a new chat in the AI client, or restart it: it reads the list of tools when it connects.
@@ -216,7 +220,7 @@ Messages are written by other people, so any of them may try to give orders to y
 comes of it. In both editions:
 
 - **What is not allowed does not pass.** Every request to Telegram is checked in `reader/collect.py`, at the lowest place where
-  Telethon sends them. Reading ones are in the list `ALLOWED`. One of the 13 writing ones passes only by a permit made for that very
+  Telethon sends them. Reading ones are in the list `ALLOWED`. One of the 16 writing ones passes only by a permit made for that very
   request, after the level and your answer, or your list of chats where it writes at once, have been read from the database again. A test walks through all the requests
   Telethon knows and makes sure that no other passes.
 - **Chats closed to the agent.** You can close any chat, in the panel or with `tg-reader-mcp close`: the agent then finds it neither in the archive nor

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { useQueryClient } from "@tanstack/react-query"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useMemo, useRef, useState } from "react"
 import { flushSync } from "react-dom"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { LoadError } from "@/components/load-error"
@@ -14,12 +14,12 @@ import { useNoSend } from "@/features/settings/use-settings"
 import { needsLogin } from "@/features/status/health"
 import { StatusCards } from "@/features/status/status-cards"
 import type { StatusQuery } from "@/features/status/use-status"
+import { useAsk, type Ask } from "@/hooks/use-ask"
 import { useWide } from "@/hooks/use-wide"
 import type { Account, Chat } from "@/lib/api"
 import { count } from "@/lib/format"
 import { inRow, keepFocus } from "@/lib/keep-focus"
 import { tr } from "@/lib/lang"
-import { useReturnFocus } from "@/lib/return-focus"
 import { BulkBar } from "./bulk-bar"
 import type { ChatItemProps } from "./chat-parts"
 import { ChatsEmpty } from "./chats-empty"
@@ -47,13 +47,11 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   const [sort, setSort] = useState<Sort>({ key: "last", down: true })
   const [limit, setLimit] = useState(FIRST)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
-  const [asking, setAsking] = useState<{ what: "purge" | "write"; chat: Chat; row: number; open: boolean } | null>(null)
   const list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null)
   /** The checkbox of the row in that place. */
   const pickBox = (row: number) => inRow(list.current, row, "[role=checkbox]")
-  const focus = useReturnFocus(() => pickBox(asking?.row ?? 0))   // the row may be gone by then
-  const [box, wide] = useWide(920)
-  useEffect(() => () => setAsking((now) => now && { ...now, open: false }), [])   // the page is hidden, not gone: Back answers no
+  const [box, wide] = useWide(920), { ask, dialog } = useAsk()
+  const askAt = (row: number): Ask => (question) => ask(question, () => pickBox(row))   // what was pressed in the row may be gone by then
 
   const counts = useMemo(() => chats && countViews(chats, query), [chats, query])
   const found = useMemo(() => chatsOf(chats ?? [], view, query, sort), [chats, view, query, sort])
@@ -81,11 +79,18 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
     // a chat still in the list keeps the focus itself; the switch in the place of one that left would turn off another chat
     keepFocus(() => pickBox(row))
   }
-  const show = async (chat: Chat, row: number) => { await actions.show(chat); keepFocus(() => pickBox(row)) }
-  const close = async (chat: Chat, row: number) => { await actions.close(chat, only); keepFocus(() => pickBox(row)) }
-  const allow = async (chat: Chat, row: number) => { await actions.allow(chat, noSend); keepFocus(() => pickBox(row)) }
-  const purge = async (chat: Chat, row: number) => { await actions.purge(chat); keepFocus(() => pickBox(row)) }
-  const ask = (what: "purge" | "write", chat: Chat, row: number) => { focus.remember(); setAsking({ what, chat, row, open: true }) }
+  const show = async (chat: Chat, row: number) => { await actions.show(chat, askAt(row)); keepFocus(() => pickBox(row)) }
+  const close = async (chat: Chat, row: number) => { await actions.close(chat, only, askAt(row)); keepFocus(() => pickBox(row)) }
+  const allow = async (chat: Chat, row: number) => {
+    if (!chat.direct && await askAt(row)(writeQuestion(chat, noSend)) === null) return   // taking it back is no risk
+    await actions.allow(chat, noSend, askAt(row))
+    keepFocus(() => pickBox(row))
+  }
+  const purge = async (chat: Chat, row: number) => {
+    if (await askAt(row)(purgeQuestion(chat)) === null) return
+    await actions.purge(chat)
+    keepFocus(() => pickBox(row))
+  }
   const more = () => {
     flushSync(() => setLimit(limit + MORE))
     pickBox(limit)?.focus({ preventScroll: true })   // the first of the new ones: they stand before the button
@@ -94,8 +99,7 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   const items = shown.map((chat, row): ChatItemProps => ({
     chat, picked: picked.has(chat.id), target: actions.busy.get(chat.id), noLogin, noSend, only,
     onPick: (on) => pick([chat.id], on), onSave: () => void save(chat, row), onShow: () => void show(chat, row), onClose: () => void close(chat, row),
-    onWrite: () => { if (chat.direct) void allow(chat, row); else ask("write", chat, row) },   // taking it back is no risk
-    onPurge: () => ask("purge", chat, row),
+    onWrite: () => void allow(chat, row), onPurge: () => void purge(chat, row),
   }))
 
   const failure = error ?? status.error ?? (accounts.current == null ? accounts.error : null)
@@ -111,7 +115,7 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
           {failure && <LoadError title={tr("Could not load the data", "Не вдалося отримати дані")} text={failure.message} onRetry={refresh} busy={busy} />}
           <PageAlerts accounts={accounts} status={status} onSignIn={onSignIn} />
           {(status.data || !failure) && <StatusCards status={status.data} />}
-          {chats && sight ? <SightCard {...{ sight, chats, accounts }} /> : !failure && <Skeleton className="h-13 shrink-0 rounded-lg" />}
+          {chats && sight ? <SightCard {...{ sight, chats, accounts, ask }} /> : !failure && <Skeleton className="h-13 shrink-0 rounded-lg" />}
           <div ref={box} className="flex flex-col gap-3">
             {(chats || !failure) && (
               <>
@@ -129,12 +133,10 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
             </div>
           </div>
           <BulkBar n={pickedChats.length} busy={actions.busy.size > 0} only={only} onClear={clear}
-            onSave={(save) => void many(actions.saveMany(pickedChats, save))} onShow={(on) => void many(actions.showMany(pickedChats, on))} />
+            onSave={(save) => void many(actions.saveMany(pickedChats, save))} onShow={(on) => void many(actions.showMany(pickedChats, on, askAt(firstPicked)))} />
         </>
       )}
-      <ConfirmDialog question={asking && (asking.what === "purge" ? purgeQuestion(asking.chat) : writeQuestion(asking.chat, noSend))}
-        open={!!asking?.open} onClose={() => setAsking((now) => now && { ...now, open: false })} onCloseAutoFocus={focus.onCloseAutoFocus}
-        onYes={() => void (asking!.what === "purge" ? purge : allow)(asking!.chat, asking!.row)} />
+      <ConfirmDialog {...dialog} />
     </Page>
   )
 }

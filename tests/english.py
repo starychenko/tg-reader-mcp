@@ -80,9 +80,9 @@ async def described(_pool) -> None:
     assert len(M.INSTRUCTIONS) <= 2000, len(M.INSTRUCTIONS)   # Claude Code cuts a longer text, and what is at its end is lost
     assert len(await M.mcp.list_tools()) == 29
     tools = await MCPServer.list_tools(M.mcp)   # those too that are seen only once the owner lets agents write
-    assert len(tools) == 29 + len(M.WRITING) == 36, len(tools)
+    assert len(tools) == 29 + len(M.WRITING) == 38, len(tools)
     asks = {t.name for t in tools if re.search("[Oo]nly (when the owner|at the owner's)", " ".join(t.description.split()))}
-    assert {"send_message", "change_message", "forward_message", "mark_read", "undo_change"} <= asks, asks
+    assert {"send_message", "change_message", "change_scheduled", "forward_message", "mark_read", "undo_change"} <= asks, asks
     # what a client goes by when it asks its user, or does not: (reads only, may destroy, twice is as once, others are concerned).
     # A new tool is put here by hand, once it has been thought about
     hints = {}
@@ -92,12 +92,12 @@ async def described(_pool) -> None:
     assert hints == {
         (True, None, None, True): {"list_chats", "search_saved", "read_saved", "waiting_for_me", "search_live", "search_telegram", "read_live",
                                    "read_unread", "get_message", "search_files", "get_attachment", "chat_rules", "who", "find_decisions",
-                                   "service_status", "get_settings", "changes", "sql"},
+                                   "service_status", "get_settings", "changes", "sql", "scheduled_messages"},
         (False, False, True, False): {"save_chat", "exclude_chat", "reset_chat", "set_person", "remember_decision", "update_decision"},
         (False, True, True, False): {"delete_saved", "close_chat", "set_people_group", "change_settings"},   # a shorter time to keep deletes
         (False, False, False, False): {"note_to_self", "save_draft", "organize_chat"},
         (False, True, True, True): {"undo_change"},
-        (False, True, False, True): {"send_message", "change_message", "forward_message", "mark_read"}}, hints
+        (False, True, False, True): {"send_message", "change_message", "change_scheduled", "forward_message", "mark_read"}}, hints
     titles = [english(t.annotations.title) for t in tools]
     assert len(set(titles)) == len(tools) and all(3 <= len(x) <= 40 for x in titles), titles
     assert M.mcp.title == "Unofficial Telegram MCP", M.mcp.title
@@ -528,9 +528,10 @@ async def in_the_panel(pool) -> None:
         answered(await c.post("/api/writes", json={}, headers={"Origin": "https://evil.test"}), 403, "a page of the panel")
         person = {"person_id": "7", "name": "Bob", "role": "", "note": "", "team": False, "alert": False, "groups": []}
         for path, body, status, part in (
-                ("/api/chats/5", {"save": 1}, 400, "reload the page"), ("/api/chats/5", {"save": "x" * 20000}, 413, "too much text"),
+                ("/api/chats/5", {"save": 1}, 400, "reload the page"), ("/api/chats/5", {"save": "x" * 70000}, 413, "too much text"),
                 ("/api/chats/6", {"save": True}, 404, "no such chat"), (f"/api/chats/{HIDDEN}", {"save": True}, 409, "closed to the agent"),
                 (f"/api/chats/{HIDDEN}/direct", {"on": True}, 409, "closed to the agent"), ("/api/chats/111/direct", {"on": True}, 409, "Saved Messages"),
+                ("/api/sight/chats", {"ids": ["5", str(HIDDEN)], "on": True}, 409, "closed to the agent, open it first"),
                 (f"/api/chats/{TEAM}/purge", {}, 409, ""), ("/api/chats/5?account=9", {"save": True}, 404, "no such account"),
                 ("/api/people", person | {"name": ""}, 400, "there is no name"), ("/api/people", person | {"groups": [""]}, 400, "up to 20 groups"),
                 ("/api/people", person, 409, "changed or removed"), ("/api/groups", {"name": ""}, 400, "from 1 to 60 characters"),

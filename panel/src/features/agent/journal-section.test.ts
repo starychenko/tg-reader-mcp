@@ -21,6 +21,9 @@ it("speaks of deleting only where something is deleted", () => {
   expect(opens.text).toContain('агенти знову бачитимуть чат: "Рада"')
   expect(JSON.stringify(opens)).not.toMatch(/видал|назавжди/i)
   expect(JSON.stringify(deletes)).toMatch(/назавжди/)
+  // a chat closed again: what agents have scheduled there is cancelled unless he takes the mark away
+  const closes = undoQuestion({ text: "відкладено агентом і ще не надіслано: 3", deletes: false, scheduled: 3 })
+  expect([closes.title, closes.yes, closes.tick, closes.text.includes("ще не надіслано: 3")]).toEqual(["Скасувати цю зміну?", "Скасувати зміну", "Скасувати ці повідомлення", true])
 })
 
 it("shows how the undoing in Telegram goes: under way, refused with the reason and to be tried again, done", () => {

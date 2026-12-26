@@ -10,7 +10,7 @@ import json
 import socket
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 sys.path.insert(0, __file__.rpartition("events.py")[0])
@@ -479,6 +479,8 @@ async def writing(app: App, pool) -> None:
     async def telegram(path, payload, binary=False):
         if path == "/message":
             return {"message": {"msg_id": payload["msg_id"], "out": True}, "said": '6 (власника): "Завтра"', "mark": "m6"}
+        if path == "/scheduled":   # by an agent: any other changes it at once where it may write so
+            return {"messages": [{"msg_id": 12, "date": "2027-01-05T08:00:00+00:00", "own": True, "said": '12 (агента): "Завтра"', "mark": "m12"}]}
         done.append(payload)
         return {"text": "зроблено", "change": 41}
 
@@ -500,10 +502,14 @@ async def writing(app: App, pool) -> None:
         assert await write(app.key, 111)   # Saved Messages: nobody else sees them
         # every tool that asks at_once(); a chat marked as read cannot be asked about
         for name, arguments, kind in (("change_message", {"chat": IVAN, "msg_id": 6, "action": "edit", "text": "Післязавтра"}, "edit"),
-                                      ("forward_message", {"chat": TEAM, "msg_id": 5, "to_chat": IVAN}, "forward")):
+                                      ("forward_message", {"chat": TEAM, "msg_id": 5, "to_chat": IVAN}, "forward"),
+                                      ("send_message", {"chat": IVAN, "text": "Вранці", "at": f"{datetime.now() + timedelta(days=2):%Y-%m-%d %H:%M}"}, "send"),
+                                      ("change_scheduled", {"chat": IVAN, "scheduled_id": "s12", "action": "edit", "text": "Після обіду"}, "edit"),
+                                      ("change_scheduled", {"chat": IVAN, "scheduled_id": "s12", "action": "cancel"}, "delete")):
             done.clear()
             r = await app.rpc("tools/call", {"name": name, "arguments": arguments | {"account": "Особистий"}})
             assert not r["result"].get("isError") and not done and await pool.fetchval("SELECT kind FROM requests ORDER BY id DESC LIMIT 1") == kind, r
+        await pool.execute("DELETE FROM requests")   # no more than ten may wait
         r = await app.rpc("tools/call", {"name": "mark_read", "arguments": {"chat": IVAN, "account": "Особистий"}})
         assert r["result"]["isError"] and "будять" in r["result"]["content"][0]["text"] and not done, r
         r = await app.rpc("tools/call", {"name": "mark_read", "arguments": {"chat": IVAN, "account": "Особистий"}}, other)

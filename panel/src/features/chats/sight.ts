@@ -4,6 +4,7 @@ import type { FolderPick } from "@/components/folder-picks"
 import type { Chat, Opens, Sight } from "@/lib/api"
 import { plural } from "@/lib/format"
 import { tr } from "@/lib/lang"
+import { aheadQuestion, IN_HIDDEN, withAhead } from "@/lib/scheduled"
 
 /** What the owner changes: a folder, shown or taken off, or without its name the mode: only what is chosen, or all. */
 export interface Step { folder: string | null; on: boolean }
@@ -13,7 +14,7 @@ export type OpensList = Omit<Opens, "chats"> & { chats: (Opens["chats"][number] 
 
 /** Of all the accounts as one, those moved by the agent still first. */
 export const together = (parts: { account: string; opens: Opens }[]): OpensList => ({
-  n: parts.reduce((n, p) => n + p.opens.n, 0), by_agent: parts.reduce((n, p) => n + p.opens.by_agent, 0),
+  n: parts.reduce((n, p) => n + p.opens.n, 0), by_agent: parts.reduce((n, p) => n + p.opens.by_agent, 0), scheduled: parts.reduce((n, p) => n + p.opens.scheduled, 0),
   chats: parts.flatMap((p) => p.opens.chats.map((c) => (parts.length > 1 ? { ...c, account: p.account } : c))).sort((a, b) => Number(b.by_agent) - Number(a.by_agent)),
 })
 
@@ -39,16 +40,22 @@ export const folderQuestion = (name: string, { n, by_agent }: OpensList): Questi
     `Агент побачить ще ${n} ${plural(n, "чат", "чати", "чатів")}, а згодом і все, що потрапить у цю папку.`) + byAgent(by_agent),
 })
 
+const ONLY = { title: tr("Show the agent only what is chosen?", "Показувати агентові лише вибране?"), yes: tr("Only what is chosen", "Лише вибране") }
+
 /** lost: see wouldLose() */
-export const onlyQuestion = ({ n, by_agent }: OpensList, lost: number): Question => ({
-  title: tr("Show the agent only what is chosen?", "Показувати агентові лише вибране?"), yes: tr("Only what is chosen", "Лише вибране"), calm: true,
+export const onlyQuestion = ({ n, by_agent, scheduled }: OpensList, lost: number): Question => withAhead({
+  ...ONLY, calm: true,
   text: (n ? tr(`The agent will see ${n} ${plural(n, "chat", "chats")} chosen before, and no others until you show them.`,
     `Агент бачитиме ${n} ${plural(n, "чат", "чати", "чатів")}, що ти вже вибрав раніше, а інші - лише коли покажеш.`)
     : tr("Nothing is chosen yet: the agent will see no chat until you show it one.", "Поки нічого не вибрано: агент не бачитиме жодного чату, доки не покажеш."))
     + byAgent(by_agent)
     + (lost ? tr(` In ${lost} ${plural(lost, "chat", "chats")} that will be hidden it is allowed to write at once. That permission will be gone, and does not come back with the chat.`,
       ` Йому дозволено писати одразу в чатах, які сховаються: ${lost}. Цей дозвіл зникне і разом з чатом не повернеться.`) : ""),
-})
+}, scheduled, IN_HIDDEN)
+
+/** The step hides chats, and nobody has been asked yet of `n` messages that agents have scheduled there. */
+export const hideQuestion = ({ folder }: Step, n: number) => folder == null ? aheadQuestion(ONLY.title, ONLY.yes, n, IN_HIDDEN)
+  : aheadQuestion(tr(`Hide the folder "${folder}" from the agent?`, `Сховати папку "${folder}" від агента?`), tr("Hide", "Сховати"), n, IN_HIDDEN)
 
 /** n: how many chats are not closed */
 export const allQuestion = (n: number, several: boolean): Question => ({

@@ -1,7 +1,7 @@
 #!/bin/bash
 # The way in from the internet: nginx of docker-compose.yml with mcp/nginx.conf.template lets nobody in without the key
-# and shows nothing but /mcp, and with MCP_ORIGIN the addresses an app connects by. A stand-in is behind it here: it takes no key but
-# one. Needs docker. Run: bash tests/gateway.sh
+# and shows nothing but /mcp and /upload, and with MCP_ORIGIN the addresses an app connects by. A stand-in is behind it here: it takes
+# no key but one. Needs docker. Run: bash tests/gateway.sh
 set -uo pipefail
 HERE="$(cd "$(dirname "$0")/.." && { pwd -W 2>/dev/null || pwd; })"   # -W: Git Bash on Windows
 IMAGE="$(sed -n 's/^ *image: *\(nginx:[^ ]*\).*/\1/p' "$HERE/docker-compose.yml")"
@@ -16,7 +16,7 @@ export MSYS_NO_PATHCONV=1
 trap 'docker rm -f "$NET-mcp" "$NET-off" "$NET-on" >/dev/null 2>&1; docker network rm "$NET" >/dev/null 2>&1' EXIT
 
 docker network create "$NET" >/dev/null || exit 1
-docker run -d --name "$NET-mcp" --network "$NET" --network-alias mcp "$IMAGE" sh -c "echo 'server { listen 8080;
+docker run -d --name "$NET-mcp" --network "$NET" --network-alias mcp "$IMAGE" sh -c "echo 'server { listen 8080; client_max_body_size 0;
     location = /mcp { add_header WWW-Authenticate Bearer always; if (\$http_authorization = \"Bearer tga_$A43\") { return 401; } return 200 mcp; }
     location / { return 200 \"\$request_method \$uri \$host\"; } }' > /etc/nginx/conf.d/default.conf && exec nginx -g 'daemon off;'" >/dev/null || exit 1
 for which in off on; do
@@ -47,7 +47,17 @@ for which in off on; do
     check "an empty key" 401 /mcp -H "Authorization: Bearer "
     check "the name of the variable" 401 /mcp -H 'Authorization: Bearer ${MCP_TOKEN}'
     check "the right key" 200 /mcp -H "Authorization: Bearer $KEY"
-    for path in / /mcp/ /mcp/x /health /internal /oauth/authorize /.well-known/openid-configuration; do
+    check "no key, a file" 401 /upload --data-binary x
+    check "somebody else's key, a file" 401 /upload --data-binary x -H "Authorization: Bearer wrong"
+    check "the key in capital letters, a file" 401 /upload --data-binary x -H "Authorization: Bearer ${KEY^^}"
+    # it is for the static key alone: one of an app that /mcp takes is no key here
+    check "the token of an app, a file" 401 /upload --data-binary x -H "Authorization: Bearer tga_${A43/xyz/xyZ}"
+    same "a file" "$(body /upload --data-binary x -H "Authorization: Bearer $KEY")" "POST /upload mcp"
+    docker exec "$NET-$which" sh -c 'head -c 10485760 /dev/zero >/tmp/most; head -c 10485761 /dev/zero >/tmp/more'
+    check "a file of 10 MB" 200 /upload --data-binary @/tmp/most -H "Authorization: Bearer $KEY"
+    check "a bigger file" 413 /upload --data-binary @/tmp/more -H "Authorization: Bearer $KEY"
+    check "a big file to the tools" 413 /mcp --data-binary @/tmp/most -H "Authorization: Bearer $KEY"
+    for path in / /mcp/ /mcp/x /upload/ /upload/x /health /internal /oauth/authorize /.well-known/openid-configuration; do
         check "$path with the right key" 404 "$path" -H "Authorization: Bearer $KEY"
     done
 done
