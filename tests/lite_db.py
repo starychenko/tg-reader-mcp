@@ -56,6 +56,10 @@ async def values() -> None:
     await db.execute("INSERT INTO decisions (decided_on, topic) VALUES ($1, 'x')", date(2026, 12, 25))
     assert await db.fetchval("SELECT decided_on FROM decisions") == date(2026, 12, 25)
     assert await db.fetchval("SELECT id FROM chats WHERE id = ANY($1::bigint[])", [2, 5]) == 2
+    folder = "SELECT count(*) FROM messages d WHERE EXISTS (SELECT 1 FROM unnest(d.folders) AS f(value) WHERE lower(f.value) = ANY($1))"
+    assert [await db.fetchval(folder, [name]) for name in ("дім", "сад")] == [1, 0]
+    three = "SELECT a, b, c FROM unnest($1::bigint[], $2::bigint[], $3::int[]) AS p (a, b, c) ORDER BY a"
+    assert [tuple(r) for r in await db.fetch(three, [1, 2], [5, 6], [7, 8])] == [(1, 5, 7), (2, 6, 8)] and not await db.fetch(three, [], [], [])
     assert await db.fetchval("SELECT count(*) FROM chats WHERE NOT id = ANY($1::bigint[])", []) == 2
     await db.close()
 
@@ -230,8 +234,24 @@ async def upgraded() -> None:
     except asyncpg.UniqueViolationError:
         pass
     await again.close()
+    # one of version 4 had no recognition, only an empty table under its name
+    old = HOME / "v4.db"
+    made = sqlite3.connect(old)
+    made.executescript(Path(__file__).with_name("fixtures").joinpath("lite_v1.sql").read_text(encoding="utf-8").replace("{service}", schema.SERVICE)
+                       + "".join(sql for v, sql in sorted(store.CHANGES.items()) if v <= 4)
+                       + "INSERT INTO chats (id, title, enabled) VALUES (1, 'a', 1); "
+                       "INSERT INTO messages (chat_id, msg_id, date, text) VALUES (1, 5, 1700000000000000, 'kept'); PRAGMA user_version = 4;")
+    made.close()
+    four = await store.open_db(old)
+    assert await four.fetchval("PRAGMA user_version") == store.VERSION and await four.fetchval("SELECT text FROM messages") == "kept"
+    await four.execute("INSERT INTO recognition (chat_id, msg_id, status, model) VALUES (1, 5, 'done', 'x')")
+    await four.execute("SELECT recognizer_report($1)", "{}")
+    assert (await four.fetchrow("SELECT tries, at FROM recognition"))["at"].tzinfo and await four.fetchval("SELECT value FROM state WHERE key = 'recognizer'") == "{}"
+    await four.execute("DELETE FROM messages")
+    assert await four.fetchval("SELECT count(*) FROM recognition") == 0
+    await four.close()
     # any program that knows SQLite reads the file: no index in it needs a function of ours
-    plain = sqlite3.connect(old)
+    plain = sqlite3.connect(HOME / "old.db")
     assert plain.execute("SELECT count(*) FROM people_groups WHERE key = 'закупівлі'").fetchone() == (1,)
     plain.execute("INSERT INTO people_groups (name, key) VALUES ('x', 'x')")
     plain.close()

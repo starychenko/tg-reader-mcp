@@ -30,20 +30,18 @@ from reader.lite.translate import translate  # noqa: E402
 
 LEFT_OUT = {
     "collector": {
-        "replaced_photo", "replaced_meanwhile",                    # recognition
         "deletions_in_the_digest", "grown_team",                   # the digest and the urgent alerts of the bot
-        "downloaded_and_changed_at_once", "busy_start",            # locks of Postgres
+        "downloaded_and_changed_at_once", "replaced_meanwhile", "busy_start",    # locks of Postgres
         "account_process", "foreign_session", "login_gone", "without_login", "whose_log",    # the process of one of several accounts
         "login_folder"},                                           # the sealed session
     "tools": {
         "sql_answers", "chats_counted",                            # the words and the planner of Postgres; tests/lite_sql.py
         "web", "lost_session"}}                                    # main() and the live reads of the server; tests/lite_app.py
-NO_TABLE = {"recognition", "recognition_usage"}
 
 
 def said_to_sqlite(query: str) -> list[str]:
     if m := re.match(r"TRUNCATE ([\w, ]+?)(?: RESTART IDENTITY| CASCADE)*$", query):
-        return [f"DELETE FROM {t}" for t in sorted(m[1].split(", "), key="chats".__eq__) if t not in NO_TABLE]
+        return [f"DELETE FROM {t}" for t in sorted(m[1].split(", "), key="chats".__eq__)]
     return [query]
 
 

@@ -37,6 +37,10 @@ async def seed(path: Path):
             await db.execute("INSERT INTO doc_rows (chat_id, msg_id, sheet, row_num, cells, line) VALUES ($1, 5, 0, $2, $3, $4)", i, n, cells, " | ".join(cells))
         await db.execute("INSERT INTO decisions (decided_on, topic, text, chat_id) VALUES ('2026-12-01', 't', $1, $2)", text, i)
     await db.execute("INSERT INTO messages (chat_id, msg_id, date, text, deleted) VALUES (1, 6, $1, $2, true)", AT, SECRET)
+    await db.execute("UPDATE messages SET recognized = CASE WHEN chat_id = 1 AND NOT deleted THEN 'слова з голосового' ELSE $1 END", SECRET)
+    await db.execute("INSERT INTO secrets (name, value, hint) VALUES ('groq', $1, 'read')", SECRET)
+    await db.execute("INSERT INTO recognition_usage (month, kind, model, n) VALUES ('2026-12-01', 'voice', $1, 1)", SECRET)
+    await db.execute("INSERT INTO user_settings (key, value) VALUES ('stt_on', $1)", SECRET)
     await db.execute("UPDATE messages SET edited_at = $1, edit_hide = true, quote = 'хто за?', links = 'https://example.com тут', "
                      "reactions = '[{\"emoji\": \"+\", \"count\": 2}]' WHERE msg_id = 5", AT)
     await db.execute("INSERT INTO closed_chats (chat_id, title) VALUES (2, $1)", SECRET)
@@ -70,6 +74,7 @@ async def answers(path: Path) -> None:
             ("SELECT date(date), strftime('%H', date) FROM v_messages", [["2026-12-21", "00"]]),
             ("SELECT edited_at, links, quote, r.value ->> 'emoji', r.value ->> 'count' FROM v_messages, json_each(reactions) r",
              [[None, "https://example.com тут", "хто за?", "+", "2"]]),
+            ("SELECT recognized FROM v_messages", [["слова з голосового"]]),
             ("SELECT id, title FROM v_chats", [["1", "Open"]]),
             ("SELECT id, saved, folders FROM v_dialogs ORDER BY id", [["1", "1", '["Work"]'], ["3", "0", '["Work"]']]),
             ("SELECT person_id, name, groups FROM v_directory", [["9", "Ann", '["Apple","Їжа"]']]),
@@ -141,7 +146,7 @@ async def lists(path: Path) -> None:
 
 async def walls(path: Path) -> None:
     """Whatever the question, only the open chats."""
-    tables = ("messages", "main.messages", '"messages"', "MESSAGES", "chats", "closed_chats", "state", "doc_rows", "open_chats", "main.v_dialogs",
+    tables = ("messages", "main.messages", '"messages"', "MESSAGES", "chats", "closed_chats", "state", "secrets", "recognition_usage", "user_settings", "doc_rows", "open_chats", "main.v_dialogs",
               "sqlite_master", "sqlite_schema", "sqlite_temp_master", "temp.sqlite_temp_master", "pragma_table_list", "pragma_database_list")
     for t in tables:
         for query in (f"SELECT * FROM {t}", f"SELECT count(*) FROM {t}", f"SELECT 1 FROM {t} LIMIT 1", f"WITH v_messages AS (SELECT * FROM {t}) SELECT * FROM v_messages",
@@ -160,7 +165,7 @@ async def walls(path: Path) -> None:
 async def probes(path: Path) -> None:
     """A condition of the agent meets no row that the view leaves out: "error or no error" would tell what is in it, and the
     text of an error may quote it. SQLite would try the condition on the table first."""
-    columns = {"v_messages": ("text", "chat"), "v_doc_rows": ("cells", "line", "file", "chat"), "v_files": ("name", "chat"), "v_chats": ("title",),
+    columns = {"v_messages": ("text", "recognized", "chat"), "v_doc_rows": ("cells", "line", "file", "chat"), "v_files": ("name", "chat"), "v_chats": ("title",),
                "v_dialogs": ("title",), "v_decisions": ("text",)}
     for view, names in columns.items():
         for name in names:
