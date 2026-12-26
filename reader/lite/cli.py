@@ -861,7 +861,12 @@ async def cmd_status(_args) -> None:
 
 
 async def cmd_stdio(_args) -> None:
+    from ..lang import tr
+    from .login import person
     from .run import main as run
+    if person():   # it would wait for the words of a client, and nothing would be seen
+        print(tr(f"An AI client starts this by itself, and it waits for one now. To set it up: {home.RUN} setup. All the commands: {home.RUN} --help",
+                 f"Це AI-клієнт запускає сам, і зараз воно чекає на нього. Налаштувати: {home.RUN} setup. Усі команди: {home.RUN} --help"), file=sys.stderr)
     await run()
 
 

@@ -1274,6 +1274,14 @@ async def mistakes() -> None:
             for r in await asyncio.gather(told("status"), told()):
                 assert word in r and str(home.SETTINGS) in r and "a month" not in r, r
     home.write(home.SETTINGS, "")
+    # the bare name, typed: it waits for a client, and says so
+    said = []
+    with patch("reader.lite.run.main", AsyncMock()) as ran, patch("builtins.print", lambda *a, file=None: said.append((file, *a))):
+        for typed in (False, True):
+            with patch.object(login, "person", lambda typed=typed: typed):
+                await cli.cmd_stdio(None)
+            assert bool(said) is typed and ran.await_count == 1 + typed, said   # a client hears nothing but the protocol
+    assert said[0][0] is sys.stderr and "tg-reader-mcp setup" in said[0][1] and "--help" in said[0][1], said
     with patch.dict(os.environ, {"MCP_ORIGIN": "http://localhost:3000"}):   # of another program: the word means nothing here
         async with programs() as start:
             p = start("status")
