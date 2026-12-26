@@ -11,7 +11,7 @@ import { RefreshButton } from "./components/refresh-button"
 import { SearchInput } from "./components/search-input"
 import { NoAccount } from "./features/accounts/no-account"
 import { Question } from "./features/apps/connect-page"
-import { revokeQuestion } from "./features/apps/apps-section"
+import { revokeQuestion, wokenBy } from "./features/apps/apps-section"
 import { undoQuestion } from "./features/agent/journal-section"
 import { factsOf, originOf, purgeText, takeQuestion, writeQuestion } from "./features/chats/describe"
 import { useChatActions, type ChatActions } from "./features/chats/use-chat-actions"
@@ -26,7 +26,7 @@ import type { Outcome } from "./features/signin/sign-in"
 import { CodeStep, IntroStep, PasswordStep, PhoneStep, QrStep, SavingStep } from "./features/signin/steps"
 import { closedWhileSaving } from "./features/signin/use-sign-in"
 import { healthOf } from "./features/status/health"
-import { api, type Account, type AgentRequest, type AgentWork, type AppQuestion, type Chat, type ConnectedApp, type Decision, type Person, type Settings, type Sight, type Status } from "./lib/api"
+import { api, type Account, type AgentRequest, type AgentWork, type AppQuestion, type AppSubscription, type Chat, type ConnectedApp, type Decision, type Person, type Settings, type Sight, type Status } from "./lib/api"
 import { failedAway } from "./lib/failed"
 import { calendarDay, count, day, messages, moment, showTimesOf, size } from "./lib/format"
 
@@ -78,7 +78,10 @@ const AGENT: AgentWork = {
   journal: (["agent", "agent", "owner", "owner"] as const).map((by, i) => (
     { id: i + 1, at: ago(2), text: 'chat "Team": saved', by, account: "Work", undone: i === 2, can_undo: i !== 2 })),
 }
-const APP: ConnectedApp = { id: 1, host: "chat.example", name: "Chat", connected_at: ago(50), used_at: ago(1) }
+const WOKEN: AppSubscription = { all: true, chats: [{ title: "Team", account: "Work" }, { title: "Team", account: "Shop" }], host: "hooks.example", until: ago(-9), error: "the site does not answer" }
+const APP: ConnectedApp = {
+  id: 1, host: "chat.example", name: "Chat", connected_at: ago(50), used_at: ago(1), subscriptions: [WOKEN, { ...WOKEN, all: false, host: null, error: "" }, ...[true, false].map((all) => ({ ...WOKEN, all, chats: [] }))],
+}
 const SETTINGS: Settings = {
   groups: [
     { id: "voice", title: "Voice messages", shared: true, items: [
@@ -204,6 +207,10 @@ it("asks in whole sentences before an app is connected and before it is revoked"
   for (const text of ["Any program on this computer can receive the access.", "read all of them, but not those closed to the agent (3)", "in 1 chat at once, in the rest after you have confirmed it",
     "The access goes to another site: <strong", "none is connected yet"]) expect(html).toContain(text)
   expect(revokeQuestion(APP)).toMatchObject({ title: "Revoke the access of chat.example?", yes: "Revoke" })
+  expect(APP.subscriptions.map(wokenBy)).toEqual([
+    'Woken by every chat that you let wake apps, now 2: "Team" (Work), "Team" (Shop)', 'Woken by "Team" (Work), "Team" (Shop)',
+    "No chat wakes it now: you allow that in the menu next to a chat", "The chat it has asked about wakes no app any more",
+  ])
 })
 
 it("writes numbers and dates as the English do, the month as a word", () => {

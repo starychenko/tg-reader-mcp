@@ -38,7 +38,8 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
   if (cards.some((r) => !held.has(r.id))) setHeld(new Set(cards.map((r) => r.id)))
   const above = [useReturns(), ...cards.map((r) => [r.id, isOpen(r), r.status, r.result].join())].join(";")
   const cardsStill = !useSettled(above)
-  const rowsStill = !useSettled([above, !!error, answered.map((r) => r.id + r.status), apps.data?.apps.length, !!apps.error, data?.journal[0]?.id].join(";"))
+  const woken = apps.data?.apps.map((a) => [a.id, a.subscriptions.map((s) => [s.chats.length, s.host, s.error])].join())   // what the height of the apps depends on
+  const rowsStill = !useSettled([above, !!error, answered.map((r) => r.id + r.status), woken, !!apps.error, data?.journal[0]?.id].join(";"))
 
   const answer = async (r: AgentRequest, approve: boolean) => {
     await actions.answer(r, approve)

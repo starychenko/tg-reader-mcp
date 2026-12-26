@@ -218,7 +218,20 @@ export interface AppQuestion {
   chosen: number | null
 }
 
-export interface ConnectedApp { id: number; host: string; name: string; connected_at: string; used_at: string }
+/** What wakes an app: it has asked to be told of new messages. */
+export interface AppSubscription {
+  /** of every chat that may wake apps, those allowed later too; else of one, which two accounts may have */
+  all: boolean
+  /** those that wake it now; the account when there are several */
+  chats: { title: string; account: string | null }[]
+  /** another site than its own, if it is told there */
+  host: string | null
+  until: string
+  /** why it could not be told the last time, in words */
+  error: string
+}
+
+export interface ConnectedApp { id: number; host: string; name: string; connected_at: string; used_at: string; subscriptions: AppSubscription[] }
 
 /** on: the server has an address for apps, `url` */
 export interface Apps { on: boolean; url: string; apps: ConnectedApp[] }
