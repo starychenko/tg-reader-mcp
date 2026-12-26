@@ -313,8 +313,10 @@ The list of requests allowed to Telegram, the levels of writing, the requests to
   again after it is opened. Voice messages and photos of chats that are hidden but saved still go to recognition if it is on. **The previous version of the
   server does not know this mode and shows agents everything but the closed chats** ([going back](operations.md#going-back-to-110)).
 - **Changes by the agent in the data of the service** (the directory, groups, rules, decisions, harmless settings) take effect at once: they are written down,
-  sent to you and can be undone, but they do not wait for permission. The agent can also add a folder to those that are saved, or take one off, by itself; it
-  asks only if voice messages or photos from a new folder would go to recognition. A shorter storage time always needs a confirmation.
+  sent to you and can be undone, but they do not wait for permission. The agent can also add a folder to those that are saved, or take one off, by itself. It
+  asks only if recognition is set to "only the work folders" and no work folders are chosen, because then every saved folder counts as one. With "all the saved
+  chats", as voice messages are set at first, nobody asks: what the agent starts to save goes to recognition too, within the month's limit. A shorter storage
+  time always needs a confirmation.
 
 **Writing**
 
