@@ -636,9 +636,11 @@ def fit_count(lines: list[str], keep_tail: bool = False) -> int:
     return len(lines)
 
 
-def fit(lines: list[str], more: str, keep_tail: bool = False, unit: str = tr("lines", "рядків"), rest: int = 0) -> str:
+def fit(lines: list[str], more: str, keep_tail: bool = False, unit: str = tr("lines", "рядків"), rest: int = 0,
+        page: int = 0) -> str:
     """Join lines within the room this answer has (at least one, cut if it alone is too long); when cut, say how to get
-    the rest. rest: lines there are besides these, not even written because these already do not fit."""
+    the rest. rest: lines there are besides these, not even written because these already do not fit. page: how many were asked for
+    at most, so when all of it came, there may be more than is counted here."""
     if not lines:
         return ""
     n = fit_count(lines, keep_tail)
@@ -646,8 +648,9 @@ def fit(lines: list[str], more: str, keep_tail: bool = False, unit: str = tr("li
     if len(kept[0]) > room.get():
         kept[0] = kept[0][:room.get()] + tr("… [cut]", "… [обрізано]")
     if n < len(lines):
-        kept.append(tr(f"... {len(lines) + rest - n} more {unit} not shown. {more}",
-                       f"... ще {len(lines) + rest - n} {unit} не показано. {more}"))
+        least = tr("at least ", "щонайменше ") if len(lines) == page else ""
+        kept.append(tr(f"... {least}{len(lines) + rest - n} more {unit} not shown. {more}",
+                       f"... ще {least}{len(lines) + rest - n} {unit} не показано. {more}"))
     return "\n".join(reversed(kept) if keep_tail else kept)
 
 
@@ -1640,7 +1643,7 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
             whole = tr(" (with context)", " (з контекстом)") if context else ""
             head += tr(f"Found {found}, shown {offset + 1}-{offset + shown}{whole}\n", f"Знайдено {found}, показано {offset + 1}-{offset + shown}{whole}\n")
     more_left = offset + shown < found if found is not None else (shown < len(rows) or len(rows) == limit)
-    out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("lines", "рядків") if context else tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("lines", "рядків") if context else tr("messages", "повідомлень"), page=0 if context else limit)
     if more_left and (context or shown == len(rows)):
         out += tr(f"\n(next: {nxt})", f"\n(далі: {nxt})")
     return note + head + legend(people) + out
@@ -1702,13 +1705,13 @@ async def read_saved(chat: str | int, topic: str | int | None = None, since: str
     if forward:
         shown = fit_count(lines)
         nxt = f"after_msg_id={rows[shown - 1]['msg_id']}{account_arg()}"
-        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("messages", "повідомлень"))
+        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("messages", "повідомлень"), page=limit)
         if shown == len(rows) == limit:
             out += tr(f"\n(next: {nxt})", f"\n(далі: {nxt})")
         return note + head + legend(rows[:shown]) + out
     shown = fit_count(lines, keep_tail=True)
     older = f"before_msg_id={rows[len(rows) - shown]['msg_id']}{account_arg()}"
-    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"), page=limit)
     if shown == len(rows) == limit:
         out = tr(f"(older: {older})\n", f"(старші: {older})\n") + out
     return note + head + legend(rows[len(rows) - shown:]) + out
@@ -1853,7 +1856,7 @@ async def search_live(query: str = "", chat: str | int | None = None, topic: str
                  f'until="{nxt_t}"{account_arg()} (повідомлення з тієї ж секунди можуть повторитись)')
         if until and parse_day(until, True).timestamp() == parse_day(nxt_t).timestamp():
             nxt = tr("a larger limit (all of these are of one second)", "більший limit (усі показані - з однієї секунди)")
-    out = fit(lines, tr(f"Older: {nxt}.", f"Старші: {nxt}."), unit=tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Older: {nxt}.", f"Старші: {nxt}."), unit=tr("messages", "повідомлень"), page=payload["limit"])
     if shown == len(msgs) == payload["limit"]:
         out += tr(f"\n(shown {shown}; older: {nxt})", f"\n(показано {shown}; старші: {nxt})")
     elif stopped and shown == len(msgs):
@@ -1972,7 +1975,7 @@ async def read_live(chat: str | int, topic: str | int | None = None, limit: int 
     lines = [fmt(m, False, compact=True) for m in msgs]
     shown = fit_count(lines, keep_tail=True)
     older = f"before_msg_id={msgs[len(msgs) - shown]['msg_id']}{account_arg()}"
-    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"), page=payload["limit"])
     if shown == len(msgs) == payload["limit"]:
         out = tr(f"(older: {older})\n", f"(старші: {older})\n") + out
     return head + legend(msgs[len(msgs) - shown:]) + out
@@ -2255,7 +2258,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
         shown = fit_count(lines)
         last = rows[shown - 1]
         nxt = f'older_than="{last["chat_id"]}/{last["msg_id"]}"{account_arg()}'
-        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("files", "файлів"))
+        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("files", "файлів"), page=limit)
         if shown == len(rows) == limit:
             out += tr(f"\n(shown {shown}; next: {nxt})", f"\n(показано {shown}; далі: {nxt})")
         return note + head + out

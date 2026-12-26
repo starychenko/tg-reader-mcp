@@ -600,6 +600,16 @@ async def album(pool) -> None:
             break
         offset = int(nxt[1])
     assert len(shown) < 12 and sorted(seen) == list(range(1, 13)), seen
+    # how many are left is known only when the page asked for has not come full
+    for i in range(1000, 1120):
+        await message(pool, FILES, i, "довге " * 200)
+    for call, by in ((M.read_saved, {"chat": FILES}), (M.read_saved, {"chat": FILES, "after_msg_id": 999}), (M.search_saved, {"query": "довге"}),
+                     (M.search_saved, {"chat": FILES, "sender": "Олена", "since": "2020-01-01"})):
+        for limit, least in ((100, True), (300, False)):
+            r = await call(**by, limit=limit)
+            n = int(re.search(r"\.\.\. ще (?:щонайменше )?(\d+) повідомлень не показано", r)[1])
+            assert ("ще щонайменше" in r) is least and n + len(re.findall(r"(?m)^\[[-\d/]+\] ", r)) == (100 if least else 120 + 12 * ("after_msg_id" not in by and "query" not in by)), (by, limit, n)
+    await pool.execute("DELETE FROM messages WHERE msg_id >= 1000")
 
 
 async def waiting(pool) -> None:
