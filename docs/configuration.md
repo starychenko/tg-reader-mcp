@@ -24,6 +24,8 @@ There are two levels:
 | `ANTHROPIC_API_KEY` | Only for the optional digest. The recognition keys are entered in the panel, not here |
 
 For every password and token: `openssl rand -hex 24`. With the example passwords of the roles from `.env.example` the collector does not start.
+Nobody stops you with the examples of `POSTGRES_PASSWORD`, `INTERNAL_TOKEN` and `CONNECTOR_TOKEN`, though everybody can read them there: change these yourself.
+`deploy.sh` replaces the two tokens, but about the password it only writes a warning.
 
 The addresses inside the stack are set by `docker-compose.yml`, not by `.env`:
 
@@ -63,7 +65,7 @@ To change either of the two, edit `.env` and run `docker compose up -d` (not `re
 | Variable | Default | What it is |
 |---|---|---|
 | `EDGE_NETWORK` | `tgmcp_edge` | The external Docker network of the reverse proxy |
-| `EDGE_GATEWAY_IP`, `EDGE_ADMIN_IP` | `10.203.14.10`, `.11` | The addresses of `gateway` and `admin` in it |
+| `EDGE_GATEWAY_IP`, `EDGE_ADMIN_IP` | `10.203.14.10`, `.11` | The addresses of `gateway` and `admin` in it. With another network change both: they have to be free and inside its subnet, and the network has to be made with `--subnet` |
 | `ADMIN_ORIGIN` | - | The address of the panel (`https://tg-admin.example.com`): changes are accepted only from a page of this origin |
 | `ADMIN_EMAILS` | empty | Who may enter the panel, separated by commas. Empty: nobody |
 | `MCP_ORIGIN` | empty | The address agents come to (`https://tg-mcp.example.com`): `https`, in small letters, a port is allowed, a path or a `/` at the end is not. With it ChatGPT, Claude and others [connect by OAuth](operations.md#connect-chatgpt-or-claude-by-oauth), without `MCP_TOKEN`; the token itself goes on working. [New messages can wake](operations.md#a-new-message-wakes-an-app) such apps. It needs `ADMIN_ORIGIN` with `https://`. Empty: only `MCP_TOKEN`. With a wrong address `mcp`, `admin` and `courier` do not start |
