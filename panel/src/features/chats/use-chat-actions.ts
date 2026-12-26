@@ -6,21 +6,29 @@ import { api, errorText, type Chat } from "@/lib/api"
 import { failed } from "@/lib/failed"
 import { plural } from "@/lib/format"
 import { tr } from "@/lib/lang"
+import { changeSight, lostWriting, sightChanged } from "./change-sight"
+import { sightOf } from "./describe"
+
+interface Changed { changed: string[]; complete: boolean }
 
 export interface ChatActions {
-  /** what is being saved now and to what: the switches show it at once */
+  /** the chats at work now and what their switches show meanwhile: what is being saved stands there at once */
   busy: ReadonlyMap<string, boolean>
   save: (chat: Chat) => Promise<void>
   /** returns the ids that were changed; all of them went well when `complete` */
-  saveMany: (chats: Chat[], save: boolean) => Promise<{ changed: string[]; complete: boolean }>
-  /** closes an open chat to the agent, opens a closed one */
-  close: (chat: Chat) => Promise<void>
+  saveMany: (chats: Chat[], save: boolean) => Promise<Changed>
+  /** closes an open chat to the agent, opens a closed one; `only`: the agent sees only what is chosen */
+  close: (chat: Chat, only: boolean) => Promise<void>
+  /** while the agent sees only what is chosen: shows it this chat, or hides one that was shown */
+  show: (chat: Chat) => Promise<void>
+  /** the same as saveMany */
+  showMany: (chats: Chat[], on: boolean) => Promise<Changed>
   /** lets the agent write to the chat, or takes that back; `noSend`: see useNoSend() */
   allow: (chat: Chat, noSend: boolean) => Promise<void>
   purge: (chat: Chat) => Promise<void>
 }
 
-const notDone = (e: unknown) => failed(tr(`It did not work: ${errorText(e)}`, `Не вийшло: ${errorText(e)}`))
+export const notDone = (e: unknown) => failed(tr(`It did not work: ${errorText(e)}`, `Не вийшло: ${errorText(e)}`))
 
 /** `noLogin`: see needsLogin(). */
 export function useChatActions(account: string | null, noLogin: boolean): ChatActions {
@@ -35,8 +43,19 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
     return () => window.removeEventListener("beforeunload", ask)
   }, [busy])
 
-  const mark = (chats: Chat[], save: boolean) => setBusy((now) => new Map([...now, ...chats.map((c) => [c.id, save] as const)]))
+  const mark = (chats: Chat[], save?: boolean) => setBusy((now) => new Map([...now, ...chats.map((c) => [c.id, save ?? c.saved] as const)]))
   const unmark = (chats: Chat[]) => setBusy((now) => new Map([...now].filter(([id]) => !chats.some((c) => c.id === id))))
+
+  /** One after another; what went wrong with one does not stop the others. */
+  async function each(list: Chat[], change: (chat: Chat) => Promise<unknown>) {
+    const changed: string[] = []
+    let reason = ""
+    for (const c of list) {
+      try { await change(c); changed.push(c.id) } catch (e) { reason = errorText(e) }
+    }
+    return { changed, n: changed.length, reason }
+  }
+  const partly = (n: number, all: number, reason: string, rest: string) => failed(tr(`Changed ${n} of ${all}: ${reason}`, `Змінено ${n} з ${all}: ${reason}`) + rest)
 
   return {
     busy,
@@ -57,14 +76,10 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
     async saveMany(chats, save) {
       const open = chats.filter((c) => !c.closed), closed = save ? chats.length - open.length : 0
       const passed = closed ? tr(`. Closed chats skipped: ${closed}`, `. Закритих пропущено: ${closed}`) : ""
-      const list = open.filter((c) => c.saved !== save), changed: string[] = []
-      let reason = ""
+      const list = open.filter((c) => c.saved !== save)
       mark(list, save)
-      for (const c of list) {
-        try { await api.saveChat(account!, c, save); changed.push(c.id) } catch (e) { reason = errorText(e) }
-      }
-      const n = changed.length
-      if (reason) failed(tr(`Changed ${n} of ${list.length}: ${reason}`, `Змінено ${n} з ${list.length}: ${reason}`) + passed)
+      const { changed, n, reason } = await each(list, (c) => api.saveChat(account!, c, save))
+      if (reason) partly(n, list.length, reason, passed)
       else if (list.length) toast.success((!save ? tr(`Turning off ${n} ${plural(n, "chat", "chats")}`, `Вимикаю чатів: ${n}`)
         : noLogin ? tr(`${n} ${plural(n, "chat", "chats")} will be saved once you sign in`, `Після входу ввімкну чатів: ${n}`)
           : tr(`Turning on ${n} ${plural(n, "chat", "chats")}`, `Вмикаю чатів: ${n}`)) + passed)
@@ -74,15 +89,46 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
       unmark(list)
       return { changed, complete: !reason }
     },
-    async close(chat) {
+    async close(chat, only) {
+      const stored = chat.n > 0 ? tr(". What is already saved stays in the database, you can delete it in the menu next to the chat",
+        ". Уже збережене лишається в базі, видалити можна в меню біля чату") : ""
       try {
-        await api.closeChat(account!, chat, !chat.closed)
-        if (chat.closed) toast.success(tr(`"${chat.title}": open to the agent again`, `"${chat.title}": знову відкрито для агента`))
-        else toast.success(tr(`"${chat.title}": closed, the agent no longer sees it`, `"${chat.title}": закрито, агент його більше не бачить`)
-          + (chat.n > 0 ? tr(". What is already saved stays in the database, you can delete it in the menu next to the chat",
-            ". Уже збережене лишається в базі, видалити можна в меню біля чату") : ""), { duration: 8_000 })
+        const off = await changeSight(() => api.closeChat(account!, chat, !chat.closed)) || Number(!chat.closed && chat.direct)   // not counted by the server
+        sightChanged(!chat.closed ? (chat.sees ? tr(`"${chat.title}": closed, the agent no longer sees it`, `"${chat.title}": закрито, агент його більше не бачить`)
+          : tr(`"${chat.title}": closed, the agent will not see it through a folder either`, `"${chat.title}": закрито, агент не побачить його й через папку`)) + stored
+          : !only || chat.chosen || chat.by_folder != null ? tr(`"${chat.title}": open to the agent again`, `"${chat.title}": знову відкрито для агента`)
+            : tr(`"${chat.title}": not closed any more, but the agent sees it only once you show it`, `"${chat.title}": більше не закрито, але агент побачить його, лише коли покажеш`), off)
       } catch (e) { notDone(e) }
       await reload()
+    },
+    async show(chat) {
+      try {
+        const off = await changeSight(() => api.showChat(account!, chat, !chat.chosen))
+        sightChanged(!chat.chosen ? tr(`"${chat.title}": the agent sees it now`, `"${chat.title}": тепер агент його бачить`)
+          : tr(`"${chat.title}": the agent no longer sees it`, `"${chat.title}": агент його більше не бачить`)
+            + (chat.saved ? tr(", but it is still being saved", ", але чат і далі зберігається") : ""), off)
+      } catch (e) { notDone(e) }
+      await reload()
+    },
+    async showMany(chats, on) {
+      const count = (test: (c: Chat) => boolean) => chats.filter(test).length
+      const list = chats.filter((c) => sightOf(c, true) === (on ? "show" : "hide"))
+      const never = on ? count((c) => c.closed || (c.gone && !c.chosen)) : 0, folder = on ? 0 : count((c) => sightOf(c, true) === "folder")
+      const rest = never ? tr(`. Closed or no longer in Telegram, skipped: ${never}`, `. Закритих і тих, яких немає в Telegram, пропущено: ${never}`)
+        : folder ? tr(`. Still seen through a folder: ${folder}`, `. Далі видно через папку: ${folder}`) : ""
+      let off = 0
+      mark(list)
+      const { changed, n, reason } = await each(list, async (c) => { off += await changeSight(() => api.showChat(account!, c, on)) })
+      if (reason) partly(n, list.length, reason, rest + lostWriting(off))
+      else if (list.length) sightChanged((on ? tr(`Shown to the agent: ${n} ${plural(n, "chat", "chats")}`, `Показано агентові чатів: ${n}`)
+        : tr(`Hidden from the agent: ${n} ${plural(n, "chat", "chats")}`, `Сховано від агента чатів: ${n}`)) + rest, off)
+      else if (on && never === chats.length) toast.info(tr("These chats are closed or no longer in Telegram, they cannot be shown", "Ці чати закрито або їх уже немає в Telegram, показати їх не можна"))
+      else if (on) toast.info(tr("The agent sees these chats already", "Агент уже бачить ці чати") + rest)
+      else toast.info(folder ? tr(`Seen through a folder: ${folder}. Untick the folder above, or move the chats out of it in Telegram`, `Через папку видно чатів: ${folder}. Зніми позначку з папки вгорі або забери з неї чати в Telegram`)
+        : tr("The agent does not see these chats as it is", "Агент і так не бачить цих чатів"))
+      await reload()
+      unmark(list)
+      return { changed, complete: !reason }
     },
     async allow(chat, noSend) {
       try {

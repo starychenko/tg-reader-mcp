@@ -1,11 +1,11 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { RadioGroup as Radio } from "radix-ui"
-import { Checkbox } from "@/components/ui/checkbox"
+import { FolderPicks } from "@/components/folder-picks"
+import { RadioItem } from "@/components/radio-item"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
 import type { Setting } from "@/lib/api"
-import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
 import { folderList, rawOf, toggleFolder, type Raw } from "./draft"
 import { LEVELS } from "./level"
@@ -26,18 +26,10 @@ export interface ControlProps {
 export const controlId = (key: string) => `s-${key}`
 
 function Folders({ setting, raw, onChange, folders }: ControlProps) {
-  const saved = rawOf(setting) as string[], picked = raw as string[], list = folderList(folders, saved)
-  if (!list.length) return <p className="text-sm text-muted-foreground">{tr("There are no Telegram folders to show yet.", "Папок Telegram поки не видно.")}</p>
+  const saved = rawOf(setting) as string[], picked = raw as string[]
   return (
-    <div role="group" aria-labelledby={`${controlId(setting.key)}-label`} className="flex flex-wrap gap-2">
-      {list.map((f) => (
-        <label key={f} className="flex min-h-9 max-w-full items-center gap-2.5 rounded-md border border-input px-3 py-1.5 text-sm transition-colors hover:bg-accent/50 has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/6 touch:min-h-10 dark:has-data-[state=checked]:bg-primary/15">
-          <Checkbox checked={picked.includes(f)} onCheckedChange={(v) => onChange(toggleFolder(saved, picked, f, v === true))} />
-          <span className="min-w-0 break-words">{f}</span>
-          {folders.length > 0 && !folders.includes(f) && <span className="text-xs text-muted-foreground">{tr("not in Telegram", "немає в Telegram")}</span>}
-        </label>
-      ))}
-    </div>
+    <FolderPicks labelledBy={`${controlId(setting.key)}-label`} onPick={(f, on) => onChange(toggleFolder(saved, picked, f, on))}
+      folders={folderList(folders, saved).map((f) => ({ name: f, picked: picked.includes(f), gone: folders.length > 0 && !folders.includes(f) }))} />
   )
 }
 
@@ -47,10 +39,7 @@ function Levels({ setting, raw, onChange, describedBy }: ControlProps) {
     <Radio.Root value={String(raw)} onValueChange={onChange} aria-labelledby={`${id}-label`} aria-describedby={describedBy} className="grid gap-2">
       {LEVELS.map((l) => (
         <label key={l.id} className="flex items-start gap-3 rounded-md border border-input px-3 py-2.5 text-sm transition-colors hover:bg-accent/50 has-data-[state=checked]:border-primary/50 has-data-[state=checked]:bg-primary/6 dark:has-data-[state=checked]:bg-primary/15">
-          <Radio.Item value={l.id} aria-describedby={`${id}-${l.id}`}
-            className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border border-control shadow-xs outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring data-[state=checked]:border-primary data-[state=checked]:bg-primary dark:bg-input/30 dark:data-[state=checked]:bg-primary">
-            <Radio.Indicator className="size-1.5 rounded-full bg-primary-foreground" />
-          </Radio.Item>
+          <RadioItem value={l.id} aria-describedby={`${id}-${l.id}`} className="mt-0.5" />
           <span className="min-w-0"><span className="block leading-snug font-medium">{l.name}</span><span id={`${id}-${l.id}`} className="block text-muted-foreground">{l.about}</span></span>
         </label>
       ))}

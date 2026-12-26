@@ -61,7 +61,8 @@ export function DecisionDialog({ account, decision, open, onClose, onSaved, onCl
         <form onSubmit={save} noValidate className="grid min-w-0 gap-5 max-md:gap-4">
           <DialogHeader className="text-left">
             <DialogTitle>{tr("Edit decision", "Змінити домовленість")}</DialogTitle>
-            <DialogDescription>{tr("The agent relies on this record when you ask what was decided.", "Агент спирається на цей запис, коли питаєш, про що домовились.")}</DialogDescription>
+            <DialogDescription>{tr("The agent relies on this record when you ask what was decided, unless it comes from a chat the agent does not see.",
+              "Агент спирається на цей запис, коли питаєш, про що домовились. Виняток - запис із чату, якого він не бачить.")}</DialogDescription>
           </DialogHeader>
           <div className="grid min-w-0 gap-4">
             <Field data-invalid={error?.of === "topic"} className="gap-2">

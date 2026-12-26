@@ -25,11 +25,11 @@ vi.mock(import("@/components/ui/select"), async (original) => ({ ...await origin
 
 const nothing = vi.fn()
 const menuOf = (chat: Partial<Chat>) => createElement(ChatMenu, {
-  chat: { id: "1", title: "А", kind: "group", saved: false, n: 5, ...chat } as Chat, picked: false, noLogin: false, noSend: false, target: undefined, onPick: nothing, onSave: nothing, onWrite: nothing, onClose: nothing, onPurge: nothing,
+  chat: { id: "1", title: "А", kind: "group", saved: false, n: 5, ...chat } as Chat, picked: false, noLogin: false, noSend: false, only: false, target: undefined, onPick: nothing, onSave: nothing, onShow: nothing, onWrite: nothing, onClose: nothing, onPurge: nothing,
 })
 const MENUS = {
   "the order of the chats": () => createElement(ChatsToolbar, {
-    view: "saved", counts: undefined, query: "", search: null, sort: { key: "last", down: true }, wide: false, onView: nothing, onQuery: nothing, onClear: nothing, onSort: nothing,
+    view: "saved", counts: undefined, query: "", search: null, sort: { key: "last", down: true }, wide: false, only: false, onView: nothing, onQuery: nothing, onClear: nothing, onSort: nothing,
   }),
   "a chat": () => menuOf({}),
   "the views": () => createElement(ViewSwitch, { label: "", panel: "", views: [{ id: "all", name: "Усі" }], counts: undefined, value: "all", onChange: nothing }),

@@ -3,7 +3,7 @@ import { createElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { expect, it, vi } from "vitest"
 import type { Chat } from "@/lib/api"
-import { ChatMenu, SaveSwitch } from "./chat-parts"
+import { ChatMenu, SaveSwitch, type ChatItemProps } from "./chat-parts"
 import { ChatsList } from "./chats-list"
 import { ChatsTable } from "./chats-table"
 
@@ -17,11 +17,18 @@ vi.mock("@/components/ui/dropdown-menu", () => {
   }
 })
 
-const chat = (c: Partial<Chat>) => ({ id: "1", title: "А", saved: false, closed: false, gone: false, n: 0, ...c }) as Chat
+const chat = (c: Partial<Chat>) => ({ id: "1", title: "А", saved: false, closed: false, gone: false, n: 0, sees: true, chosen: false, by_folder: null, ...c }) as Chat
+
+const nothing = vi.fn()
+const ITEM: ChatItemProps = {
+  chat: chat({}), picked: false, target: undefined, noLogin: false, noSend: false, only: false, onPick: nothing, onSave: nothing, onShow: nothing, onWrite: nothing, onClose: nothing, onPurge: nothing,
+}
+const ALL = { sort: { key: "last", down: true }, onSort: nothing, all: false, onPickAll: nothing } as const
+const plain = (html: string) => html.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, "|").split("|").map((s) => s.replaceAll("&quot;", '"').trim()).filter(Boolean)
 
 /** What a press on the switch of a row does. */
 function press(c: Chat, target?: boolean) {
-  const onSave = vi.fn(), { props } = SaveSwitch({ chat: c, target, noLogin: false, noSend: false, picked: false, onPick: vi.fn(), onSave, onWrite: vi.fn(), onClose: vi.fn(), onPurge: vi.fn() })
+  const onSave = vi.fn(), { props } = SaveSwitch({ ...ITEM, chat: c, target, onSave })
   props.onCheckedChange()
   return { saves: onSave.mock.calls.length, still: props["aria-disabled"], disabled: props.disabled }
 }
@@ -40,15 +47,18 @@ it("cannot turn on a closed chat: it has to be opened first", () => {
   expect(press(chat({ closed: true }))).toEqual({ saves: 0, still: true, disabled: undefined })
 })
 
+const did: string[] = []
+/** The items of the menu of a chat, each with the lines under its name. */
+function menu(c: Partial<Chat>, only = false) {
+  chosen.length = 0
+  const html = renderToStaticMarkup(createElement(ChatMenu, {
+    ...ITEM, chat: chat(c), only, onShow: () => did.push("show"), onWrite: () => did.push("write"), onClose: () => did.push("close"), onPurge: () => did.push("purge"),
+  }))
+  return [...html.matchAll(/<b>(.*?)<\/b>/g)].map(([, item]) => plain(item!).join(": "))
+}
+const CLOSE = "Закрити для агента: Не видно й через папку, і нове не зберігається"
+
 it("offers in the menu of any chat to close or open it, to let the agent write to an open one at once, and to delete only what is stored and off", () => {
-  const did: string[] = []
-  const menu = (c: Partial<Chat>) => {
-    chosen.length = 0
-    const html = renderToStaticMarkup(createElement(ChatMenu, {
-      chat: chat(c), noLogin: false, noSend: false, picked: false, target: undefined, onPick: vi.fn(), onSave: vi.fn(), onWrite: () => did.push("write"), onClose: () => did.push("close"), onPurge: () => did.push("purge"),
-    }))
-    return [...html.matchAll(/<b>(.*?)<\/b>/g)].map(([, text]) => text!.replace(/<svg.*?<\/svg>/g, "").trim())
-  }
   expect(menu({ saved: true, n: 5 })).toEqual(["Дозволити писати одразу", "Закрити для агента"])
   expect(menu({ direct: true })).toEqual(["Писати лише з підтвердженням", "Закрити для агента"])
   chosen[0]!()
@@ -57,24 +67,53 @@ it("offers in the menu of any chat to close or open it, to let the agent write t
   expect(menu({ closed: true })).toEqual(["Відкрити для агента"])
   expect(menu({ closed: true, n: 5 })).toEqual(["Відкрити для агента", "Видалити збережене"])
   for (const f of chosen) f()
-  expect(did).toEqual(["close", "purge"])
+  expect(did.splice(0)).toEqual(["close", "purge"])
+})
+
+it("offers to show a chat to the agent or to hide it only while the agent sees only what is chosen", () => {
+  expect([menu({}), menu({ chosen: true }), menu({ by_folder: "Робота" })].flat().filter((s) => /Показати|Сховати/.test(s))).toEqual([])
+  expect(menu({ sees: false }, true)).toEqual(["Показати агентові", "Дозволити писати одразу: Спершу покажи чат агентові", CLOSE])
+  chosen[0]!()
+  expect(menu({ chosen: true }, true)).toEqual(["Сховати від агента", "Дозволити писати одразу", CLOSE])
+  chosen[0]!()
+  expect(did.splice(0)).toEqual(["show", "show"])
+  expect(menu({ closed: true, sees: false, chosen: true, by_folder: "Робота" }, true)).toEqual(["Відкрити для агента"])
+  expect(menu({ gone: true, sees: false }, true)).toEqual([CLOSE])
+  expect(menu({ gone: true, chosen: true }, true)).toEqual(["Сховати від агента", CLOSE])   // it may be taken off
+})
+
+it("says why a chat seen through a folder cannot be hidden, and why nothing is written to a hidden one: neither does anything", () => {
+  const stay = { preventDefault: vi.fn() }, press = (i: number) => (chosen[i] as (e: unknown) => void)(stay)
+  expect(menu({ by_folder: "Робота" }, true)[0]).toBe('Сховати від агента: Він у папці "Робота": зніми позначку з папки вгорі або забери з неї чат у Telegram')
+  press(0)
+  expect(menu({ sees: false }, true)[1]).toBe("Дозволити писати одразу: Спершу покажи чат агентові")
+  press(1)
+  expect([did, stay.preventDefault.mock.calls.length]).toEqual([[], 2])   // the menu stays open: the reason is read in it
 })
 
 it("tells in the table and in the narrow list that a chat turned on waits for a login", () => {
-  const nothing = vi.fn(), all = { sort: { key: "last", down: true }, onSort: nothing, all: false, onPickAll: nothing } as const
   for (const noLogin of [true, false]) {
-    const items = [{ chat: chat({ saved: true, pending: true }), noLogin, noSend: false, picked: false, target: undefined, onPick: nothing, onSave: nothing, onWrite: nothing, onClose: nothing, onPurge: nothing }]
-    for (const list of [createElement(ChatsTable, { items, ...all }), createElement(ChatsList, { items })])
+    const items = [{ ...ITEM, chat: chat({ saved: true, pending: true }), noLogin }]
+    for (const list of [createElement(ChatsTable, { items, ...ALL }), createElement(ChatsList, { items })])
       expect(renderToStaticMarkup(list)).toContain(noLogin ? "почне зберігатись після входу" : "вмикається, до кількох хвилин")
   }
 })
 
 it("marks in the table and in the narrow list a chat the agent writes to at once", () => {
-  const nothing = vi.fn(), all = { sort: { key: "last", down: true }, onSort: nothing, all: false, onPickAll: nothing } as const
   const drawn = (c: Partial<Chat>, noSend: boolean) => {
-    const items = [{ chat: chat(c), noLogin: false, noSend, picked: false, target: undefined, onPick: nothing, onSave: nothing, onWrite: nothing, onClose: nothing, onPurge: nothing }]
-    return [createElement(ChatsTable, { items, ...all }), createElement(ChatsList, { items })].map((list) => /агент пише одразу|дозвіл писати ще не діє/.exec(renderToStaticMarkup(list))?.[0])
+    const items = [{ ...ITEM, chat: chat(c), noSend }]
+    return [createElement(ChatsTable, { items, ...ALL }), createElement(ChatsList, { items })].map((list) => /агент пише одразу|дозвіл писати ще не діє/.exec(renderToStaticMarkup(list))?.[0])
   }
   expect([drawn({}, false), drawn({ direct: true }, false), drawn({ direct: true }, true)])
     .toEqual([[undefined, undefined], Array(2).fill("агент пише одразу"), Array(2).fill("дозвіл писати ще не діє")])
+})
+
+it("marks in the table and in the narrow list what the agent sees, and through which folder, only while the rest is hidden", () => {
+  const drawn = (c: Partial<Chat>, only: boolean) => {
+    const items = [{ ...ITEM, chat: chat(c), only }]
+    return [createElement(ChatsTable, { items, ...ALL }), createElement(ChatsList, { items })].map((list) => plain(renderToStaticMarkup(list)).find((s) => /^(агент )?бачить/.test(s)))
+  }
+  expect([drawn({ chosen: true }, false), drawn({ sees: false }, true)].flat()).toEqual(Array(4).fill(undefined))
+  expect(drawn({ chosen: true }, true)).toEqual(Array(2).fill("агент бачить"))
+  expect(drawn({ chosen: true, by_folder: "Робота" }, true)).toEqual(Array(2).fill('бачить через папку "Робота"'))
 })

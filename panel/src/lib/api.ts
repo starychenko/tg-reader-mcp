@@ -58,11 +58,34 @@ export interface Chat {
   /** counting stopped early: at least this many days */
   capped: boolean
   hint: "add" | "drop" | null
-  /** the owner lets the agent write here at once; in any other chat he confirms each message */
+  /** the owner lets the agent write here at once; in any other chat he confirms each message. Never in a chat the agent does not see */
   direct: boolean
+  /** the agent sees it now; the two below hold also while it sees all the chats */
+  sees: boolean
+  /** the owner has shown it to the agent by itself */
+  chosen: boolean
+  /** a chosen folder it is in: the agent sees it through that one, unless it is closed */
+  by_folder: string | null
   /** Saved Messages: nobody else sees them, so there is nothing to allow */
   own: boolean
 }
+
+/** What the agent sees: all the chats but the closed ones, or only what the owner has chosen, chats and folders of Telegram. */
+export interface Sight {
+  /** only what is chosen; of all the accounts, and what is chosen in each its own */
+  only: boolean
+  /** those chosen. found: it is in Telegram now; n: how many chats the agent sees through it */
+  folders: { name: string; found: boolean; n: number }[]
+  /** the folders there are in Telegram now */
+  all: string[]
+}
+export interface ChatList { chats: Chat[]; sight: Sight }
+
+/** What the agent is about to see. by_agent: it is there because of something the agent has done in Telegram; all of these are named, and first. */
+export interface Opens { n: number; by_agent: number; chats: { id: string; title: string; by_agent: boolean }[] }
+
+/** The answer to what changes what the agent sees. direct_off: in how many chats it wrote at once and may do so no more. */
+export interface SightChanged { direct_off?: number }
 
 export interface Person {
   /** the entry of the directory; null for somebody who writes in the saved chats and is not in it */
@@ -236,7 +259,7 @@ export class ApiError extends Error {
 const OFFLINE = tr("the server does not answer, check your internet connection", "сервер не відповідає, перевір інтернет")
 
 async function request<T>(path: string, body?: unknown, account?: string): Promise<T> {
-  const url = account == null ? path : `${path}?account=${encodeURIComponent(account)}`
+  const url = account == null ? path : `${path}${path.includes("?") ? "&" : "?"}account=${encodeURIComponent(account)}`
   let answer: Response
   try {
     // the panel itself never redirects: only the proxy does, to its sign-in on another site, which the CSP would block as if offline
@@ -269,10 +292,17 @@ export const api = {
   accounts: () => request<Account[]>("/api/accounts"),
   renameAccount: (id: number, label: string) => request(`/api/accounts/${id}`, { label }),
   status: (account: string) => request<Status>("/api/status", undefined, account),
-  chats: async (account: string) => (await request<{ chats: Chat[] }>("/api/chats", undefined, account)).chats,
+  chats: (account: string) => request<ChatList>("/api/chats", undefined, account),
   saveChat: (account: string, chat: Chat, save: boolean) =>
     request(`/api/chats/${chat.id}`, { save, regular: chat.hint === "add" }, account),
-  closeChat: (account: string, chat: Chat, closed: boolean) => request(`/api/chats/${chat.id}/close`, { closed }, account),
+  /** this and the three below are called through changeSight() alone (features/chats/change-sight.ts) */
+  closeChat: (account: string, chat: Chat, closed: boolean) => request<SightChanged>(`/api/chats/${chat.id}/close`, { closed }, account),
+  showChat: (account: string, chat: Chat, on: boolean) => request<SightChanged>(`/api/chats/${chat.id}/chosen`, { on }, account),
+  showFolder: (account: string, name: string, on: boolean) => request<SightChanged>("/api/sight/folder", { name, on }, account),
+  showOnlyChosen: (account: string, only: boolean) => request<SightChanged>("/api/sight", { only }, account),
+  /** what the agent would see by this folder, or by the mode being turned on */
+  opens: (account: string, folder?: string) =>
+    request<Opens>(`/api/sight/opens${folder == null ? "" : `?folder=${encodeURIComponent(folder)}`}`, undefined, account),
   allowWriting: (account: string, chat: Chat, on: boolean) => request(`/api/chats/${chat.id}/direct`, { on }, account),
   purgeChat: (account: string, chat: Chat) => request(`/api/chats/${chat.id}/purge`, {}, account),
   people: (account: string) => request<Directory>("/api/people", undefined, account),

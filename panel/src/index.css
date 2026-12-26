@@ -131,14 +131,14 @@
     @apply bg-sidebar font-sans;
     scrollbar-color: var(--input) transparent;
     /* the bar of the page above and the floating one below: what gets the focus stops short of them */
-    scroll-padding-block: 4.5rem 6rem;
+    scroll-padding-block: 4.5rem 7.5rem;
   }
   /* and what lies in them is in its place already: without this a focus there would scroll the page away */
   [data-bar=top] * {
     scroll-margin-top: -4.5rem;
   }
   [data-bar=bottom] * {
-    scroll-margin-bottom: -6rem;
+    scroll-margin-bottom: -7.5rem;
   }
   body {
     @apply bg-background text-foreground antialiased;
@@ -159,6 +159,10 @@
    the window, not by the body: they need the same. */
 [data-sonner-toaster][data-x-position="right"] {
   margin-right: var(--removed-body-scroll-bar-size, 0);
+}
+/* A question comes over the messages, or on a phone one would cover its title, and it cannot be closed while the question is open. */
+body:has([role="alertdialog"]) [data-sonner-toaster] {
+  z-index: 40;
 }
 
 /* what Radix Select would add by itself (build/csp-styles.ts) */

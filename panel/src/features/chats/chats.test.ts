@@ -1,12 +1,12 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { expect, it } from "vitest"
 import type { Chat } from "@/lib/api"
-import { canAllow, canPurge, canSwitch, factsOf, noteOf, originOf, purgeText, writeMark, writeQuestion } from "./describe"
-import { chatsOf, chosenSort, countViews, matches, nextSort, sortChats, VIEWS } from "./views"
+import { canAllow, canPurge, canSwitch, factsOf, noteOf, originOf, purgeText, seeMark, sightOf, writeMark, writeQuestion } from "./describe"
+import { chatsOf, chosenSort, countViews, matches, nextSort, sortChats, viewOf, viewsOf } from "./views"
 
 const chat = (c: Partial<Chat>): Chat => ({
   id: "1", kind: "user", title: "А", username: null, work: false, in_folder: false, saved: false, closed: false, pending: false, done: null, purging: false, gone: false,
-  note: null, n: 0, files: 0, since: null, last: null, days: null, capped: false, hint: null, direct: false, own: false, ...c,
+  note: null, n: 0, files: 0, since: null, last: null, days: null, capped: false, hint: null, direct: false, own: false, sees: true, chosen: false, by_folder: null, ...c,
 })
 const plain = (s: string) => s.replace(/\s/g, " ")
 
@@ -18,8 +18,8 @@ it("finds by a part of the title or by the username", () => {
 
 it("puts chats into views and counts what is found", () => {
   const all = [chat({ saved: true, work: true, title: "склад" }), chat({ hint: "add" }), chat({ kind: "bot", direct: true }), chat({ direct: true, gone: true, saved: true, title: "був" })]
-  expect(countViews(all, "")).toEqual({ saved: 2, work: 1, personal: 2, off: 2, closed: 0, direct: 1, hint: 1 })
-  expect(countViews(all, "склад")).toEqual({ saved: 1, work: 1, personal: 0, off: 0, closed: 0, direct: 0, hint: 0 })
+  expect(countViews(all, "")).toEqual({ saved: 2, sees: 4, work: 1, personal: 2, off: 2, closed: 0, direct: 1, hint: 1 })
+  expect(countViews(all, "склад")).toEqual({ saved: 1, sees: 1, work: 1, personal: 0, off: 0, closed: 0, direct: 0, hint: 0 })
   expect(chatsOf(all, "off", "", { key: "last", down: true })).toHaveLength(2)
 })
 
@@ -36,6 +36,25 @@ it("describes a closed chat: neither its folder nor its rule counts, what is sto
   expect(noteOf({ ...closed, gone: true })?.text).toBe("закрито для агента")
   expect(noteOf({ ...closed, purging: true })?.text).toMatch(/^видаляється/)
   expect([canSwitch(closed), canSwitch(chat({})), canPurge(closed)]).toEqual([false, true, true])
+})
+
+it("has a view of what the agent sees, and says that it does not see everything, only while it sees only what is chosen", () => {
+  expect([false, true].map((only) => viewsOf(only).map((v) => v.id))).toEqual([
+    ["saved", "work", "personal", "off", "closed", "direct", "hint"], ["saved", "sees", "work", "personal", "off", "closed", "direct", "hint"],
+  ])
+  const all = [chat({ id: "a" }), chat({ id: "b", sees: false }), chat({ id: "c", closed: true, sees: false })]
+  expect(chatsOf(all, "sees", "", { key: "last", down: true }).map((c) => c.id)).toEqual(["a"])
+  const about = (id: "saved" | "off", only: boolean) => viewOf(id).about({ regularDays: 8, noSend: false, only })
+  expect([about("saved", false), about("off", false)]).toEqual(["Усе, що зараз у базі. Агент шукає саме в цих чатах.", "Ці чати агент бачить лише через онлайн-пошук."])
+  for (const id of ["saved", "off"] as const) expect(about(id, true)).toMatch(/лише.*які бачить, на них є позначка/)
+})
+
+it("knows what may be done about the agent seeing a chat", () => {
+  const all = [{}, { chosen: true }, { by_folder: "Робота" }, { by_folder: "Робота", chosen: true }, { closed: true, chosen: true }, { gone: true }, { gone: true, chosen: true }].map(chat)
+  expect(all.map((c) => sightOf(c, true))).toEqual(["show", "hide", "folder", "folder", null, null, "hide"])
+  expect(all.map((c) => sightOf(c, false))).toEqual(Array(7).fill(null))
+  expect([seeMark(chat({}), false), seeMark(chat({ sees: false }), true), seeMark(chat({}), true), seeMark(chat({ by_folder: "Дім" }), true)])
+    .toEqual([null, null, "агент бачить", 'бачить через папку "Дім"'])
 })
 
 it("sorts, with empty values last both ways", () => {
@@ -81,7 +100,7 @@ it("lets the agent write only to a chat it can see", () => {
 })
 
 it("does not say that the agent writes at once while messages are turned off", () => {
-  const about = [false, true].map((noSend) => VIEWS.find((v) => v.id === "direct")!.about(8, noSend))
+  const about = [false, true].map((noSend) => viewOf("direct").about({ regularDays: 8, noSend, only: false }))
   expect(about[0]).toMatch(/^Сюди агент пише одразу/)
   expect(about[1]).toMatch(/ще не діє.*вимкнено.*Налаштування/)
 })

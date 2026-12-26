@@ -20,16 +20,17 @@ export function ViewSwitch<Id extends string>({ label, panel, views, counts, val
   value: Id
   onChange: (id: Id) => void
 }) {
-  const menu = useMenu(), many = views.length > 6
+  const menu = useMenu(), n = views.length
+  const [tabs, select] = n > 7 ? ["@6xl:block", "@6xl:hidden"] : n > 6 ? ["@5xl:block", "@5xl:hidden"] : ["@3xl:block", "@3xl:hidden"]
   return (
     <>
-      <Tabs value={value} onValueChange={(v) => onChange(v as Id)} className={cn("hidden", many ? "@5xl:block" : "@3xl:block")}>
+      <Tabs value={value} onValueChange={(v) => onChange(v as Id)} className={cn("hidden", tabs)}>
         <TabsList aria-label={label}>
           {views.map(({ id, name }) => <TabsTrigger key={id} value={id} aria-controls={panel} className="px-2">{name}<Count n={counts?.[id]} active={id === value} /></TabsTrigger>)}
         </TabsList>
       </Tabs>
       <Select {...menu} value={value} onValueChange={(v) => onChange(v as Id)}>
-        <SelectTrigger aria-label={label} className={cn("min-w-0 flex-1 @xl:max-w-64", many ? "@5xl:hidden" : "@3xl:hidden")}><SelectValue /></SelectTrigger>
+        <SelectTrigger aria-label={label} className={cn("min-w-0 flex-1 @xl:max-w-64", select)}><SelectValue /></SelectTrigger>
         <SelectContent>
           {views.map(({ id, name }) => <SelectItem key={id} value={id}>{name}<Count n={counts?.[id]} active={id === value} /></SelectItem>)}
         </SelectContent>
