@@ -359,6 +359,8 @@ Without `markdown=true` the text goes exactly as written, asterisks included. Wi
 | `[words](https://address)` | a link: only http(s), the address only in ASCII and without `@` before the name of the site (another alphabet: punycode and percent-encoding) |
 | `\` before a mark | the mark itself |
 
+A message takes up to 100 pieces of formatting. Telegram would drop the rest without a word, so a text with more of them is refused.
+
 Marks work in pairs within one paragraph. A mark without a pair stays text: `snake_case`, `2 * 3`, `f(**kwargs)`. In a request the owner
 sees the text with its marks, as the agent wrote it, the label "with formatting", and above the text the number of links and every address in full.
 In a draft a link is written out as `words (address)`: Telegram's input field does not show where a link leads.

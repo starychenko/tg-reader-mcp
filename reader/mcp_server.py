@@ -3348,10 +3348,13 @@ def account_name() -> str:
 
 
 def written(text: str, markdown: bool, under_file: bool = False) -> dict:
-    """The words for the collector or for a request. A link that will not do is refused here: a request says only that it is broken."""
+    """The words for the collector or for a request. A link that will not do and too much formatting are refused here: a request says only
+    that it is broken."""
     p = {"text": (permits.caption if under_file else permits.message)(text)}
     if markdown and p["text"]:
-        markup.parse(p["text"])
+        if (n := len(markup.parse(p["text"])[1])) > markup.MOST:
+            raise ValueError(tr(f"{n} pieces of formatting: Telegram keeps the first {markup.MOST} of a message. Use fewer, or send it in parts",
+                                f"шматків форматування {n}, а Telegram лишає в повідомленні перші {markup.MOST}: зроби менше або надішли частинами"))
         p["markdown"] = True
     return p
 
