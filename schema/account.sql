@@ -220,6 +220,12 @@ CREATE TABLE IF NOT EXISTS chosen_folders (
     name text PRIMARY KEY,
     at   timestamptz NOT NULL DEFAULT now()
 );
+-- the chats where a new message wakes the connected apps that asked to be woken (reader/events.py). Only the owner writes here
+CREATE TABLE IF NOT EXISTS wake_chats (
+    chat_id bigint PRIMARY KEY,
+    title   text NOT NULL DEFAULT '',
+    at      timestamptz NOT NULL DEFAULT now()    -- what was written before that wakes nobody
+);
 -- voice messages and photos already handled; the words themselves are in messages.recognized
 CREATE TABLE IF NOT EXISTS recognition (
     chat_id bigint NOT NULL,
@@ -257,6 +263,11 @@ CREATE OR REPLACE VIEW chosen_now AS
 CREATE OR REPLACE VIEW open_chats AS
     SELECT id, title, kind FROM chats
     WHERE enabled AND {visible:id};
+
+-- what wakes an app, and all the courier sees of an account: ids and time
+CREATE OR REPLACE VIEW wake_messages WITH (security_barrier) AS
+    SELECT m.chat_id, m.msg_id, m.date FROM messages m JOIN wake_chats w ON w.chat_id = m.chat_id AND m.date >= w.at JOIN open_chats c ON c.id = m.chat_id
+    WHERE NOT m.out AND NOT m.deleted;
 
 -- what an MCP reader may see: only open chats, no deleted messages
 CREATE OR REPLACE VIEW v_messages WITH (security_barrier) AS
@@ -354,7 +365,7 @@ REVOKE INSERT, UPDATE, DELETE ON state FROM mcp_app;
 GRANT EXECUTE ON FUNCTION request_rules_refresh() TO mcp_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON settings TO mcp_app;
 GRANT SELECT ON v_admin_state TO mcp_app;
-GRANT SELECT ON owner_settings, direct_chats, chosen_now TO mcp_app;   -- an agent never lets itself write, nor see more
+GRANT SELECT ON owner_settings, direct_chats, chosen_now, wake_chats TO mcp_app;   -- an agent never lets itself write, nor see more
 
 -- indexer_app
 GRANT USAGE ON SCHEMA {acc} TO indexer_app;
@@ -372,7 +383,7 @@ GRANT SELECT (chat_id, date, deleted, media_status, media_size) ON messages TO a
 GRANT SELECT ON chats, dialogs, chat_rules, activity TO admin_app;
 GRANT INSERT, UPDATE, DELETE ON chat_rules TO admin_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON owner_settings, direct_chats TO admin_app;
-GRANT SELECT, INSERT, DELETE ON chosen_chats, chosen_folders TO admin_app;
+GRANT SELECT, INSERT, DELETE ON chosen_chats, chosen_folders, wake_chats TO admin_app;
 GRANT SELECT ON chosen_now TO admin_app;
 GRANT SELECT ON v_admin_state TO admin_app;
 GRANT EXECUTE ON FUNCTION request_rules_refresh() TO admin_app;
@@ -389,3 +400,7 @@ GRANT SELECT (chat_id, msg_id, date, deleted, media_kind, media_status, media_pa
 GRANT SELECT ON settings TO recognizer_app;
 GRANT SELECT, INSERT, UPDATE ON recognition TO recognizer_app;
 GRANT EXECUTE ON FUNCTION recognizer_report(text) TO recognizer_app;
+
+-- courier_app
+GRANT USAGE ON SCHEMA {acc} TO courier_app;
+GRANT SELECT ON wake_messages TO courier_app;
