@@ -96,6 +96,13 @@ jobs:
         run: |
           psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
           PYTHONPATH=. python tests/oauth.py
+      - name: New messages wake a connected app (a stand-in for its site, on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/events.py
       - name: MCP tools in English and in another time zone (on an empty database again)
         env:
           DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
