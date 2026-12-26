@@ -26,7 +26,8 @@ BROKEN = tr("the request is broken, it cannot be done", "запит зіпсов
 WRONG = (KeyError, TypeError, AttributeError, ValueError, OverflowError, RecursionError)   # what a payload that is none of ours brings about
 UNSURE = tr("Telegram broke off in the middle, and whether it was done is not known: look in the chat first, then ask again",
             "Telegram обірвав відповідь посередині, і чи зроблено, невідомо: спершу подивись у чаті, потім проси ще раз")
-PATIENT = '"scheduled": true'   # in the payload of an undo(): it waits for a connection as long as it takes
+# what cancels a scheduled message, an undo() or what an agent has asked for: it waits for a connection as long as it takes
+PATIENT = "(kind = 'undo' AND payload LIKE '%\"scheduled\": true%' OR kind = 'delete' AND payload LIKE '%\"later\": %')"
 CHANGED = tr("it is not what the owner was shown any more: ask once more", "це вже не те, що показали власнику: попроси ще раз")
 
 
@@ -256,7 +257,7 @@ async def tidy(con) -> None:
     """Questions nobody answered in time, what nobody could do, and what is old. Of the user, whichever account."""
     await con.execute("UPDATE requests SET status = 'expired', decided_at = now() WHERE status = 'waiting' AND at <= now() - make_interval(hours => $1)", HOURS)
     await con.execute("UPDATE requests SET status = 'failed', result = CASE WHEN tried_at IS NULL THEN $2 ELSE $3 END, done_at = now() "
-                      f"WHERE status = 'approved' AND decided_at < now() - make_interval(mins => $1) AND payload NOT LIKE '%{PATIENT}%'", STUCK_MIN, tr("there was no connection to Telegram, so it was not done: ask again", "не було звʼязку з Telegram, тому не виконано: попроси ще раз"), UNSURE)
+                      f"WHERE status = 'approved' AND decided_at < now() - make_interval(mins => $1) AND NOT {PATIENT}", STUCK_MIN, tr("there was no connection to Telegram, so it was not done: ask again", "не було звʼязку з Telegram, тому не виконано: попроси ще раз"), UNSURE)
     await con.execute("DELETE FROM requests WHERE at < now() - make_interval(days => $1)", KEEP_DAYS)
     await outgoing.tidy(con)
 

@@ -1157,12 +1157,12 @@ class Writer:
     async def answer(self) -> bool:
         """What the owner has confirmed since the last look. False: something of it waits until Telegram can do it."""
         done = True
-        for r in await self.pool.fetch(
-                "SELECT id, at, kind, payload, tried_at, decided_at < now() - make_interval(mins => $3) AS late FROM requests "
-                "WHERE account_id = $1 AND status = 'approved' AND kind = ANY($2::text[]) ORDER BY id", self.account_id, list(CONFIRMED), LATE_MIN):
+        for r in await self.pool.fetch(   # what cancels goes first: a message may be sent while another one fails again and again
+                f"SELECT id, at, kind, payload, tried_at, decided_at < now() - make_interval(mins => $3) AND NOT {confirm.PATIENT} AS late FROM requests "
+                f"WHERE account_id = $1 AND status = 'approved' AND kind = ANY($2::text[]) ORDER BY {confirm.PATIENT} DESC, id", self.account_id, list(CONFIRMED), LATE_MIN):
             status, result = "done", ""
             try:
-                if r["late"] and confirm.PATIENT not in r["payload"]:
+                if r["late"]:
                     raise PermissionError(confirm.UNSURE if r["tried_at"] else tr("confirmed too long ago, so it was not done: ask again", "підтверджено надто давно, тому не виконано: попроси ще раз"))
                 result = await self.perform(r)
             except LOST:

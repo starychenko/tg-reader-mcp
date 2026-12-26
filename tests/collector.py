@@ -4687,7 +4687,15 @@ async def write_scheduled_confirmed() -> None:
     # his yes came too late for its time, but not for the message as it stands
     for kind, body in (("send", {"text": "пізно"}), ("edit", {"later": 5})):
         await done(kind, "минув", at=hence(-1), **body)
-    n, _ = await done("delete", later=5)
+    # but what is not to be sent does not go because there was no connection for hours, nor because something else fails before it
+    first = await approved(tg, "send", TEAM, text="", **await held(PDF, "ціни.pdf"))
+    n = await approved(tg, "delete", OLENA, ago=300, later=5)
+    await confirm.tidy(DB)
+    failing(tg, "upload.SaveFilePartRequest", LOST_ON_THE_WAY[0], times=99)
+    with patch.object(writes, "BREATH", 0):
+        assert not await w.answer() and ((await ended(first))[0], (await ended(n))[0]) == ("approved", "done"), await ended(n)
+    tg.fail = lambda *_: None
+    assert await w.answer() and (await ended(first))[0] == "done"
     assert not tg.queue[OLENA] and (await words(n)).startswith("Скасувати в") and "відкладене повідомлення s5" in await words(n) and len(tg.chats[OLENA]) == 1
     assert (await journal_of(j["id"]))["undone_at"], "there is nothing more to take back"
     # it went, or was cancelled, while he was thinking: that is no "done"
