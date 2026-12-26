@@ -164,6 +164,7 @@ async def from_start_to_end() -> None:
         assert (await p.hello())["serverInfo"]["name"] and time.monotonic() - t < 15
         tools = (await p.ask("tools/list"))["tools"]
         assert len(tools) == 29, [x["name"] for x in tools]
+        assert next(x for x in tools if x["name"] == "search_saved")["annotations"]["title"] == "Search the archive", tools
         told = json.dumps(tools)
         assert "panel" not in told and "{" + "closing}" not in told and not re.search("[\u0400-\u04ff]", told), \
             re.findall(r".{60}panel.{40}|.{40}[\u0400-\u04ff].{40}", told)

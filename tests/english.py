@@ -77,7 +77,23 @@ async def described(_pool) -> None:
     assert len(tools) == 29 + len(M.WRITING) == 36, len(tools)
     asks = {t.name for t in tools if re.search("[Oo]nly (when the owner|at the owner's)", " ".join(t.description.split()))}
     assert {"send_message", "change_message", "forward_message", "mark_read", "undo_change"} <= asks, asks
-    assert {t.name for t in tools if t.annotations.destructive_hint and t.annotations.open_world_hint} == {"send_message", "change_message", "forward_message", "mark_read", "undo_change"}
+    # what a client goes by when it asks its user, or does not: (reads only, may destroy, twice is as once, others are concerned).
+    # A new tool is put here by hand, once it has been thought about
+    hints = {}
+    for t in tools:
+        a = t.annotations
+        hints.setdefault((a.read_only_hint, a.destructive_hint, a.idempotent_hint, a.open_world_hint), set()).add(t.name)
+    assert hints == {
+        (True, None, None, True): {"list_chats", "search_saved", "read_saved", "waiting_for_me", "search_live", "search_telegram", "read_live",
+                                   "read_unread", "get_message", "search_files", "get_attachment", "chat_rules", "who", "find_decisions",
+                                   "service_status", "get_settings", "changes", "sql"},
+        (False, False, True, False): {"save_chat", "exclude_chat", "reset_chat", "set_person", "remember_decision", "update_decision"},
+        (False, True, True, False): {"delete_saved", "close_chat", "set_people_group", "change_settings"},   # a shorter time to keep deletes
+        (False, False, False, False): {"note_to_self", "save_draft", "organize_chat"},
+        (False, True, True, True): {"undo_change"},
+        (False, True, False, True): {"send_message", "change_message", "forward_message", "mark_read"}}, hints
+    titles = [english(t.annotations.title) for t in tools]
+    assert len(set(titles)) == len(tools) and all(3 <= len(x) <= 40 for x in titles), titles
     for t in tools:
         english(t.description, "")
         english(json.dumps(t.input_schema, ensure_ascii=False))
