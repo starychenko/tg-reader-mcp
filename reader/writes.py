@@ -32,7 +32,7 @@ from telethon.tl.types import (
 )
 
 from . import ahead, confirm, content, journal, markup, outgoing, permits
-from .collect import CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
+from .collect import AGENT_WAITS, CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
 from .lang import tr
 from .scope import NOT_CHOSEN, OWNER_CLOSED
 
@@ -396,20 +396,27 @@ class Writer:
         """The bytes, before the message that names them. Nobody sees a part of a file: it is no change to be counted, and one that fails
         has done nothing. Asked before every part: what the owner forbids meanwhile goes no further."""
         data, number = await outgoing.take(self.pool, p), int.from_bytes(os.urandom(8), "big", signed=True)
-        parts = range(0, len(data), PART)
+        parts, patience = range(0, len(data), PART), AGENT_WAITS
         for i, start in enumerate(parts):
-            for left in range(TRIES - 1, -1, -1):
+            left = TRIES
+            while True:
                 await self._allowed("send")
                 try:
                     await self._let(upload.SaveFilePartRequest(number, i, data[start:start + PART]), "send")
                     break
                 except LOST:
                     raise
+                except FLOOD as e:   # without Premium Telegram asks for it in the middle of any file
+                    patience -= e.seconds
+                    if patience < 0:
+                        raise
+                    await asyncio.sleep(e.seconds)
                 except BROKEN as e:
                     log.warning("a part of a file: %r", e)
+                    left -= 1
                     if not left:
                         raise Over from e
-                await asyncio.sleep(BREATH)
+                    await asyncio.sleep(BREATH)
         return InputFile(number, len(parts), f"picture.{p['looks']}" if p["picture"] else p["file_name"], hashlib.md5(data, usedforsecurity=False).hexdigest())
 
     async def _saying(self, p: dict, peer, text: str, found: list, **more) -> tuple:

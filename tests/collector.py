@@ -3618,6 +3618,21 @@ async def write_files_broken_off() -> None:
             assert not await w.answer() and await rows_held() == [len(data)]
             assert await w.answer() and await ended(n) == ("done", f"[{OLENA}/{only()[-1].id}]") and [m.message for m in only()].count(name) == 1, await ended(n)
         assert await rows_held() == []
+    # without Premium Telegram asks to wait between the parts: a little is waited out, and more than that is told at once
+    pauses, real = [], asyncio.sleep
+
+    async def pause(sec, *_):
+        pauses.append(sec)
+        await real(0)
+    with patch.object(writes.asyncio, "sleep", pause):
+        failing(tg, "upload.SaveFilePartRequest", errors.FloodPremiumWaitError(None, 6), times=writes.TRIES)
+        n = await approved(tg, "send", OLENA, text="повільно", **await held(PDF, "a.pdf"))
+        assert await w.answer() and (await ended(n))[0] == "done" and pauses == [6] * writes.TRIES and tg.files[only()[-1].id] == PDF, (await ended(n), pauses)
+        for seconds, times in ((collect.AGENT_WAITS + 1, 1), (9, 3)):
+            pauses.clear()
+            failing(tg, "upload.SaveFilePartRequest", errors.FloodWaitError(None, seconds), times)
+            n = await approved(tg, "send", OLENA, text="ні", **await held(PDF, "a.pdf"))
+            assert await w.answer() and "зачекати" in (await ended(n))[1] and pauses == [seconds] * (times - 1) and only()[-1].message == "повільно", (await ended(n), pauses)
 
     # the owner thinks better of it in the middle
     let = w._let
