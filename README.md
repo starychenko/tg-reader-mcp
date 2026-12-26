@@ -10,7 +10,7 @@ program and the repository are called `tg-reader-mcp`.
 
 Out of the box it only reads. If you turn that on, the agent also leaves you drafts and notes and keeps your folders in order, and one
 step further it writes to people, only when you ask for it: at once in the chats you choose for that, and in any other after you have
-confirmed that very text.
+confirmed that very text. What it sees at all is up to you too: every chat but those you close, or only the ones you choose.
 
 It signs in as **you**, not as a bot, and keeps an archive of the chats you choose, so the agent searches months of messages at
 once instead of paging through Telegram.
@@ -19,7 +19,7 @@ This is an unofficial program on the Telegram API; Telegram has no part in it.
 
 <img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/chats.png" width="100%" alt="The web panel, page of chats: which ones are saved, how much of each, where the agent writes at once">
 
-*The web panel of the server edition. All the people and chats in the pictures are made up; the panel itself is in Ukrainian so far.*
+*The web panel of the server edition. All the people and chats in the pictures are made up.*
 
 There are two editions of the same code:
 
@@ -29,10 +29,11 @@ There are two editions of the same code:
 | Consists of | one program and a SQLite file | eleven containers with Postgres |
 | Reads new messages | while an agent (or `serve`) is running, and catches up after a break | all the time |
 | The agent's 38 tools, 29 of them while writing is off | the same | the same |
+| Clients | Claude Code, Claude Desktop, Cursor and Codex are connected by one command, others by hand | any, by the address and a token; ChatGPT, Claude and others also by OAuth |
 | You confirm what the agent asks for | in the AI client itself, if it can ask you, or in a terminal | in the web panel, or by a button of the bot |
 | Telegram accounts | one per folder | several |
 | Voice messages as text | through Telegram Premium or your own key | by your own key |
-| Photos as text, web panel, bot with urgent messages, daily digest | no | yes |
+| Photos as text, web panel, bot with urgent messages, daily digest, new messages that wake an app | no | yes |
 
 ## Light edition: start in five minutes
 
@@ -87,11 +88,9 @@ does not replace a program that is running at all.
 - To remove: `tg-reader-mcp setup --remove`, `uv tool uninstall tg-reader-mcp`, delete the folder and end the session "Reader" in Telegram,
   Settings > Devices.
 
-> [!IMPORTANT]
-> The tools, their answers, the commands and the messages of the bot are in English or Ukrainian (`AGENT_LANG`), times are in your
-> own time zone (`TZ_NAME`). The web panel of the server, the optional daily digest and the documents in `docs/` are in **Ukrainian only** so far.
-> The search knows the word forms of English, Ukrainian and Russian: "company" finds "companies", "paid" finds "pay". Words of other
-> languages are found as they are written, inside longer words too.
+The tools, their answers, the commands, the panel, the bot and the digest are in English or Ukrainian (`AGENT_LANG`), times are in your own
+time zone (`TZ_NAME`). The documents are in both languages. The search knows the word forms of English, Ukrainian and Russian: "company" finds
+"companies", "paid" finds "pay". Words of other languages are found as they are written, inside longer words too.
 
 ## What the agent can do
 
@@ -110,7 +109,7 @@ does not replace a program that is running at all.
 | The service itself: its state, its settings | `service_status`, `get_settings`, `change_settings` |
 | What agents have changed, and to put it back | `changes`, `undo_change` |
 | For you alone: a note to Saved Messages, a draft in a chat, folders, archive, sound | `note_to_self`, `save_draft`, `organize_chat`, `forward_message` |
-| For others, at once in the chats you choose, elsewhere once you have confirmed it: send, reply, forward, edit, react; a deletion always waits for you | `send_message`, `forward_message`, `change_message` |
+| For others, at once in the chats you choose, elsewhere once you have confirmed it: send (with formatting and a file if need be), reply, forward, edit, react; a deletion always waits for you | `send_message`, `forward_message`, `change_message` |
 | Send later, up to a year ahead, and see, change or cancel what waits for its time | `send_message`, `scheduled_messages`, `change_scheduled` |
 | Mark a chat as read, only in the chats you choose | `mark_read` |
 
@@ -169,10 +168,14 @@ Voice messages and video notes can be turned into text and are then found like a
 light edition with `tg-reader-mcp voice`, through Telegram Premium or your own key of ElevenLabs, OpenAI or Groq; on the server by adding
 such a key in the panel, where Claude can read photos too.
 
-On the server you also get a web panel (which chats are saved, which are closed to the agent, what it asks and what it has changed, decisions,
+On the server you also get a web panel (which chats the agent sees and which are saved, what it asks and what it has changed, decisions,
 people, accounts, settings) and a bot that tells you about urgent messages, problems, requests of the agent and every change it makes to
-your data. Several Telegram accounts of one owner work
-side by side.
+your data. Several Telegram accounts of one owner work side by side.
+
+ChatGPT, Claude and other apps can connect to the server by OAuth, without the common token: you allow each of them in the panel and revoke it
+there. A new message in the chats you choose can wake such an app. It is told which message is new, not what is in it. As long as an app can be
+woken, and for a day after, each message it writes waits for your yes, whatever the chat. Connecting and waking are built to the published pages
+of OpenAI and Anthropic and a draft of MCP, and not tried with the real ChatGPT and Claude yet.
 
 ## The web panel
 
@@ -209,8 +212,8 @@ and a model can be wrong; what holds it is your list of chats, which the server 
 What is done lands in the journal, and most of it can be put back from there: a draft, a folder, an edit, a reaction; a message that was
 sent is deleted for everybody. An agent can put back its own changes too, when you ask for it, and of what others see only where it writes
 at once. A deletion and a read mark cannot be taken back. A scheduled message is sent by Telegram itself, so when you take writing away, or
-close or hide a chat, you are told how many of them are still to go, and they are cancelled unless you say to leave them. No more than 30 changes go out in 10 minutes. There are no
-mass mailings, no administrator's rights, no blocking, no payments, and there will not be.
+close or hide a chat, you are told how many of them are still to go, and they are cancelled unless you say to leave them. No more than 30
+changes go out in 10 minutes. There are no mass mailings, no administrator's rights, no blocking, no payments, and there will not be.
 
 After you change the level, start a new chat in the AI client, or restart it: it reads the list of tools when it connects.
 
@@ -221,11 +224,12 @@ comes of it. In both editions:
 
 - **What is not allowed does not pass.** Every request to Telegram is checked in `reader/collect.py`, at the lowest place where
   Telethon sends them. Reading ones are in the list `ALLOWED`. One of the 16 writing ones passes only by a permit made for that very
-  request, after the level and your answer, or your list of chats where it writes at once, have been read from the database again. A test walks through all the requests
-  Telethon knows and makes sure that no other passes.
-- **Chats closed to the agent.** You can close any chat, in the panel or with `tg-reader-mcp close`: the agent then finds it neither in the archive nor
-  live, nor in lists. Only you can open it again. Chats with login codes and bot tokens (Telegram, Verification
-  Codes, @BotFather) are always closed.
+  request, after the level and your answer, or your list of chats where it writes at once, have been read from the database again. Asking
+  Telegram to turn a voice message into text has a permit of its own. A test walks through all the requests Telethon knows and makes sure
+  that no other passes.
+- **The agent sees what you have shown it.** You can close any chat, in the panel or with `tg-reader-mcp close`: the agent then finds it neither
+  in the archive nor live, nor in lists. Or the other way round: it sees only the chats you have chosen, and has no search in all of Telegram
+  then. Only you can show or open a chat. Chats with login codes and bot tokens (Telegram, Verification Codes, @BotFather) are always closed.
 - **The agent's `sql` sees only views** without closed chats and deleted messages, read-only and with a time limit.
 - **Files are parsed in a separate process** with limits on memory, time and output.
 - **Changes the agent makes** are recorded and can be undone, one by one: `tg-reader-mcp status` shows them, on the server the bot
@@ -241,10 +245,11 @@ On the server also:
 
 The light edition runs under your own user, so its walls stand between the agent's *tools* and your Telegram, not between other
 programs of yours and its folder: **an agent that may also run commands on this computer can read and change `~/.tg-reader` itself**, the
-session, the level of writing and your answers included. The commands `writes`, `allow`, `approve`, `voice`, `open` and `close --delete`
-ask for a real terminal, but that stops a mistake, not a determined program. Give such an agent the server, or do not allow it to touch that folder.
+session, the level of writing and your answers included. The commands that give an agent more (`writes`, `allow`, `approve`, `voice`, `open`,
+`choose`, `sees all`) and `close --delete` ask for a real terminal, but that stops a mistake, not a determined program. Give such an agent the
+server, or do not allow it to touch that folder.
 
-What it does not protect from is written down too: [docs/security.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/security.md) (Ukrainian), in short in
+What it does not protect from is written down too: [docs/security.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/security.md), in short in
 [SECURITY.md](https://github.com/starychenko/tg-reader-mcp/blob/main/SECURITY.md).
 
 ## Limits
@@ -273,7 +278,7 @@ flowchart LR
     M --> I[indexer] --> DB
     M --> R[recognizer] -->|if the owner agrees| EXT[ElevenLabs / OpenAI / Groq / Claude]
     R --> DB
-    A[AI agent] -->|Bearer| G[gateway] --> MCP[mcp] --> DB
+    A[AI agent] -->|Bearer or OAuth| G[gateway] --> MCP[mcp] --> DB
     MCP -->|live reading, drafts, notes, messages to the chats you chose| C
     DB -->|what you have confirmed| C
     O[Owner] -->|authenticating proxy| P[admin panel] --> DB
@@ -281,9 +286,10 @@ flowchart LR
     K --> TG
     N[notifier] --> DB
     N -->|bot| O
+    DB --> W[courier] -->|which message is new, not its text| APP[connected app]
 ```
 
-Services, networks, roles and data flows: [docs/architecture.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/architecture.md) (Ukrainian).
+Services, networks, roles and data flows: [docs/architecture.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/architecture.md).
 
 ## Server: quick start
 
@@ -303,12 +309,11 @@ docker compose up -d
 
 Then point your reverse proxy at `gateway:8080` and connect the agent to `https://<domain>/mcp` with the header
 `Authorization: Bearer <MCP_TOKEN>`. The panel has no login of its own: it needs a proxy that signs people in and sets the
-`Remote-Email` header itself. Step by step, with updates, backups and monitoring: [docs/operations.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/operations.md)
-(Ukrainian).
+`Remote-Email` header itself. Step by step, with updates, backups and monitoring: [docs/operations.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/operations.md).
 
 ## Documents
 
-All about the server and in Ukrainian for now:
+Nearly all of this is about the server. In Ukrainian the same files are in `docs/uk/`.
 
 - [docs/tools.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/tools.md): the agent's tools, their parameters and examples
 - [docs/architecture.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/architecture.md): services, data, networks, roles
@@ -317,7 +322,7 @@ All about the server and in Ukrainian for now:
 - [docs/panel.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/panel.md): the web panel
 - [docs/recognition.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/recognition.md): voice and photo recognition, what leaves the server and what it costs
 - [docs/security.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/security.md): threats and protection
-- [docs/roadmap.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/roadmap.md): the plan, what is done and what comes next
+- [docs/roadmap.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/roadmap.md): the plan, what is done, what has not been tried yet and what comes next
 - [CHANGELOG.md](https://github.com/starychenko/tg-reader-mcp/blob/main/CHANGELOG.md): what has changed
 
 ## Development
@@ -325,10 +330,11 @@ All about the server and in Ukrainian for now:
 Python 3.13, dependencies pinned with hashes in `requirements.lock`; the panel is a separate React project in `panel/`.
 
 ```bash
-PYTHONPATH=. python tests/check.py       # offline, without Telegram or a database
+PYTHONPATH=. python tests/check.py       # offline, without Telegram or a database; also markup.py
 PYTHONPATH=. python tests/texts.py       # offline: every text is there in both languages
+PYTHONPATH=. python tests/docs.py        # offline: the documents say the same in both languages, and their links lead somewhere
 # each of these on an empty Postgres database named "reader", Telegram is replaced by a stand-in:
-#   integration  admin  collector  recognize  mcp_tools  english  tenancy  accounts  connector
+#   integration  admin  collector  recognize  mcp_tools  english  tenancy  accounts  connector  oauth  events
 DATABASE_URL=postgresql://reader:pw@localhost:5432/reader PYTHONPATH=. python tests/mcp_tools.py
 bash tests/deploy_failure.sh
 bash tests/gateway.sh                    # needs docker
@@ -342,9 +348,12 @@ uv run --with anthropic==2.17.0 python tests/lite_suites.py tools   # the server
 `reader/lite/` is the light edition: SQLite with the interface of asyncpg, so that the collector and the tools are the very
 same code; what is said to Postgres is translated on the way (`translate.py`), and an unknown word is an error, not a guess.
 
-How much context the tools take, and whether the answers are right, beside two other MCP servers for Telegram:
-[bench/README.md](https://github.com/starychenko/tg-reader-mcp/blob/main/bench/README.md), one command of Docker. After a change of what the tools say of themselves `bench/choose.py` asks a model
-whether it still takes the right one (57 questions; paid, by hand).
+A document is changed in both languages at once, in `docs/` and in `docs/uk/`: `tests/docs.py` compares headings, examples, numbers and
+names, not sentences.
+
+How much context the tools take (their list is about 5,600 tokens, 7,500 with writing) and whether the answers are right, beside two other
+MCP servers for Telegram: [bench/README.md](https://github.com/starychenko/tg-reader-mcp/blob/main/bench/README.md), one command of Docker. After a change of what the tools say of themselves
+`bench/choose.py` asks a model whether it still takes the right one (57 questions; paid, by hand).
 
 CI runs all the tests for every pull request and again on a push to `main` (`.github/workflows/check.yml`); in a private repository
 the checks of the light edition run for pull requests only.
