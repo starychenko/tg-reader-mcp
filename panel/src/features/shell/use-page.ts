@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { useSyncExternalStore } from "react"
+import { tr } from "@/lib/lang"
 
 export const PAGES = ["chats", "agent", "people", "decisions", "accounts", "settings"] as const
 export type Page = (typeof PAGES)[number]
@@ -12,7 +13,8 @@ export const PAGE_NAME: Record<Page, string> = {
 }
 
 /** What the browser shows on the tab, in the history and in bookmarks. */
-export const titleOf = (page: Page, account?: string) => [PAGE_NAME[page], account, "Telegram МСП"].filter(Boolean).join(" - ")
+export const titleOf = (page: Page, account?: string) =>
+  [PAGE_NAME[page], account, tr("Unofficial Telegram MCP", "Неофіційний Telegram MCP")].filter(Boolean).join(" - ")
 
 type Guard = (to: Page) => void
 
