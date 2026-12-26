@@ -250,7 +250,7 @@ export const api = {
   chats: async (account: string) => (await request<{ chats: Chat[] }>("/api/chats", undefined, account)).chats,
   saveChat: (account: string, chat: Chat, save: boolean) =>
     request(`/api/chats/${chat.id}`, { save, regular: chat.hint === "add" }, account),
-  /** `cancel`, here and in the two others that have it: what to do with messages scheduled there, see stillAhead() */
+  /** `cancel`, here and in the others that have it: what to do with messages scheduled there, see stillAhead() */
   closeChat: (account: string, chat: Chat, closed: boolean, cancel?: boolean) => request(`/api/chats/${chat.id}/close`, { closed, cancel }, account),
   allowWriting: (account: string, chat: Chat, on: boolean, cancel?: boolean) => request(`/api/chats/${chat.id}/direct`, { on, cancel }, account),
   purgeChat: (account: string, chat: Chat) => request(`/api/chats/${chat.id}/purge`, {}, account),
@@ -268,7 +268,8 @@ export const api = {
   /** the address of the file of a request that waits; the browser downloads it itself */
   fileOf: (r: AgentRequest) => `/api/requests/${r.id}/file`,
   /** without `sure` the server refuses what would delete stored data (409); pending: the collector does it in Telegram within seconds */
-  undoChange: (account: string, id: number, sure: boolean) => request<{ pending?: boolean }>(`/api/journal/${id}/undo`, sure ? { sure } : {}, account),
+  undoChange: (account: string, id: number, sure: boolean, cancel?: boolean) =>
+    request<{ pending?: boolean }>(`/api/journal/${id}/undo`, { ...(sure && { sure }), cancel }, account),
   decisions: async (account: string) => (await request<{ decisions: Decision[] }>("/api/decisions", undefined, account)).decisions,
   saveDecision: (account: string, id: number, change: DecisionChange) => request(`/api/decisions/${id}`, change, account),
   settings: (account: string) => request<Settings & { writes: WritesLevel }>("/api/settings", undefined, account),

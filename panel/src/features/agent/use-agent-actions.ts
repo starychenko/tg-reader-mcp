@@ -5,6 +5,7 @@ import { toast } from "sonner"
 import { answered, api, asksFirst, deletes, errorText, type AgentRequest, type AgentWork, type JournalEntry } from "@/lib/api"
 import { failedAway } from "@/lib/failed"
 import { tr } from "@/lib/lang"
+import { stillAhead } from "@/lib/scheduled"
 
 type Ids = ReadonlySet<number>
 /** The numbers something is being done with, and what adds one and takes it away. */
@@ -15,8 +16,8 @@ function useIds() {
   return [ids, mark, unmark] as const
 }
 
-/** What the server asks before a change is undone: `text` is its own words. */
-export interface UndoQuestion { text: string; deletes: boolean }
+/** What the server asks before a change is undone: `text` is its own words. `scheduled`: see stillAhead(). */
+export interface UndoQuestion { text: string; deletes: boolean; scheduled?: number }
 
 export interface AgentActions {
   /** the requests whose answer is on its way */
@@ -24,8 +25,8 @@ export interface AgentActions {
   /** the changes whose undoing is on its way */
   undoing: Ids
   answer: (request: AgentRequest, approve: boolean) => Promise<void>
-  /** returns the question of the server, when it has one: with `sure` it is a yes */
-  undo: (entry: JournalEntry, sure?: boolean) => Promise<UndoQuestion | null>
+  /** returns the question of the server, when it has one: with `sure` it is a yes, `cancel` is the answer about what is scheduled */
+  undo: (entry: JournalEntry, sure?: boolean, cancel?: boolean) => Promise<UndoQuestion | null>
 }
 
 export function useAgentActions(account: string | null): AgentActions {
@@ -54,10 +55,10 @@ export function useAgentActions(account: string | null): AgentActions {
       }
       endAnswer(id)
     },
-    async undo({ id }, sure = false) {
+    async undo({ id }, sure = false, cancel) {
       beginUndo(id)
       try {
-        if ((await api.undoChange(account!, id, sure)).pending) {
+        if ((await api.undoChange(account!, id, sure, cancel)).pending) {
           toast.success(tr(`Change #${id}: being undone in Telegram`, `Зміна #${id}: скасовується в Telegram`))
           await client.invalidateQueries({ queryKey })   // the collector does it within seconds: its request tells the rest, see undoOf()
         } else {
@@ -65,7 +66,7 @@ export function useAgentActions(account: string | null): AgentActions {
           await show((now) => ({ ...now, journal: now.journal.map((j) => (j.id === id ? { ...j, undone: true, can_undo: false } : j)) }))
         }
       } catch (e) {
-        if (asksFirst(e)) { endUndo(id); return { text: errorText(e), deletes: deletes(e) } }
+        if (asksFirst(e) || stillAhead(e)) { endUndo(id); return { text: errorText(e), deletes: deletes(e), scheduled: stillAhead(e) } }
         failedAway(tr(`Change #${id}`, `Зміна #${id}`), tr("undone", "скасовано"), errorText(e), answered(e))
         await client.invalidateQueries({ queryKey })
       }

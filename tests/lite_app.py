@@ -779,9 +779,13 @@ async def left_to_be_sent() -> None:
     async def but_one() -> None:
         await pool.execute("DELETE FROM chosen_folders")
     changed = lambda: pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'")   # noqa: E731
+    ways = ((3, ("writes", "off"), None), (3, ("writes", "self"), None), (2, ("close", "Family"), None), (2, ("allow", "Family", "--no"), None),
+            (2, ("choose", "Family", "--no"), only), (1, ("choose", "--folder", "Team", "--no"), only), (1, ("sees", "chosen"), but_one))
+    # a new command has to be put here: among the ways above, if it takes something from agents
+    commands = next(a.choices for a in cli.parser()._actions if a.dest == "cmd")
+    assert set(commands) - {"login", "connect", "folders", "open", "approve", "status", "serve"} == {args[0] for _, args, _ in ways}, list(commands)
     with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), patch.object(login, "typed", typed):
-        for n, args, made in ((3, ("writes", "off"), None), (3, ("writes", "self"), None), (2, ("close", "Family"), None), (2, ("allow", "Family", "--no"), None),
-                              (2, ("choose", "Family", "--no"), only), (1, ("choose", "--folder", "Team", "--no"), only), (1, ("sees", "chosen"), but_one)):
+        for n, args, made in ways:
             typed_only = args[1] == "self"   # it is agreed to first, and nobody else gives this command
             for word, person in (("n", True), ("", True), (None, False))[:2 if typed_only else 3]:
                 await before()

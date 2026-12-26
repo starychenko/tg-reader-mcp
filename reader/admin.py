@@ -798,8 +798,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
 
     async def undo(request: web.Request):
         try:
-            n, sure = int(request.match_info["id"]), (await request.json()).get("sure") is True
-        except (ValueError, AttributeError):
+            n, body = int(request.match_info["id"]), await request.json()
+            sure, cancel = body.get("sure") is True, told(body)
+        except (ValueError, AttributeError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         def its(r) -> bool:   # the directory, the groups, the decisions and what is closed are the user's, whichever account is on
             return r["kind"] in ("rule", "telegram") or r["kind"] == "setting" and r["ref"] not in settings.USER_KEYS
@@ -817,6 +818,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 if r and r["kind"] and r["made_by"] == "agent" and not r["undone_at"] and not sure and (what := await journal.beyond(con, r)):
                     return web.json_response({"error": what, "sure": True}, status=409)
                 done = await journal.undo(con, n, owner=True)
+                if done and r["kind"] == "close" and json.loads(r["was"]):   # he had opened the chat, and now it is closed again
+                    ids = json.loads(r["ref"])
+                    await ahead.settle(con, [x for x in await ahead.found(con, mine_at()) if x["chat_id"] in ids], cancel, "panel")
             except ValueError as e:
                 return web.json_response({"error": str(e)}, status=409)
             except (KeyError, TypeError, AttributeError):   # none of ours
