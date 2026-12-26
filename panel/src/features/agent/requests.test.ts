@@ -6,7 +6,7 @@ import { answeredOf, askAgainIn, cardsOf, countOpen, isOpen, kindOf, stateOf, un
 const NOW = Date.parse("2026-12-25T10:00:00Z")
 const ago = (sec: number) => new Date(NOW - sec * 1000).toISOString()
 const request = (r: Partial<AgentRequest>): AgentRequest => ({
-  id: 1, change: null, kind: "send", status: "waiting", result: "", late: false, decided_by: null, text: "", at: ago(60), decided_at: null, account: null, ...r,
+  id: 1, change: null, kind: "send", status: "waiting", result: "", late: false, decided_by: null, text: "", file: null, at: ago(60), decided_at: null, account: null, ...r,
 })
 const ids = (all: AgentRequest[]) => all.map((r) => r.id)
 

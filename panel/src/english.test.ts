@@ -62,7 +62,7 @@ const DECISION: Decision = {
 }
 const KINDS: AgentRequest["kind"][] = ["setting", "purge", "send", "edit", "delete", "react", "forward", "undo"]
 const REQUEST: AgentRequest = {
-  id: 1, kind: "send", status: "waiting", result: "", change: null, late: false, decided_by: null, text: 'Write to "Team"\n\nOn my way', at: ago(1), decided_at: null, account: "Work",
+  id: 1, kind: "send", status: "waiting", result: "", change: null, late: false, decided_by: null, text: 'Write to "Team"\n\nOn my way', file: { name: "prices.csv", size: "48 KB" }, at: ago(1), decided_at: null, account: "Work",
 }
 const AGENT: AgentWork = {
   requests: [

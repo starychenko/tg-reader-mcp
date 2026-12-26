@@ -7,7 +7,7 @@ never comes out: the role cannot read it.
 
 What it can reach is decided by the database role admin_app (schema/*.sql): counts and dates of messages, chat titles,
 the rules of chats, the directory. It cannot read message text, files or who sent which message, and has no Telegram
-session. Deleting is only asked for here (purge_requests); the collector does it.
+session; of the files agents want to send it gets the one of a request that waits, for the owner to look at. Deleting is only asked for here (purge_requests); the collector does it.
 
 Every request names the Telegram account it is about (?account=<id>, by default the first one): two tabs may show two
 accounts. Signing in to Telegram is the work of the connector (connector.py): the panel passes the steps on, says itself
@@ -25,12 +25,13 @@ import re
 import shutil
 import traceback
 from pathlib import Path
+from urllib.parse import quote
 
 import aiohttp
 import asyncpg
 from aiohttp import web
 
-from . import accounts, chats as chat_actions, confirm, groups, journal, permits, schema, settings, sight
+from . import accounts, chats as chat_actions, confirm, groups, journal, outgoing, permits, schema, settings, sight
 from .accounts import Account
 from .common import PANEL_NOTE, REGULAR_NOTE
 from .config import SERVICE_CHATS, Config, cfg
@@ -695,6 +696,14 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                         + (tr("saved", "збережено") if value else tr("deleted", "видалено")))
         return web.json_response({"ok": True})
 
+    def its_file(r) -> dict | None:
+        """What the request says of the file that goes with it (outgoing.py: FILE), if any."""
+        try:
+            p = confirm.read(r) if r["kind"] == "send" else {}
+        except ValueError:
+            return None
+        return p if "sha256" in p else None
+
     async def agent(request: web.Request):
         """What waits for the owner's word, and the journal: of all his accounts at once, whichever one the page shows."""
         pool, titles = request["db"], {a.id: a.title for a in await mine()}
@@ -708,9 +717,22 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         return web.json_response({
             "requests": [{**{k: r[k] for k in ("id", "kind", "status", "result", "late", "decided_by")}, "text": shown(confirm.text(r)), "at": r["at"].isoformat(),
                           "decided_at": r["decided_at"].isoformat() if r["decided_at"] else None, "account": of(r),
-                          "change": json.loads(r["payload"]).get("change") if r["kind"] == "undo" else None} for r in asked],
+                          "change": json.loads(r["payload"]).get("change") if r["kind"] == "undo" else None,
+                          "file": (p := its_file(r)) and {"name": shown(p["file_name"]), "size": outgoing.weight(p["size"])}} for r in asked],
             "journal": [{"id": r["id"], "at": r["at"].isoformat(), "text": shown(r["text"]), "by": r["made_by"], "account": of(r),
                          "undone": r["undone_at"] is not None, "can_undo": r["kind"] is not None and r["undone_at"] is None} for r in made]})
+
+    async def file(request: web.Request):
+        """What a request that waits is about to send."""
+        n = int(request.match_info["id"])
+        r = await request["db"].fetchrow("SELECT kind, payload FROM requests WHERE id = $1", n)
+        try:
+            if not (p := r and its_file(r)):
+                raise ValueError
+            data = await asyncio.to_thread(outgoing.whole, await request["db"].fetchval("SELECT waiting_file($1)", n), p)
+        except ValueError:
+            raise web.HTTPNotFound(reason=tr("there is no such file, or its request has been answered", "такого файлу немає або на його запит уже відповіли")) from None
+        return web.Response(body=data, content_type="application/octet-stream", headers={"Content-Disposition": f"attachment; filename*=UTF-8''{quote(p['file_name'], safe='')}"})
 
     async def of_account(pool, table: str, n: int, needed) -> asyncpg.Pool:
         """Where the thing with this number is: the tables of its own account. needed(row): whether nothing can be done without them,
@@ -908,6 +930,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                     web.post("/api/groups/{id:[0-9]{1,9}}/{step:merge|delete}", group),
                     web.post("/api/chats/{id:-?[0-9]{1,18}}/direct", allow), web.post("/api/writes", put_writes),
                     web.get("/api/agent", agent), web.post("/api/requests/{id:[0-9]{1,18}}", answer),
+                    web.get("/api/requests/{id:[0-9]{1,18}}/file", file),
                     web.post("/api/journal/{id:[0-9]{1,18}}/undo", undo),
                     web.get("/api/decisions", decisions), web.post("/api/decisions/{id:[0-9]{1,9}}", decision),
                     web.get("/api/settings", get_settings), web.post("/api/settings", put_settings),

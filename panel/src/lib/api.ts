@@ -152,6 +152,8 @@ export interface AgentRequest {
   decided_by: string | null
   /** what will be done, in words, with the text of the message: all of it is what the owner says yes to */
   text: string
+  /** what goes with the message, its size in words */
+  file: { name: string; size: string } | null
   at: string
   decided_at: string | null
   /** the title, when there are several accounts */
@@ -262,6 +264,8 @@ export const api = {
   /** what is only a change in the database is done at once, and may fail there */
   answerRequest: (account: string, id: number, approve: boolean) =>
     request<{ status: AgentRequest["status"]; result?: string }>(`/api/requests/${id}`, { approve }, account),
+  /** the address of the file of a request that waits; the browser downloads it itself */
+  fileOf: (r: AgentRequest) => `/api/requests/${r.id}/file`,
   /** without `sure` the server refuses what would delete stored data (409); pending: the collector does it in Telegram within seconds */
   undoChange: (account: string, id: number, sure: boolean) => request<{ pending?: boolean }>(`/api/journal/${id}/undo`, sure ? { sure } : {}, account),
   decisions: async (account: string) => (await request<{ decisions: Decision[] }>("/api/decisions", undefined, account)).decisions,

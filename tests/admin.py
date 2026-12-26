@@ -38,7 +38,7 @@ import asyncpg  # noqa: E402
 import httpx  # noqa: E402
 from aiohttp import web  # noqa: E402
 
-from reader import admin, common, confirm, journal, permits, schema, settings  # noqa: E402
+from reader import admin, common, confirm, journal, outgoing, permits, schema, settings  # noqa: E402
 from reader.config import cfg  # noqa: E402
 
 ORIGIN, ME = "https://panel.test", {"Remote-Email": "Owner@Example.com"}
@@ -544,6 +544,29 @@ async def agent_page(c, pool) -> None:
     assert (await post(f"/api/requests/{forget}", {"approve": True})).json()["status"] == "done" and await pool.fetchval("SELECT chat_id FROM purge_requests") == RARE
     no = await ask("purge", await purge(FRIEND), FRIEND)
     assert (await post(f"/api/requests/{no}", {"approve": False})).json()["status"] == "declined"
+
+    # the file that would go: he may look at it while he decides, and not when the request is over or says something else of it
+    csv = "назва;ціна\n".encode()
+    held = await outgoing.keep(pool, csv)
+    to = {"chat_id": FRIEND, "title": await pool.fetchval("SELECT title FROM dialogs WHERE id = $1", FRIEND), "which": "", "account": own, "text": ""}
+    asks = [await ask("send", {**to, "text": str(i), **outgoing.about('ціни "2".csv', held, False), **more}, FRIEND) for i, more in enumerate(({}, {}, {"size": 5}, {"head": 5}))]
+    files = {x["id"]: x["file"] for x in (await page())["requests"]}
+    assert [files[n] for n in asks] == [{"name": 'ціни "2".csv', "size": "20 байт"}] * 2 + [{"name": 'ціни "2".csv', "size": "5 байт"}, None] and files[no] is None, files
+    r = await c.get(f"/api/requests/{asks[0]}/file", headers=ME)
+    assert (r.status_code, r.content, r.headers["content-type"]) == (200, csv, "application/octet-stream") and r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["content-disposition"] == "attachment; filename*=UTF-8''%D1%86%D1%96%D0%BD%D0%B8%20%222%22.csv", r.headers
+    assert (await c.get(f"/api/requests/{asks[0]}/file")).status_code == 403
+    await post(f"/api/requests/{asks[1]}", {"approve": True})
+    for n in (*asks[1:], no, 999999):
+        r = await c.get(f"/api/requests/{n}/file", headers=ME)
+        assert r.status_code == 404 and "файлу немає" in r.json()["error"], (n, r.text)
+    for n in asks:
+        await post(f"/api/requests/{n}", {"approve": False})
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 1, "the one he has allowed is on its way"
+    await pool.execute("UPDATE requests SET status = 'done' WHERE id = $1", asks[1])
+    n = await ask("send", {**to, "text": "ще", **outgoing.about("a.csv", held, False)}, FRIEND)
+    await post(f"/api/requests/{n}", {"approve": False})
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 0
 
     # the journal: the click on the page and the change of an agent alike
     await pool.execute("DELETE FROM audit; DELETE FROM purge_requests")
