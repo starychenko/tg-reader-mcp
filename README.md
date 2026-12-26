@@ -351,8 +351,8 @@ uv run --with anthropic==2.17.0 python tests/lite_suites.py tools   # the server
 `reader/lite/` is the light edition: SQLite with the interface of asyncpg, so that the collector and the tools are the very
 same code; what is said to Postgres is translated on the way (`translate.py`), and an unknown word is an error, not a guess.
 
-Change a document in both languages at once, in `docs/` and in `docs/uk/`: `tests/docs.py` compares headings, examples, numbers and
-names, not sentences.
+Change a document in both languages at once, in `docs/` and in `docs/uk/`: `tests/docs.py` compares headings, examples, numbers,
+names, code in the text and how many table rows and list items there are, but not sentences.
 
 How much context the tools take (their list is about 5,600 tokens, 7,500 with writing) and whether the answers are right, compared with two
 other MCP servers for Telegram: [bench/README.md](https://github.com/starychenko/tg-reader-mcp/blob/main/bench/README.md), one Docker command. After the tools' descriptions

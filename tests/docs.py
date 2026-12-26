@@ -1,7 +1,8 @@
 """The documents in two languages, offline: python tests/docs.py
 
 English in docs/, Ukrainian in docs/uk/ under the same names, and the two READMEs. What can be compared without knowing the languages
-is: headings, examples, numbers and names. A sentence changed in one of them with nothing of that in it is not seen here."""
+is: headings, examples, numbers, names, what stands in `code`, rows of tables and items of lists. A sentence changed in one of them with
+nothing of that in it is not seen here."""
 import re
 from collections import Counter
 from pathlib import Path
@@ -9,9 +10,8 @@ from pathlib import Path
 _ROOT = Path(__file__).parent.parent
 _CYR = "\u0400-\u04ff"
 _HERE = r"https://(?:github\.com/starychenko/tg-reader-mcp/blob|raw\.githubusercontent\.com/starychenko/tg-reader-mcp)/main/"   # PyPI shows README.md too
-# What is in Ukrainian only: the headings, with all that is under them. None: the English file is shorter as a whole, and only its links
-# are looked at
-_SHORTER = {"operations.md": {"Перехід на етап 1", "Перехід на етап 2"}, "roadmap.md": None}
+# What is in Ukrainian only: the headings, with all that is under them
+_SHORTER = {"operations.md": {"Перехід на етап 1", "Перехід на етап 2"}}
 
 
 class Section:
@@ -111,12 +111,16 @@ def facts(s: Section) -> tuple[set[str], set[str]]:
     return names, {str(int(n)) for n in re.findall(r"\d+", text)}
 
 
+def code_apart(en: Section, uk: Section) -> tuple[list[str], list[str]]:
+    """`Code` in the text that one of the two does not have; an example in words of the language may differ in the words."""
+    x, y = ({" ".join(c.split()).replace("docs/uk/", "docs/") for c in re.findall(r"`([^`]+)`", s.text)} for s in (en, uk))
+    worded = {c for c in x | y if re.search(f"[{_CYR}]", c)}
+    return sorted(c for c in x - y - worded if not any(same_line(c, w) for w in y & worded)), sorted(y - x - worded)
+
+
 def apart(name: str, en: str, uk: str) -> list[str]:
     """What one of the two says and the other does not."""
-    left_out = _SHORTER.get(name, set())
-    if left_out is None:
-        return []
-    ours, theirs, under = sections(en), [], 0
+    left_out, ours, theirs, under = _SHORTER.get(name, set()), sections(en), [], 0
     for s in sections(uk):
         if under and s.level > under:
             continue
@@ -133,6 +137,12 @@ def apart(name: str, en: str, uk: str) -> list[str]:
         for what, x, y in zip(("names", "numbers"), facts(a), facts(b)):
             if x != y:
                 out.append(f"{where}: other {what}: in English {sorted(x - y)}, in Ukrainian {sorted(y - x)}")
+        if any(only := code_apart(a, b)):
+            out.append(f"{where}: other code: in English {only[0]}, in Ukrainian {only[1]}")
+        for what, mark in (("rows of tables", r"\|"), ("items of lists", r"\s*(?:-|\d+\.) ")):
+            x, y = (len(re.findall(rf"^{mark}", s.text, re.M)) for s in (a, b))
+            if x != y:
+                out.append(f"{where}: {x} {what} in English, {y} in Ukrainian")
         one, other = [example(c) for c in a.code], [example(c) for c in b.code]
         if len(one) != len(other):
             out.append(f"{where}: {len(one)} examples in English, {len(other)} in Ukrainian")
@@ -151,11 +161,12 @@ def not_english(name: str, source: str) -> list[str]:
 
 
 # ---------- the checks see what they are for ----------
-_EN = "# One\n\n[Українською](uk/x.md)\n\n## A `b`\nUp to 1,500 rows, `MCP_TOKEN` and max_rows.\n```bash\nsend <domain>   # a comment\n```\n### Deep\n```sql\nSELECT 'word' -- why\n```\n"
-_UK = "# Один\n\n[English](../x.md)\n\n## А `б`\nДо 1 500 рядків, `MCP_TOKEN` і max_rows.\n```bash\n# пояснення\nsend <домен>\n```\n### Глибше\n```sql\nSELECT 'слово'\n```\n"
+_EN = "# One\n\n[Українською](uk/x.md)\n\n## A `b`\nUp to 1,500 rows, `MCP_TOKEN` and max_rows.\n\n- `offset`, `=== Page ===`\n\n| a |\n|---|\n```bash\nsend <domain>   # a comment\n```\n### Deep\n```sql\nSELECT 'word' -- why\n```\n"
+_UK = "# Один\n\n[English](../x.md)\n\n## А `б`\nДо 1 500 рядків, `MCP_TOKEN` і max_rows.\n\n- `offset`, `=== Сторінка ===`\n\n| а |\n|---|\n```bash\n# пояснення\nsend <домен>\n```\n### Глибше\n```sql\nSELECT 'слово'\n```\n"
 assert not apart("x.md", _EN, _UK) and not not_english("x.md", _EN)
 for _old, _new, _says in (("### Deep", "## Deep", "other headings"), ("### Deep\n", "", "other headings"), ("1,500", "1,501", "other numbers"), ("max_rows", "rows", "other names"),
-                          ("MCP_TOKEN", "TOKEN", "other names"), ("send", "post", "other lines"), ("'word'", "'word', 1", "other lines"),
+                          ("MCP_TOKEN", "TOKEN", "other names"), ("`offset`", "`skip`", "other code"), ("=== Page", "== Page", "other code"),
+                          ("| a |\n", "", "rows of tables"), ("- `off", "`off", "items of lists"), ("send", "post", "other lines"), ("'word'", "'word', 1", "other lines"),
                           ("send <domain>", "send <domain>\nmore", "of 2 lines"), ("```sql\nSELECT 'word' -- why\n```\n", "", "0 examples")):
     assert _old in _EN and [x for x in apart("x.md", _EN.replace(_old, _new), _UK) if _says in x], (_old, _new)
 assert not_english("x.md", _EN + "слово\n") and not_english("x.md", _EN + "a \u2014 b\n") and not not_english("x.md", _EN + "`слово`\n")
