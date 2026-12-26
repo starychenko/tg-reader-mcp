@@ -297,7 +297,7 @@ async def decide(con, request_id: int, yes: bool, by: str) -> str:
     if status == "approved":
         try:
             payload = read(r)
-            if payload["account"] != await account(con, r["account_id"]):
+            if payload["account"] != await account(con, r["account_id"]) or "path" in payload and outgoing.replaced(payload):
                 raise ValueError(CHANGED)
             if r["kind"] in HERE:
                 async with con.transaction():

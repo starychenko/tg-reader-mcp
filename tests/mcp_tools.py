@@ -1348,6 +1348,9 @@ async def files_sent(pool) -> None:
         await M.send_message(CHAT, file=M.File(name="звіт.xlsx", base64=base64.b64encode(pdf).decode()))
         payload, text = await request()
         assert (payload["text"], payload["head"]) == ("", "") and text == 'Написати в "Команда"\nФайл: "звіт.xlsx", 1 КБ, application/octet-stream\nУвага, за вмістом це PDF', text
+        for name, brand in (("a.heic", b"heic"), ("a.mp4", b"isom")):   # a photo of a phone and a video begin alike
+            await M.send_message(CHAT, file=M.File(name=name, base64=base64.b64encode(bytes(4) + b"ftyp" + brand + bytes(9)).decode()))
+            assert "Увага" not in (await request())[1], name
         assert "Зображення: " not in text and "JPEG або PNG" in await failure(M.send_message(CHAT, file=M.File(name="a.pdf", base64=base64.b64encode(pdf).decode(), picture=True)))
         for file, why in (({"name": "a.txt"}, "немає" if cfg.lite else "одним способом"), ({"name": "a.txt", "text": "a", "base64": "YQ=="}, "одним способом"), ({"name": "a.txt", "base64": "Y"}, "base64"),
                           ({"name": "../a.txt", "text": "a"}, "назва"), ({"name": "..", "text": "a"}, "назва"), ({"name": "а" * 101, "text": "a"}, "назва"), ({"name": "\u200b", "text": "a"}, "назва"),

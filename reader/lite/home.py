@@ -49,9 +49,11 @@ def outgoing(name: str, most: int) -> tuple[bytes, str]:
     from ..lang import tr   # what it reads is ready by now
     path = OUTBOX / name
     try:
-        if re.search(r"[/\\:]|^\.", name) or not stat.S_ISREG(path.lstat().st_mode) or path.resolve(strict=True).parent != OUTBOX.resolve():
+        if re.search(r"[/\\:]|^\.", name) or not stat.S_ISREG((there := path.lstat()).st_mode) or path.resolve(strict=True).parent != OUTBOX.resolve():
             raise FileNotFoundError
         with open(path, "rb") as f:
+            if not os.path.samestat(there, os.fstat(f.fileno())):   # a link has taken its place just now
+                raise FileNotFoundError
             data = f.read(most + 1)
     except (OSError, ValueError):   # ValueError: a zero in the name
         raise ValueError(tr(f"there is no such file in {shown(OUTBOX)}: put it there and give its bare name", f"такого файлу немає в {shown(OUTBOX)}: поклади його туди й вкажи саму назву")) from None
