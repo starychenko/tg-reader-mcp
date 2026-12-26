@@ -33,6 +33,7 @@ os.environ.update({
 
 import asyncpg  # noqa: E402
 import httpx  # noqa: E402
+from mcp.server.mcpserver import MCPServer  # noqa: E402
 from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
 from openpyxl import Workbook  # noqa: E402
 
@@ -261,6 +262,13 @@ async def namesakes(pool) -> None:
         key = {"chats": "id", "dialogs": "id", "directory": "person_id"}.get(table, "chat_id")
         await pool.execute(f"DELETE FROM {table} WHERE {key} = ANY($1::bigint[])", [chat, other, her, him, alone, 8017])
     M.ROLES.clear()
+
+
+async def tools_named(_pool) -> None:
+    """What a client shows its user in place of send_message."""
+    called = [t.annotations.title for t in await MCPServer.list_tools(M.mcp)]   # those too that are seen only once the owner lets agents write
+    assert len(set(called)) == len(called) == 36 and all(3 <= len(x) <= 40 and re.search("[а-яіїєґ]", x) for x in called), called
+    assert M.mcp.title == "Неофіційний Telegram MCP", M.mcp.title
 
 
 async def titles(pool) -> None:
@@ -517,6 +525,28 @@ async def found_by_links(pool) -> None:
         assert "[1080]" in r and "Знайдено 1," in r, (query, r)
     assert "[1081]" not in await M.search_saved("бегемотик", chat=CHAT)
     await pool.execute("DELETE FROM messages WHERE msg_id > 1000")
+
+
+async def english_words(pool) -> None:
+    """Every search knows the forms of English words, and takes 30 words at once."""
+    await message(pool, CHAT, 1090, "we met the supplier")
+    await message(pool, CHAT, 1091, "metal shelves")
+    await parsed(pool, FILES, 1092, "met on Monday")
+    await M.remember_decision("we pay in advance", topic="money")
+    r = await M.search_saved("meeting")
+    assert "[" + f"{CHAT}/1090]" in r and "Знайдено 1," in r, r
+    r = await M.search_files("meeting")
+    assert "Файлів зі збігами: 1" in r and "met on Monday" in r, r
+    assert "we pay in advance" in await M.find_decisions("paid")
+    doc = docs.Doc("csv", "a.csv", [docs.Sheet("a", [(1, ["When"]), (2, ["met on Monday"]), (3, ["metal"])], header_row=1)])
+    r = M.render_doc(doc, find="meeting")[0]
+    assert "met on Monday" in r and "metal" not in r, r
+    many = [f"слово{i}" for i in range(29)] + ["meeting"]
+    for search in (M.search_saved, M.search_files, M.find_decisions):
+        assert "Слів у запиті: 31, можна до 30" in await failure(search(" ".join([*many, "ще"]))), search
+    assert "Знайдено 1," in await M.search_saved(" | ".join(many)) and "met on Monday" in await M.search_files(" | ".join(many))
+    await pool.execute("DELETE FROM messages WHERE msg_id > 1000")
+    await pool.execute("DELETE FROM decisions")
 
 
 async def far_cell(_pool) -> None:
@@ -1961,7 +1991,7 @@ async def ten_accounts(pool) -> None:
             assert [re.findall(r"-(\d+)-", s) for s in sections] == [[str(i)] * (2 if name == "search_saved" else 1) for i in range(1, 11)], text
 
 
-CHECKS = (not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, far_cell, album, waiting,
+CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, album, waiting,
           people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 

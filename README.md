@@ -1,10 +1,10 @@
-# Telegram MCP
+# Unofficial Telegram MCP
 
 [Українською](README.uk.md)
 
-**Telegram MCP** is an [MCP](https://modelcontextprotocol.io) server that lets an AI agent (Claude, Codex, Cursor and other MCP
-clients) read your own Telegram: search and read chats, open files, count things in spreadsheets people sent you. The program
-and the repository are called `tg-reader-mcp`.
+**Unofficial Telegram MCP** is an [MCP](https://modelcontextprotocol.io) server that lets an AI agent (Claude, Codex, Cursor and
+other MCP clients) read your own Telegram: search and read chats, open files, count things in spreadsheets people sent you. The
+program and the repository are called `tg-reader-mcp`.
 
 Out of the box it only reads. If you turn that on, the agent also leaves you drafts and notes and keeps your folders in order, and one
 step further it writes to people, only when you ask for it: at once in the chats you choose for that, and in any other after you have
@@ -85,8 +85,8 @@ does not replace a program that is running at all.
 > [!IMPORTANT]
 > The tools, their answers, the commands and the messages of the bot are in English or Ukrainian (`AGENT_LANG`), times are in your
 > own time zone (`TZ_NAME`). The web panel of the server, the optional daily digest and the documents in `docs/` are in **Ukrainian only** so far.
-> The search knows the word forms of Ukrainian and Russian; English and other words are found as they are written, inside
-> longer words too: "gift" finds "gifts".
+> The search knows the word forms of English, Ukrainian and Russian: "company" finds "companies", "paid" finds "pay". Words of other
+> languages are found as they are written, inside longer words too.
 
 ## What the agent can do
 

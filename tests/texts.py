@@ -88,7 +88,7 @@ def untranslated(source: str, only_pairs: bool = False) -> list[str]:
                     if why := _wrong(ast.get_docstring(n) or "", _text(k.value), r"\b[a-z]+(?:_[a-z]+)+\b"):
                         bad.append(f"{n.lineno}: {n.name}: {why}")
                     d.keywords.remove(k)
-        if isinstance(n, ast.keyword) and n.arg == "lite" and isinstance(n.value, ast.Tuple):   # of @tool
+        if isinstance(n, ast.keyword) and n.arg in ("lite", "title") and isinstance(n.value, ast.Tuple):   # of @tool
             return pair(*n.value.elts, n.value.lineno)
         if not only_pairs and _CYR.search(_text(n) or ""):
             bad.append(f"{n.lineno}: {_text(n)[:60]!r}")
@@ -99,12 +99,12 @@ def untranslated(source: str, only_pairs: bool = False) -> list[str]:
 
 
 assert not untranslated('x = tr(f"{a} chats ", f"{a} \u0447\u0430\u0442\u0456\u0432 ")')
-assert not untranslated('@tool(READ, uk="\u0427\u0430\u0442\u0438")\ndef f():\n    """Chats"""')
+assert not untranslated('@tool(READ, title=("Chats", "\u0427\u0430\u0442\u0438"), uk="\u0427\u0430\u0442\u0438")\ndef f():\n    """Chats"""')
 for _bad in ('x = "\u0447\u0430\u0442"', 'x = tr("chat ", "\u0447\u0430\u0442")', 'x = tr(f"{a} chats", f"{b} \u0447\u0430\u0442\u0456\u0432")',
              'x = tr("\u0447\u0430\u0442", "\u0447\u0430\u0442")', 'x = f"{\'\u0447\u0430\u0442\' if a else 1}"',
              'x = tr(f"{\'\u0447\u0430\u0442\' if a else 1} chats", f"{\'\u0447\u0430\u0442\' if a else 1} \u0447\u0430\u0442\u0456\u0432")',
              'x = tr("The chat", "The chat")', 'x = tr("up to 30 min", "\u0434\u043e 36 \u0445\u0432")', 'x = tr("give msg_id", "\u0434\u0430\u0439 chat_id")',
-             'x = tr(en="chat", uk="\u0447\u0430\u0442")', 'f(uk="\u0447\u0430\u0442")',
+             'x = tr(en="chat", uk="\u0447\u0430\u0442")', '@tool(READ, title=("Chats", "Chats"))\ndef f():\n    """Chats"""', 'f(uk="\u0447\u0430\u0442")',
              '@tool(READ, uk="Chats")\ndef f():\n    """Chats"""', '@tool(READ, uk="\u0427\u0430\u0442\u0438")\ndef f():\n    """\u0427\u0430\u0442\u0438"""'):
     assert len(untranslated(_bad)) == 1, (_bad, untranslated(_bad))
 _ours.clear()
@@ -122,8 +122,14 @@ assert len(_ours) > 500 and not _masked, _masked
 _told = [x for x in _ours if "update_decision" in x and "waiting_for_me" in x and "search_live" in x]
 assert len(_told) == 2 and all(len(x) <= 1970 for x in _told), [len(x) for x in _told]
 
+# the terms of the Telegram API allow its name in a title only after "Unofficial"
+_root = Path(config.__file__).parent.parent
+for _name, _line in (("README.md", "# Unofficial Telegram MCP\n"), ("README.uk.md", "# Unofficial Telegram MCP\n"),
+                     ("pyproject.toml", '\ndescription = "Unofficial Telegram MCP: ')):
+    assert _line in (_root / _name).read_text(encoding="utf-8"), _name
+
 # every service that runs our code is told the language and the time zone: one that is not would answer in another
-_compose = (Path(config.__file__).parent.parent / "docker-compose.yml").read_text(encoding="utf-8")
+_compose = (_root / "docker-compose.yml").read_text(encoding="utf-8")
 _settings = re.search(r"(?ms)^x-settings:.*?(?=^\S)", _compose)[0]
 _services = dict(re.findall(r"(?m)^  (\w+):\n((?:    .*\n|\s*\n|  +#.*\n)+)", _compose[_compose.index("\nservices:"):]))
 _run_by_us = {k for k, v in _services.items() if "local/tg-reader" in v}
