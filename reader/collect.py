@@ -79,7 +79,7 @@ QUIET = {"messages.SaveDraftRequest", "messages.UpdateDialogFilterRequest", "fol
 WRITES = QUIET | {
     "messages.SendMessageRequest", "messages.ForwardMessagesRequest", "messages.EditMessageRequest", "messages.DeleteMessagesRequest",
     "channels.DeleteMessagesRequest", "messages.SendReactionRequest", "messages.ReadHistoryRequest", "channels.ReadHistoryRequest",
-    "messages.ReadDiscussionRequest"}
+    "messages.ReadDiscussionRequest", "messages.SendMediaRequest", "upload.SaveFilePartRequest"}
 
 permit: ContextVar[tuple | None] = ContextVar("permit", default=None)   # (the request, the level it is permitted at: "self", "send")
 for_agent: ContextVar[bool] = ContextVar("for_agent", default=False)   # the request answers the agent, who waits (internal.py)

@@ -215,6 +215,14 @@ CREATE TABLE IF NOT EXISTS requests (
     CHECK (kind <> 'undo' OR status <> 'waiting')
 );
 CREATE UNIQUE INDEX IF NOT EXISTS requests_same ON requests (account_id, kind, payload) WHERE status = 'waiting';
+CREATE TABLE IF NOT EXISTS outgoing (
+    sha256 TEXT PRIMARY KEY,
+    at     INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER)),
+    size   INTEGER NOT NULL,
+    looks  TEXT NOT NULL,
+    head   TEXT NOT NULL,
+    data   BLOB NOT NULL CHECK (length(data) = size AND size BETWEEN 1 AND 10485760)
+);
 CREATE TABLE IF NOT EXISTS tool_calls (
     id    INTEGER PRIMARY KEY AUTOINCREMENT,
     at    INTEGER NOT NULL DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000000 AS INTEGER)),

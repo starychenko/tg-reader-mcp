@@ -165,7 +165,7 @@ def parse(source: str, links: bool = True) -> tuple[str, list[tuple]]:
 
 def of(p: dict, links: bool = True) -> tuple[str, list[tuple]]:
     """What is sent for {"text", "markdown"}: as it is written, or without the marks and with their formatting."""
-    text = permits.message(p.get("text"))
+    text = permits.body(p)
     return parse(text, links) if p.get("markdown") else (text, [])
 
 

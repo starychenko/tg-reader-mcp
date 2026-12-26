@@ -13,6 +13,7 @@ from pathlib import Path
 
 import asyncpg
 
+from reader import outgoing
 from reader.lite.db import Pool
 from reader.lite.translate import translate
 
@@ -245,7 +246,15 @@ async def upgraded() -> None:
     assert [r["id"] for r in await four.fetch("SELECT id FROM open_chats")] == [1]
     await four.execute("INSERT INTO chosen_only DEFAULT VALUES")
     assert not await four.fetch("SELECT id FROM open_chats")
+    # version 5 sent no files
+    await four.execute("DROP TABLE outgoing")
+    await four.execute("PRAGMA user_version = 5")
     await four.close()
+    five = await store.open_db(old)
+    assert await five.fetchval("PRAGMA user_version") == store.VERSION
+    file = await outgoing.keep(five, b"\x00\xff1")
+    assert await outgoing.take(five, file) == b"\x00\xff1" and [r["id"] for r in await five.fetch("SELECT id FROM chats ORDER BY id")] == [1, 2]
+    await five.close()
     # any program that knows SQLite reads the file: no index in it needs a function of ours
     plain = sqlite3.connect(HOME / "old.db")
     assert plain.execute("SELECT count(*) FROM people_groups WHERE key = 'закупівлі'").fetchone() == (1,)

@@ -5,6 +5,8 @@
 DATABASE_URL must be the owner of an EMPTY database named "reader". Tools run as mcp_app and sql as agent_ro.
 """
 import asyncio
+import base64
+import hashlib
 import io
 import json
 import logging
@@ -37,7 +39,7 @@ from mcp.server.mcpserver import MCPServer  # noqa: E402
 from mcp.server.mcpserver.exceptions import ToolError  # noqa: E402
 from openpyxl import Workbook  # noqa: E402
 
-from reader import common, confirm, docs, indexer, journal, lang, notify, permits, schema, scope, settings  # noqa: E402
+from reader import common, confirm, docs, indexer, journal, lang, notify, outgoing, permits, schema, scope, settings  # noqa: E402
 from reader import mcp_server as M  # noqa: E402
 from reader.config import cfg  # noqa: E402
 
@@ -1235,6 +1237,93 @@ async def writing(pool) -> None:
         await pool.execute(f"DELETE FROM {t}")
 
 
+async def files_sent(pool) -> None:
+    """A file comes in one of several ways; what the owner reads of it is told by its bytes, and those are nowhere but in their table."""
+    for t in ("requests", "tool_calls", "outgoing"):
+        await pool.execute(f"DELETE FROM {t}")
+    asked = []
+
+    async def telegram(path, payload, binary=False):
+        asked.append((path, payload))
+        return {"text": "зроблено", "change": 41}
+
+    async def request() -> tuple[dict, str]:
+        [r] = await pool.fetch("SELECT * FROM requests")
+        await pool.execute("DELETE FROM requests")
+        return json.loads(r["payload"]), confirm.text(r)
+
+    def of(data: bytes) -> dict:
+        return {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
+    csv, pdf = "назва;ціна\nкава;90\n", b"%PDF-1.7" + bytes(2000)
+    with patch.object(M, "internal", telegram):
+        assert "вимкнено" in await failure(M.send_message(CHAT, file=M.File(name="a.csv", text=csv))) and not await pool.fetchval("SELECT count(*) FROM outgoing")
+        await permits.set_level(pool, "send")
+        r = await M.mcp.call_tool("send_message", {"chat": CHAT, "text": "**Ціни**", "markdown": True, "file": {"name": " ціни.csv ", "text": csv}})
+        assert "Ще не зроблено" in str(r), r
+        payload, text = await request()
+        assert payload == {"chat_id": CHAT, "title": "Команда", "which": "", "account": "", "text": "**Ціни**", "markdown": True, **of(csv.encode()), "file_name": "ціни.csv",
+                           "mime": "text/csv", "picture": False, "looks": "text", "head": "назва;ціна кава;90"}, payload
+        assert text == 'Написати в "Команда" (з форматуванням)\nФайл: "ціни.csv", 32 байт, text/csv\nПочаток: "назва;ціна кава;90"\n\n**Ціни**', text
+        await M.send_message(CHAT, file=M.File(name="звіт.xlsx", base64=base64.b64encode(pdf).decode()))
+        payload, text = await request()
+        assert (payload["text"], payload["head"]) == ("", "") and text == 'Написати в "Команда"\nФайл: "звіт.xlsx", 1 КБ, application/octet-stream\nУвага, за вмістом це PDF', text
+        assert "Зображення: " not in text and "JPEG або PNG" in await failure(M.send_message(CHAT, file=M.File(name="a.pdf", base64=base64.b64encode(pdf).decode(), picture=True)))
+        for file, why in (({"name": "a.txt"}, "немає" if cfg.lite else "одним способом"), ({"name": "a.txt", "text": "a", "base64": "YQ=="}, "одним способом"), ({"name": "a.txt", "base64": "Y"}, "base64"),
+                          ({"name": "../a.txt", "text": "a"}, "назва"), ({"name": "..", "text": "a"}, "назва"), ({"name": "а" * 101, "text": "a"}, "назва"), ({"name": "\u200b", "text": "a"}, "назва"),
+                          ({"name": "a.txt", "upload": "0" * 64}, "ще раз" if not cfg.lite else "одним способом")):
+            assert why in await failure(M.send_message(CHAT, "x", file=M.File(**file))), file
+        assert "1024" in await failure(M.send_message(CHAT, "х" * 1025, file=M.File(name="a.txt", text="a"))) and "порожній" in await failure(M.send_message(CHAT))
+        assert "ASCII" in await failure(M.send_message(CHAT, "[тут](https://ма\u0433азин.example)", markdown=True, file=M.File(name="a.txt", text="a")))
+        await failure(M.mcp.call_tool("send_message", {"chat": CHAT, "file": {"name": "a.txt", "content": "таємниця"}}))
+        await failure(M.mcp.call_tool("send_message", {"chat": CHAT, "attachment": "таємниця"}))
+        # the same file again is the same request, declined it leaves nothing behind
+        for _ in range(2):
+            await M.send_message(CHAT, file=M.File(name="a.txt", text="таємниця"))
+        [n] = [r["id"] for r in await pool.fetch("SELECT id FROM requests")]
+        async with pool.acquire() as con, con.transaction():
+            await confirm.decide(con, n, False, "bot")
+        assert not await pool.fetchval("SELECT count(*) FROM outgoing WHERE sha256 = $1", of("таємниця".encode())["sha256"])
+        # and where he lets agents write at once the collector is told the same, without the bytes
+        await permits.allow(pool, CHAT, "", True)
+        asked.clear()
+        r = await M.send_message(CHAT, "так", file=M.File(name="a.pdf", base64=base64.b64encode(pdf).decode()))
+        assert asked == [("/act", {"action": "send", "chat": CHAT, "text": "так", **of(pdf), "looks": "pdf", "head": "", "file_name": "a.pdf", "mime": "application/pdf",
+                                   "picture": False, "reply_to": None, "topic": None})] and "зроблено" in r, asked
+    await asyncio.gather(*M._LOG_TASKS)
+    log = "\n".join(str(tuple(r)) for r in await pool.fetch("SELECT tool, args, head, tail, error FROM tool_calls"))
+    assert "send_message" in log and not [w for w in ("таємниця", "кава", base64.b64encode(pdf).decode()[:20], "ціни.csv") if w in log], log
+    if not cfg.lite:
+        await uploaded(pool)
+    for t in ("requests", "owner_settings", "direct_chats", "outgoing"):
+        await pool.execute(f"DELETE FROM {t}")
+
+
+async def uploaded(pool) -> None:
+    """POST /upload: the way in for a file that no call of a tool could carry."""
+    made = []
+    with patch.object(M.uvicorn, "run", lambda app, **_: made.append(app)), patch.object(M, "setup_logging", lambda: None), patch.object(cfg, "mcp_token", "test-key"):
+        M.main()
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(made[0]), base_url="http://mcp", headers={"Authorization": f"Bearer {cfg.mcp_token}"}) as http:
+            async def send(data: bytes, **more) -> tuple:
+                r = await http.post("/upload", content=data, **more)
+                return r.status_code, r.json()
+            big = b"%PDF-" + bytes(outgoing.MOST - 5)
+            status, r = await send(big)
+            assert (status, r) == (200, {"upload": hashlib.sha256(big).hexdigest(), "size": outgoing.MOST}), (status, r)
+            await permits.allow(pool, CHAT, "", False)
+            await M.send_message(CHAT, file=M.File(name="великий.pdf", upload=r["upload"]))
+            assert "10 МБ, application/pdf" in confirm.text(await pool.fetchrow("SELECT kind, payload FROM requests ORDER BY id DESC LIMIT 1"))
+            assert (await send(big, headers={"Authorization": "Bearer no"}))[0] == 401 and (await http.get("/upload")).status_code == 405
+            assert (await send(b""))[0] == 400
+            status, r = await send(big + b"0")
+            assert status == 413 and "10 МБ" in r["error"], (status, r)
+            with patch.object(outgoing, "ROWS", 1):
+                assert (await send(b"one more"))[0] == 409
+            await permits.set_level(pool, "self")
+            status, r = await send(b"one more")
+            assert status == 403 and "вимкнено" in r["error"] and not await pool.fetchval("SELECT count(*) FROM outgoing WHERE size = 8"), (status, r)
+
+
 async def broken_off(pool) -> None:
     """The connection ends while the collector writes: "try later" would write the same twice. What only reads is asked again."""
     async def answer(*_a, **_k):
@@ -2242,7 +2331,7 @@ async def ten_accounts(pool) -> None:
 
 
 CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, album, waiting,
-          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
+          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
 

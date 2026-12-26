@@ -11,6 +11,7 @@ from .lang import ALLOWING, tr
 
 LEVELS = WRITES   # each may do what the one before it may
 MESSAGE = 3000    # characters: the owner reads the whole of it before he confirms it
+CAPTION = 1024    # as many Telegram takes under a file
 # what is not drawn at all (Default_Ignorable_Code_Point of Unicode): words can be hidden in it from him who reads
 UNSEEN = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
                     "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
@@ -81,6 +82,19 @@ def message(value) -> str:
     if len(text) > MESSAGE:
         raise ValueError(tr(f"the text is over {MESSAGE} characters", f"текст довший за {MESSAGE} символів"))
     return text
+
+
+def caption(value) -> str:
+    """The same under a file, which may go without a word."""
+    text = seen(str(value or "")).strip()
+    if len(text) > CAPTION:
+        raise ValueError(tr(f"the text under a file is over {CAPTION} characters: send the rest as a message", f"текст під файлом довший за {CAPTION} символи: решту надішли повідомленням"))
+    return text
+
+
+def body(p: dict) -> str:
+    """The words of what is sent: of a message or of a file (outgoing.py)."""
+    return (caption if "sha256" in p else message)(p.get("text"))
 
 
 async def direct(con, chat_id: int) -> bool:

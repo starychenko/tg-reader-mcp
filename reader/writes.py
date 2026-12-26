@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import os
 import time
 from collections import deque
 from datetime import datetime, timedelta, timezone
@@ -19,16 +20,17 @@ from datetime import datetime, timedelta, timezone
 from telethon import errors, utils
 from telethon.errors import rpcbaseerrors
 from telethon.extensions import BinaryReader
-from telethon.tl.functions import account, channels, folders, messages
+from telethon.tl.functions import account, channels, folders, messages, upload
 from telethon.tl.types import (
-    DialogFilter, DialogFilterChatlist, DraftMessage, InputChannel, InputFolderPeer, InputMessageEntityMentionName, InputNotifyPeer, InputPeerChannel,
-    InputPeerNotifySettings, InputPeerSelf, InputReplyToMessage, MessageEntityBankCard, MessageEntityBlockquote, MessageEntityBold, MessageEntityBotCommand,
+    DialogFilter, DialogFilterChatlist, DocumentAttributeFilename, DraftMessage, InputChannel, InputFile, InputFolderPeer, InputMediaUploadedDocument,
+    InputMediaUploadedPhoto, InputMessageEntityMentionName, InputNotifyPeer, InputPeerChannel, InputPeerNotifySettings, InputPeerSelf, InputReplyToMessage,
+    MessageEntityBankCard, MessageEntityBlockquote, MessageEntityBold, MessageEntityBotCommand,
     MessageEntityCashtag, MessageEntityCode, MessageEntityEmail, MessageEntityHashtag, MessageEntityItalic, MessageEntityMention, MessageEntityMentionName,
     MessageEntityPhone, MessageEntityPre, MessageEntityStrike, MessageEntityTextUrl, MessageEntityTonAddress, MessageEntityUrl, MessageMediaPoll, MessageMediaToDo,
     MessageMediaWebPage, ReactionCustomEmoji, ReactionEmoji, UpdateMessageID, UpdateShortSentMessage,
 )
 
-from . import confirm, content, journal, markup, permits
+from . import confirm, content, journal, markup, outgoing, permits
 from .collect import CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
 from .lang import tr
 from .scope import NOT_CHOSEN
@@ -38,8 +40,9 @@ LOOK = 2.0            # seconds between two looks for what the owner has confirm
 AGAIN = 20.0          # and when Telegram could not do it
 UNKNOWN = (errors.ServerError, errors.TimedOutError)   # something failed inside Telegram, and it may have been done all the same
 BROKEN = (*UNKNOWN, ConnectionError, TimeoutError)     # the same, and the connection that broke meanwhile
-ONCE = (messages.SendMessageRequest, messages.ForwardMessagesRequest)   # one more of them makes one more message: _made(). The others are the same done twice
+ONCE = (messages.SendMessageRequest, messages.SendMediaRequest, messages.ForwardMessagesRequest)   # one more of them makes one more message: _made(). The others are the same done twice
 TRIES, BREATH = 3, 1.0
+PART = 512 * 1024     # bytes of a file in one request: the most Telegram takes
 PACE, WINDOW = 30, 600.0   # as many changes in so many seconds: far below what Telegram takes for a robot. Of agents, and as many of the owner
 LATE_MIN = 10         # a yes that nobody could act on for so long is about another moment
 SEEN = ("message", "text", "reaction")   # the things other people see
@@ -50,6 +53,7 @@ OPENS = tr("this would put the chat into a folder whose chats the owner lets age
            "так чат потрапив би в теку, чати якої власник дозволив бачити агентам: це робить лише він, у самому Telegram")
 CONFIRMED = ("send", "edit", "delete", "react", "forward", "undo")   # the kinds of requests done here (the others: confirm.HERE)
 
+NO_FILES = tr("files are not allowed in this chat", "у цьому чаті не можна надсилати файли")
 WORDS = {
     errors.ChatWriteForbiddenError: tr("the account may not write in this chat", "у цьому чаті акаунту не можна писати"),
     errors.UserBannedInChannelError: tr("the account may not write in groups now", "акаунту зараз не можна писати в групах"),
@@ -65,10 +69,17 @@ WORDS = {
     errors.ReactionInvalidError: tr("this reaction is not allowed here", "така реакція тут не дозволена"),
     errors.FilterIncludeEmptyError: tr("it is the last chat of the folder, and there are no empty ones", "це останній чат теки, а порожніх не буває"),
     errors.TopicDeletedError: tr("there is no such topic any more", "такої теми вже немає"),
+    errors.MediaCaptionTooLongError: tr("the text under the file is too long", "текст під файлом задовгий"),
+    errors.EntitiesTooLongError: tr("there is too much formatting in the text", "у тексті забагато форматування"),
+    errors.ChatSendMediaForbiddenError: NO_FILES,
+    errors.ChatSendPhotosForbiddenError: tr("pictures are not allowed in this chat", "у цьому чаті не можна надсилати зображення"),
+    errors.PhotoInvalidDimensionsError: tr("Telegram does not take a picture of this size, send it as a file", "Telegram не приймає зображення такого розміру, надішли його файлом"),
+    errors.PhotoSaveFileInvalidError: tr("Telegram cannot read this picture, send it as a file", "Telegram не може прочитати це зображення, надішли його файлом"),
 }
 # those Telethon has no class for
 UNNAMED = {
     "TOPIC_CLOSED": tr("the topic is closed", "тему закрито"),
+    "CHAT_SEND_DOCS_FORBIDDEN": NO_FILES,
     "PRIVACY_PREMIUM_REQUIRED": tr("this person takes messages only from their contacts and from Telegram Premium",
                                    "ця людина приймає повідомлення лише від контактів і власників Telegram Premium"),
 }
@@ -179,9 +190,11 @@ def _line(title: str) -> str:
     return permits.plain(title).replace("|", "/")
 
 
-def _quoted(text: str, found: list = ()) -> str:
-    """What nobody has confirmed the owner is told, on a line of its own: with the archive of the chat that line goes too (Collector.purge)."""
-    words = permits.plain(f"{_under(', '.join(extra for kind, *_, extra in found if kind == 'link'))} {text}")
+def _quoted(text: str, found: list = (), p: dict = {}) -> str:
+    """What nobody has confirmed the owner is told, on a line of its own: with the archive of the chat that line goes too (Collector.purge).
+    p: what was sent, its file comes first."""
+    file = f"{p['file_name']}, {outgoing.weight(p['size'])}." if "sha256" in p else ""
+    words = permits.plain(f"{file} {_under(', '.join(extra for kind, *_, extra in found if kind == 'link'))} {text}")
     return f"\n{confirm.name(words[:QUOTED] + '…' * (len(words) > QUOTED))}"
 
 
@@ -206,6 +219,14 @@ def _new_text(text: str, found: list, now: dict) -> dict:
     """The text of an agent as a state: the picture stands where it stood."""
     entities = _entities(found)
     return {"text": text, "plain": not found, **_marks(entities), "raw": {"entities": [_kept(e) for e in entities], "page": False, "above": now["raw"]["above"]}}
+
+
+def _with_file(p: dict, text: str):
+    """Whether a message is the one with this file. Telegram makes a photo of its own of a picture, without a name."""
+    def same(m) -> bool:
+        there = media_info(m)[1] == "photo" if p["picture"] else m.file is not None and (m.file.name, m.file.size) == (p["file_name"], p["size"])
+        return there and m.message == text
+    return same
 
 
 def _copy_of(source):
@@ -287,8 +308,22 @@ class Writer:
             if self.there is not None:
                 await permits.check_chat(self.pool, self.there)
 
+    async def _let(self, request, needed: str):
+        """Lets one request through the client, this very object."""
+        token = permit.set((request, needed))
+        try:
+            return await self.client(request)
+        except asyncio.CancelledError:
+            if asyncio.current_task().cancelling():
+                raise
+            raise ConnectionError("closed while waiting for the answer") from None   # not this task: Telethon has let go of the request
+        except (errors.AuthKeyNotFound, errors.InvalidBufferError) as e:   # what ends a connection is no answer to a request
+            raise ConnectionError("ended while waiting for the answer") from e
+        finally:
+            permit.reset(token)
+
     async def write(self, request, needed: str, again: bool = False):
-        """The only place that lets a changing request through the client. again: the same one once more, which is no other change."""
+        """The only way out for what changes something. again: the same one once more, which is no other change."""
         again = again or self.again
         await self._allowed(needed)
         now, made = time.monotonic(), self.made[self.owners or self.confirmed is not None]
@@ -307,17 +342,8 @@ class Writer:
             try:
                 if first is not None:
                     await self._allowed(needed)
-                token, self.begun = permit.set((request, needed)), True
-                try:
-                    return await self.client(request)
-                except asyncio.CancelledError:
-                    if asyncio.current_task().cancelling():
-                        raise
-                    raise ConnectionError("closed while waiting for the answer") from None   # not this task: Telethon has let go of the request
-                except (errors.AuthKeyNotFound, errors.InvalidBufferError) as e:   # what ends a connection is no answer to a request
-                    raise ConnectionError("ended while waiting for the answer") from e
-                finally:
-                    permit.reset(token)
+                self.begun = True
+                return await self._let(request, needed)
             except (*LOST, errors.MessageNotModifiedError):   # the second one says that it is done
                 raise
             except Exception as e:  # noqa: BLE001
@@ -327,6 +353,37 @@ class Writer:
                 if not left or not isinstance(e, UNKNOWN):   # why it is not repeated says nothing of the first time
                     raise first from (e if e is not first else None)
             await asyncio.sleep(BREATH)
+
+    async def _upload(self, p: dict) -> InputFile:
+        """The bytes, before the message that names them. Nobody sees a part of a file: it is no change to be counted, and one that fails
+        has done nothing. Asked before every part: what the owner forbids meanwhile goes no further."""
+        data, number = await outgoing.take(self.pool, p), int.from_bytes(os.urandom(8), "big", signed=True)
+        parts = range(0, len(data), PART)
+        for i, start in enumerate(parts):
+            for left in range(TRIES - 1, -1, -1):
+                await self._allowed("send")
+                try:
+                    await self._let(upload.SaveFilePartRequest(number, i, data[start:start + PART]), "send")
+                    break
+                except LOST:
+                    raise
+                except BROKEN as e:
+                    log.warning("a part of a file: %r", e)
+                    if not left:
+                        raise Over from e
+                await asyncio.sleep(BREATH)
+        return InputFile(number, len(parts), f"picture.{p['looks']}" if p["picture"] else p["file_name"], hashlib.md5(data, usedforsecurity=False).hexdigest())
+
+    async def _saying(self, p: dict, peer, text: str, found: list, **more) -> tuple:
+        """The request that sends the words, with their file if there is one; how to know its message again; what it is called. No page an
+        address leads to: the owner has seen none."""
+        entities = _entities(found) or None
+        if "sha256" not in p:
+            return messages.SendMessageRequest(peer, text, no_webpage=True, entities=entities, **more), lambda m: m.message == text, tr("a message", "повідомлення")
+        file = await self._upload(p)
+        media, what = (InputMediaUploadedPhoto(file), tr("a picture", "зображення")) if p["picture"] else \
+            (InputMediaUploadedDocument(file, p["mime"], [DocumentAttributeFilename(p["file_name"])], force_file=True), tr("a file", "файл"))
+        return messages.SendMediaRequest(peer, media, text, entities=entities, **more), _with_file(p, text), what
 
     # ---------- the things ----------
     async def _dialog(self, peer):
@@ -655,14 +712,16 @@ class Writer:
         return peer, chat
 
     async def _say(self, b: dict) -> dict:
+        if "sha256" in b:
+            outgoing.fits(b)
         (text, found), topic, to = markup.of(b), int(b.get("topic") or 0) or None, int(b.get("reply_to") or 0) or None
         peer, chat = await self._direct(b["chat"])
         if topic:
             await self._topic(peer, topic)
         if to:
             await self._message(peer, to)
-        request = messages.SendMessageRequest(peer, text, no_webpage=True, reply_to=_reply(topic, to), entities=_entities(found) or None)
-        done = await self._new(peer, request, request.random_id, chat, lambda m: m.message == text, tr("a message", "повідомлення"), said=text, needed="send", quote=_quoted(text, found))
+        request, same, what = await self._saying(b, peer, text, found, reply_to=_reply(topic, to))
+        done = await self._new(peer, request, request.random_id, chat, same, what, said=text, needed="send", quote=_quoted(text, found, b))
         return self._sent(done, chat)
 
     async def _pass(self, b: dict) -> dict:
@@ -884,9 +943,9 @@ class Writer:
         if r["kind"] == "send":
             if p.get("reply_to"):
                 await self._as_shown("send", p, peer, p["reply_to"])
-            text, found = markup.of(p)   # without a page an address leads to: the owner has seen none
-            request = messages.SendMessageRequest(peer, text, no_webpage=True, reply_to=_reply(topic, p.get("reply_to")), random_id=random_id, entities=_entities(found) or None)
-            said_there, same, words = text, lambda m: m.message == text, tr(f"a message, {note}", f"повідомлення, {note}")
+            said_there, found = markup.of(p)
+            request, same, what = await self._saying(p, peer, said_there, found, reply_to=_reply(topic, p.get("reply_to")), random_id=random_id)
+            words = f"{what}, {note}"
         else:
             source = await open_peer(self.col, p["from_chat"])
             origin = self.col.peer_id(source)
@@ -954,7 +1013,9 @@ class Writer:
                 if r["tried_at"]:   # this time it is refused, but what of the time before
                     log.warning("request %s, tried before: %s", r["id"], result)
                     result = confirm.UNSURE
-            await self.pool.execute("UPDATE requests SET status = $2, result = $3, done_at = now() WHERE id = $1 AND status = 'approved'", r["id"], status, result)
+            async with self.pool.acquire() as con, con.transaction():
+                await con.execute("UPDATE requests SET status = $2, result = $3, done_at = now() WHERE id = $1 AND status = 'approved'", r["id"], status, result)
+                await outgoing.drop(con, r["payload"])
         return done
 
     async def run(self) -> None:

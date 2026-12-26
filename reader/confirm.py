@@ -9,10 +9,10 @@ import asyncio
 import json
 import time
 
-from . import chats, journal, markup, settings
+from . import chats, journal, markup, outgoing, settings
 from .config import cfg
 from .lang import tr
-from .permits import message, plain
+from .permits import body, message, plain
 
 WAITING = 10          # at once: a looping agent cannot bury the owner in questions
 HOURS = 24            # to answer: a yes to something forgotten is no yes
@@ -38,7 +38,7 @@ CHAT = {"chat_id": int, "title": str, "which": str, "account": str}
 ONE = {"msg_id": int, "said": str, "mark": str}   # the message it is about, writes.py
 # all that is needed, and what may be there. Nothing else: what is not in the words must not be in the act either
 PARTS: dict[str, tuple[dict, dict]] = {
-    "send": ({**CHAT, "text": str}, {"markdown": bool, "reply_to": int, "said": str, "mark": str, "topic": int, "topic_title": str}),
+    "send": ({**CHAT, "text": str}, {"markdown": bool, "reply_to": int, "said": str, "mark": str, "topic": int, "topic_title": str, **outgoing.FILE, "path": str}),
     "edit": ({**CHAT, **ONE, "text": str}, {"markdown": bool}), "delete": ({**CHAT, **ONE}, {}), "react": ({**CHAT, **ONE, "emoji": str}, {}),
     "forward": ({**CHAT, **ONE, "from_chat": int, "from_title": str, "from_which": str}, {}),
     "purge": ({**CHAT, "n": int}, {}), "setting": ({"set": dict, "account": str}, {}), "undo": ({"change": int, "text": str}, {})}
@@ -52,6 +52,12 @@ def _fits(kind: str, p: dict) -> None:
         if type(v) is not (needed | more)[key] or type(v) is int and abs(v) >= 2 ** 63:
             raise TypeError
     if ("topic" in p) != ("topic_title" in p) or kind == "send" and len({"reply_to", "said", "mark"} & p.keys()) not in (0, 3):
+        raise ValueError
+    if there := outgoing.FILE.keys() & p.keys():
+        if len(there) < len(outgoing.FILE):
+            raise ValueError
+        outgoing.fits(p)
+    elif "path" in p:
         raise ValueError
 
 
@@ -105,14 +111,26 @@ def _links(p: dict) -> str:
     return tr(f"\nLinks: {len(there)}", f"\nПосилань: {len(there)}") + "".join(there) if there else ""
 
 
+def _file(p: dict) -> str:
+    """What goes with the words, told by its bytes and not by its name alone. path: where the owner can open it, in the light edition."""
+    what, about = tr("Picture", "Зображення") if p["picture"] else tr("File", "Файл"), f"{name(p['file_name'])}, {outgoing.weight(p['size'])}, {p['mime']}"
+    lines = [f"{what}: {about}", tr(f"From: {plain(p['path'])}", f"Звідки: {plain(p['path'])}") if p.get("path") else ""]
+    if outgoing.unlike(p):
+        looks = outgoing.LOOKS[p["looks"]]
+        lines.append(tr(f"Attention, by its contents it is {looks}", f"Увага, за вмістом це {looks}"))
+    if p["looks"] == "text":
+        lines.append(tr(f"It begins: {name(p['head'])}", f"Початок: {name(p['head'])}"))
+    return "".join(f"\n{line}" for line in lines if line)
+
+
 def _send(p: dict) -> str:
     about = tr(f"Write to {_chat(p)}", f"Написати в {_chat(p)}")
     if p.get("topic"):
         about += tr(f", topic {name(p['topic_title'])}", f", тема {name(p['topic_title'])}")
-    about += _marked(p) + _links(p)
+    about += _marked(p) + (_file(p) if "sha256" in p else "") + _links(p)
     if p.get("reply_to"):
         about += tr(f"\nin reply to {plain(p['said'])}", f"\nу відповідь на {plain(p['said'])}")
-    return f"{about}\n\n{message(p['text'])}"
+    return f"{about}\n\n{body(p)}".rstrip()
 
 
 def _edit(p: dict) -> str:
@@ -195,16 +213,18 @@ async def ask(con, kind: str, payload: dict, *, account_id: int, chat_id: int | 
         raise ValueError(tr(f"too long to be confirmed: over {TEXT} characters", f"задовге для підтвердження: понад {TEXT} символів"))
     if cfg.lite:   # nobody else does it there while the program is not signed in; on a server the notifier does
         await tidy(con)
-    body = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    if "sha256" in payload:
+        await outgoing.known(con, payload["sha256"])
+    asked = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     same = "SELECT id FROM requests WHERE account_id = $1 AND kind = $2 AND payload = $3 AND status = 'waiting'"
-    if n := await con.fetchval(same, account_id, kind, body):
+    if n := await con.fetchval(same, account_id, kind, asked):
         return n
     if await con.fetchval(f"SELECT count(*) FROM requests WHERE {OPEN}") >= WAITING:
         raise ValueError(tr(f"{WAITING} requests are waiting for the owner already: ask them to answer those first",
                          f"власник ще не відповів на {WAITING} запитів: попроси спершу відповісти на них"))
     n = await con.fetchval("INSERT INTO requests (account_id, kind, payload, chat_id, from_chat) VALUES ($1, $2, $3, $4, $5) "
-                           "ON CONFLICT DO NOTHING RETURNING id", account_id, kind, body, chat_id, payload.get("from_chat"))
-    return n or await con.fetchval(same, account_id, kind, body)   # two calls at once
+                           "ON CONFLICT DO NOTHING RETURNING id", account_id, kind, asked, chat_id, payload.get("from_chat"))
+    return n or await con.fetchval(same, account_id, kind, asked)   # two calls at once
 
 
 async def tidy(con) -> None:
@@ -213,6 +233,7 @@ async def tidy(con) -> None:
     await con.execute("UPDATE requests SET status = 'failed', result = CASE WHEN tried_at IS NULL THEN $2 ELSE $3 END, done_at = now() "
                       "WHERE status = 'approved' AND decided_at < now() - make_interval(mins => $1)", STUCK_MIN, tr("there was no connection to Telegram, so it was not done: ask again", "не було звʼязку з Telegram, тому не виконано: попроси ще раз"), UNSURE)
     await con.execute("DELETE FROM requests WHERE at < now() - make_interval(days => $1)", KEEP_DAYS)
+    await outgoing.tidy(con)
 
 
 async def _settings(con, r, payload: dict) -> None:
@@ -261,6 +282,8 @@ async def decide(con, request_id: int, yes: bool, by: str) -> str:
             status, result = "failed", BROKEN
     await con.execute("UPDATE requests SET status = $2, result = $3, decided_at = now(), decided_by = $4, "
                       "done_at = CASE WHEN $2 IN ('done', 'failed') THEN now() END WHERE id = $1", request_id, status, result, by)
+    if status != "approved":
+        await outgoing.drop(con, r["payload"])
     return status
 
 

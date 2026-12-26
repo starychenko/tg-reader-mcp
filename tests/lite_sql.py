@@ -141,7 +141,7 @@ async def lists(path: Path) -> None:
 
 async def walls(path: Path) -> None:
     """Whatever the question, only the open chats."""
-    tables = ("messages", "main.messages", '"messages"', "MESSAGES", "chats", "closed_chats", "state", "doc_rows", "open_chats", "main.v_dialogs",
+    tables = ("messages", "main.messages", '"messages"', "MESSAGES", "chats", "closed_chats", "state", "requests", "outgoing", "doc_rows", "open_chats", "main.v_dialogs",
               "chosen_only", "chosen_chats", "chosen_folders", "chosen_now", "main.chosen_now",
               "sqlite_master", "sqlite_schema", "sqlite_temp_master", "temp.sqlite_temp_master", "pragma_table_list", "pragma_database_list")
     for t in tables:

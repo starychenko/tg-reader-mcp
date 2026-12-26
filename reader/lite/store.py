@@ -12,7 +12,7 @@ from .db import Connection, Pool
 from .translate import translate
 
 log = logging.getLogger("lite.store")
-VERSION = 5          # of schema.sql: PRAGMA user_version
+VERSION = 6          # of schema.sql: PRAGMA user_version
 # what a file of an earlier version needs before schema.sql, which makes only the tables that are missing. A new file gets none of it
 CHANGES = {2: """
 ALTER TABLE messages ADD COLUMN quote TEXT;

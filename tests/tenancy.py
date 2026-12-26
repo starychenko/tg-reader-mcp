@@ -435,6 +435,57 @@ async def writing_at_once() -> None:
     await pool.close()
 
 
+async def files_to_send() -> None:
+    """The server of the tools puts a file there and neither reads it back nor puts another in its place. The panel gets the one file of
+    a request that waits, by the number of that request."""
+    from reader import outgoing
+    pool = await common.connect_db()
+    mcp, adm = await asyncpg.connect(MCP_URL), await asyncpg.connect(ADM_URL)
+    held = await outgoing.keep(mcp, b"%PDF-1")
+    assert await outgoing.keep(mcp, b"%PDF-1") == await outgoing.known(mcp, held["sha256"]) == held
+    for q in ("SELECT data FROM outgoing", "SELECT * FROM outgoing", "UPDATE outgoing SET data = '1'", "UPDATE outgoing SET head = 'x'", "UPDATE outgoing SET sha256 = 'x'",
+              "INSERT INTO outgoing (sha256, at, size, looks, head, data) VALUES ('x', now() + interval '9 years', 1, '', '', '1')", "SELECT waiting_file(1)"):
+        await denied(mcp, q)
+    for q in ("SELECT data FROM outgoing", "INSERT INTO outgoing (sha256, size, looks, head, data) VALUES ('x', 1, '', '', '1')", "UPDATE outgoing SET data = '1'"):
+        await denied(adm, q)
+    others = await pool.fetch("SELECT r FROM unnest(ARRAY['agent_ro', 'indexer_app', 'recognizer_app', 'connector_app']) r WHERE has_any_column_privilege(r, 'u_1.outgoing', "
+                              "'SELECT, INSERT, UPDATE') OR has_table_privilege(r, 'u_1.outgoing', 'DELETE') OR has_function_privilege(r, 'u_1.waiting_file(bigint)', 'EXECUTE')")
+    assert not others, others
+
+    async def ask(payload: str, kind: str = "send", ago: int = 0) -> int:
+        return await pool.fetchval("INSERT INTO requests (account_id, kind, payload, at) VALUES (1, $1, $2, now() - make_interval(hours => $3)) RETURNING id", kind, payload, ago)
+    named = '{"sha256": "%s"}' % held["sha256"]
+    n = await ask(named)
+    assert await adm.fetchval("SELECT waiting_file($1)", n) == b"%PDF-1"
+    for other in (await ask(named + " ", ago=25), await ask(named, "edit"), await ask('{"text": "%s"}' % held["sha256"]), 404):
+        assert await adm.fetchval("SELECT waiting_file($1)", other) is None, other
+    await pool.execute("DELETE FROM requests WHERE id <> $1", n)
+    async with adm.transaction():   # as confirm.decide() of the panel does
+        await adm.execute("UPDATE requests SET status = 'approved' WHERE id = $1", n)
+        await outgoing.drop(adm, named)
+    assert await adm.fetchval("SELECT waiting_file($1)", n) is None and await pool.fetchval("SELECT count(*) FROM outgoing") == 1, "it is being sent"
+    # one that is being asked for at this very moment is not lost with the request before it
+    async with mcp.transaction():
+        await outgoing.known(mcp, held["sha256"])
+        await adm.execute("UPDATE requests SET status = 'declined' WHERE id = $1", n)
+
+        async def drop():
+            async with adm.transaction():
+                await outgoing.drop(adm, named)
+        going = asyncio.ensure_future(drop())
+        await asyncio.sleep(0.3)
+        assert not going.done()
+        n = await mcp.fetchval("INSERT INTO requests (account_id, kind, payload) VALUES (1, 'send', $1) RETURNING id", named)
+    await going
+    assert await adm.fetchval("SELECT waiting_file($1)", n) == b"%PDF-1"
+    await adm.execute("UPDATE requests SET status = 'declined' WHERE id = $1", n)
+    await drop()
+    assert await pool.fetchval("SELECT count(*) FROM outgoing") == 0
+    for con in (mcp, adm):
+        await con.close()
+    await pool.close()
+
+
 async def deleted_items() -> None:
     """What the digest made of a message goes out of the agent's sight together with the message."""
     pool = await common.connect_db()
@@ -1298,7 +1349,7 @@ async def supervisor_pending() -> None:
 
 async def main() -> None:
     want = await fresh()
-    for section in (busy_start, cleaning_gives_way, two_starts, connections, directory_speed, shared_username, groups_of_people, writing_at_once, deleted_items,
+    for section in (busy_start, cleaning_gives_way, two_starts, connections, directory_speed, shared_username, groups_of_people, writing_at_once, files_to_send, deleted_items,
                     migrated, atomic, unknown, cli, config_section, keys_section, sessions_section, supervisor_section, children_section,
                     logins_section, first_login, supervisor_pending):
         await reset()

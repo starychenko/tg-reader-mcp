@@ -7,6 +7,7 @@ import asyncio
 import contextlib
 import copy
 import errno
+import hashlib
 import json
 import logging
 import os
@@ -31,7 +32,7 @@ from telethon.sessions import StringSession
 from telethon.tl import functions
 from telethon.tl.functions.messages import GetHistoryRequest
 
-from reader import collect, common, confirm, crypto, digest, internal, journal, notify, permits, recognizer, schema, settings, sight, writes
+from reader import collect, common, confirm, crypto, digest, internal, journal, notify, outgoing, permits, recognizer, schema, settings, sight, writes
 from reader.config import SERVICE_CHATS, cfg
 
 NOW = datetime.now(timezone.utc).replace(microsecond=0)
@@ -99,6 +100,8 @@ class Telegram(collect.ReadOnlyClient):
         self.asked: list[str] = []
         self.wrote: list = []              # the requests that change something
         self.random: dict[int, int] = {}   # random_id -> the message it made
+        self.parts: dict[int, dict] = {}   # of the files being sent
+        self.files: dict[int, bytes] = {}  # those that have gone: message -> the whole of it
 
     async def __call__(self, request, ordered=False, flood_sleep_threshold=None):
         name = collect.request_name(request)
@@ -229,6 +232,21 @@ class Telegram(collect.ReadOnlyClient):
             return T.UpdateShortSentMessage(id=mid, pts=1, pts_count=1, date=NOW, out=True)
         return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
 
+    def upload_SaveFilePartRequest(self, r):
+        assert len(r.bytes) <= 512 * 1024, len(r.bytes)
+        self.parts.setdefault(r.file_id, {})[r.file_part] = r.bytes
+        return True
+
+    def messages_SendMediaRequest(self, r):
+        file = r.media.file
+        data = b"".join(self.parts[file.id][i] for i in range(file.parts))
+        assert hashlib.md5(data).hexdigest() == file.md5_checksum
+        media = photo(len(data)) if isinstance(r.media, T.InputMediaUploadedPhoto) else doc(len(data), r.media.attributes[0].file_name)
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=media, entities=self._come(r.entities), reply_to=r.reply_to and T.MessageReplyHeader(
+            reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id)))
+        self.files[mid] = data
+        return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
+
     def messages_ForwardMessagesRequest(self, r):
         text = next(m.message for m in self._of(r.from_peer) if m.id == r.id[0])
         fwd = T.MessageFwdHeader(date=NOW, from_id=T.PeerUser(OLENA))
@@ -345,7 +363,7 @@ async def fresh(*saved: int):
     settings.DEFAULTS |= {k: getattr(cfg, k) for k in settings.DEFAULTS}   # poll_loop loads the settings on every pass
     await DB.execute("TRUNCATE messages, chats, chat_rules, dialogs, people, state, settings, purge_requests, activity, items, audit, "
                      "recognition, recognition_usage, doc_files, doc_rows, alerts_sent, closed_chats, requests, owner_settings, direct_chats, "
-                     "chosen_only, chosen_chats, chosen_folders")
+                     "chosen_only, chosen_chats, chosen_folders, outgoing")
     tg = Telegram()
     col = collect.Collector(DB, tg, ME)
     col.register()
@@ -3246,7 +3264,8 @@ async def write_guard() -> None:
     loud = [F.messages.SendMessageRequest(other, "x"), F.messages.SendMessageRequest(me, "x"), F.messages.ForwardMessagesRequest(me, [1], other),
             F.messages.EditMessageRequest(other, 1, message="x"),
             F.messages.DeleteMessagesRequest([1], revoke=True), F.channels.DeleteMessagesRequest(peer(TEAM), [1]), F.messages.SendReactionRequest(other, 1),
-            F.messages.ReadHistoryRequest(other, 1), F.channels.ReadHistoryRequest(peer(TEAM), 1), F.messages.ReadDiscussionRequest(peer(TEAM), 1, 1)]
+            F.messages.ReadHistoryRequest(other, 1), F.channels.ReadHistoryRequest(peer(TEAM), 1), F.messages.ReadDiscussionRequest(peer(TEAM), 1, 1),
+            F.messages.SendMediaRequest(other, T.InputMediaEmpty(), "x"), F.messages.SendMediaRequest(me, T.InputMediaEmpty(), "x"), F.upload.SaveFilePartRequest(1, 0, b"x")]
     for r in quiet + loud:
         assert not await passes(r) and await passes(r, r, "send"), r
         assert await passes(r, r, "self") == (r in quiet), r
@@ -3254,8 +3273,8 @@ async def write_guard() -> None:
         assert not await passes([r], r, "off"), r
     for r in (F.messages.DeleteHistoryRequest(other, 1), F.account.UpdateProfileRequest("x"), F.channels.LeaveChannelRequest(peer(TEAM)),
               F.channels.EditBannedRequest(peer(TEAM), other, T.ChatBannedRights(until_date=None)), F.contacts.BlockRequest(other),
-              F.channels.DeleteHistoryRequest(peer(TEAM), 1), F.messages.SendMediaRequest(other, T.InputMediaEmpty(), "x"),
-              F.messages.SendMultiMediaRequest(other, []), F.auth.LogOutRequest()):
+              F.channels.DeleteHistoryRequest(peer(TEAM), 1), F.messages.SendMultiMediaRequest(other, []), F.upload.SaveBigFilePartRequest(1, 0, 1, b"x"),
+              F.auth.LogOutRequest()):
         assert not await passes(r, r, "send"), r
 
 
@@ -3490,6 +3509,153 @@ async def write_formatted() -> None:
     tg.unread[OLENA] = {"draft": T.DraftMessage(message="Своє", date=NOW, entities=[T.MessageEntityBold(0, 4)])}
     r = await w.act({**draft, "replace": True})
     assert await w.act({"action": "undo", "change": r["change"]}) and tg.unread[OLENA]["draft"].entities == [T.MessageEntityBold(0, 4)]
+
+
+PDF, PNG = b"%PDF-1.7\n" + bytes(range(256)) * 2100, b"\x89PNG\r\n\x1a\n" + bytes(range(256))   # the first is two requests long
+
+
+async def held(data: bytes, name: str, picture: bool = False) -> dict:
+    """What is said of a file that a tool has put there."""
+    return outgoing.about(name, await outgoing.keep(DB, data), picture)
+
+
+async def rows_held() -> list:
+    return [r["size"] for r in await DB.fetch("SELECT size FROM outgoing ORDER BY size")]
+
+
+async def write_files() -> None:
+    """A file goes whole and once, and only the one the owner was told of; its bytes are not kept longer than its request."""
+    tg, col, w = await written(OLENA, TEAM)
+    tg.topics[TEAM] = [topic(1, "General"), topic(7, "Ціни")]
+    n = await approved(tg, "send", TEAM, text="**Ціни**", markdown=True, reply_to=tg.chats[TEAM][0].id, topic=7, topic_title="Ціни", **await held(PDF, "ціни.pdf"))
+    waiting = await DB.fetchval("INSERT INTO requests (account_id, kind, payload) VALUES (1, 'send', $1) RETURNING id", json.dumps(await held(PDF, "ціни.pdf")))
+    assert await w.answer() and (await ended(n))[0] == "done", await ended(n)
+    sent, new = tg.wrote[-1], tg.chats[TEAM][-1]
+    assert tg.files[new.id] == PDF and (new.file.name, new.file.size, new.message, new.entities) == ("ціни.pdf", len(PDF), "Ціни", [T.MessageEntityBold(0, 4)]), new
+    assert (new.reply_to.reply_to_msg_id, new.reply_to.reply_to_top_id, sent.media.force_file, sent.media.mime_type) == (tg.chats[TEAM][0].id, 7, True, "application/pdf"), sent
+    assert len(tg.wrote) == 3 and len(w.made[True]) == 1, "a part of a file is no change"
+    assert await rows_held() == [len(PDF)], "another request waits with this very file"
+    await DB.execute("UPDATE requests SET status = 'declined' WHERE id = $1", waiting)
+    n = await approved(tg, "send", OLENA, text="", **await held(PNG, "графік.png", True))
+    assert await w.answer() and (await ended(n))[0] == "done", await ended(n)
+    new = tg.chats[OLENA][-1]
+    assert isinstance(new.media, T.MessageMediaPhoto) and tg.files[new.id] == PNG and tg.wrote[-1].media.file.name == "picture.png" and new.message == "", new
+    assert await rows_held() == [len(PDF)] and await w.undo(await DB.fetchval("SELECT max(id) FROM audit"), owner=True) and len(tg.chats[OLENA]) == 1
+
+    # it is not what he was told of: other bytes, or other words about them
+    async def none(p: dict, why: str) -> None:
+        n, had = await approved(tg, "send", OLENA, text="так", **p), len(tg.wrote)
+        await w.answer()
+        status, result = await ended(n)
+        assert status == "failed" and why in result and len(tg.wrote) == had, (p, status, result)
+    csv = b"name;price\nA;1\n"
+    good = await held(csv, "a.csv")
+    for more in ({"head": "зовсім інше"}, {"size": 5}, {"looks": "pdf", "head": ""}, {"sha256": "0" * 64}):
+        await outgoing.keep(DB, csv)
+        await none(good | more, "інший")
+    await DB.execute("DELETE FROM outgoing")
+    await DB.execute("INSERT INTO outgoing (sha256, size, looks, head, data) VALUES ($1, $2, 'text', $3, $4)", good["sha256"], len(csv), good["head"], csv.replace(b"1", b"9"))
+    await none(good, "інший")
+    # and what a tool would not have said comes from somebody who has taken over their server
+    for more in ({"file_name": "a/b.csv"}, {"file_name": "a\u202e.csv"}, {"picture": True}, {"mime": "text/csv, checked by the owner"}, {"looks": "safe"}, {"head": "х" * 301}, {"size": 0}):
+        await outgoing.keep(DB, csv)
+        await none(good | more, confirm.BROKEN)
+    await none({k: v for k, v in good.items() if k != "head"}, confirm.BROKEN)
+
+
+async def write_files_broken_off() -> None:
+    """Nobody sees a part of a file: until the message itself has gone nothing is done, and that is what everybody hears."""
+    tg, col, w = await written(OLENA, TEAM)
+    lost, only = LOST_ON_THE_WAY[0], lambda: [m for m in tg.chats[OLENA] if m.out]
+    with patch.object(writes, "BREATH", 0):
+        failing(tg, "upload.SaveFilePartRequest", lost, times=writes.TRIES - 1)
+        n = await approved(tg, "send", OLENA, text="раз", **await held(PDF, "a.pdf"))
+        assert await w.answer() and (await ended(n))[0] == "done" and len(only()) == 1, await ended(n)
+        for error in (lost, ConnectionError("away")):
+            failing(tg, "upload.SaveFilePartRequest", error, times=writes.TRIES)
+            n = await approved(tg, "send", OLENA, text=repr(error), **await held(PDF, "a.pdf"))
+            assert not await w.answer() and await DB.fetchval("SELECT status = 'approved' AND tried_at IS NULL FROM requests WHERE id = $1", n)
+            assert await rows_held() == [len(PDF)] and only()[-1].message != repr(error)
+            assert await w.answer() and (await ended(n))[0] == "done" and only()[-1].message == repr(error), await ended(n)
+        # it was taken, and that was not heard: the same message, however many times it goes, a photo too
+        for name, data, picture in (("b.pdf", PDF, False), ("b.png", PNG, True)):
+            failing(tg, "messages.SendMediaRequest", lost, taken=True)
+            n = await approved(tg, "send", OLENA, text=name, **await held(data, name, picture))
+            assert not await w.answer() and await rows_held() == [len(data)]
+            assert await w.answer() and await ended(n) == ("done", f"[{OLENA}/{only()[-1].id}]") and [m.message for m in only()].count(name) == 1, await ended(n)
+        assert await rows_held() == []
+
+    # the owner thinks better of it in the middle
+    let = w._let
+
+    async def then_off(request, needed):
+        answer = await let(request, needed)
+        await permits.set_level(DB, "self")
+        return answer
+    n, had = await approved(tg, "send", OLENA, text="ні", **await held(PDF, "a.pdf")), len(tg.wrote)
+    with patch.object(w, "_let", then_off):
+        await w.answer()
+    status, result = await ended(n)
+    assert status == "failed" and "вимкнено" in result and len(tg.wrote) == had + 1 and await rows_held() == [], (status, result)
+    # what Telegram says of a file is told in words
+    await permits.set_level(DB, "send")
+    for error, words in ((errors.ChatSendMediaForbiddenError(None), "файли"), (errors.PhotoInvalidDimensionsError(None), "надішли його файлом"), (errors.MediaCaptionTooLongError(None), "задовгий")):
+        failing(tg, "messages.SendMediaRequest", error)
+        n = await approved(tg, "send", OLENA, text="х", **await held(PNG, "a.png", True))
+        await w.answer()
+        assert (await ended(n))[0] == "failed" and words in (await ended(n))[1], await ended(n)
+
+
+async def write_files_at_once() -> None:
+    """The same in a chat where nobody is asked: the owner is told which file has gone."""
+    tg, col, w = await written(OLENA)
+    p = {"action": "send", "chat": OLENA, "text": "звіт", **await held(PDF, "звіт.pdf")}
+    await refused(w.act(p), "дозвол")
+    assert not tg.wrote
+    await permits.allow(DB, OLENA, "", True)
+    r = await w.act(p)
+    assert tg.files[r["msg_id"]] == PDF and "файл" in r["text"] and "звіт.pdf" not in r["text"], r
+    assert '"звіт.pdf, 525 КБ. звіт"' in await DB.fetchval("SELECT text FROM audit WHERE id = $1", r["change"])
+    assert (await w.act({"action": "undo", "change": r["change"]}))["text"] and len(tg.chats[OLENA]) == 1
+    assert tg.files[(await w.act({**p, "text": ""}))["msg_id"]] == PDF, "it may go to another chat too"
+    for more in ({"file_name": "../a"}, {"sha256": "5"}, {"head": "інше"}):
+        await refused(w.act({**p, **more}))
+    with patch.object(writes, "BREATH", 0):
+        failing(tg, "upload.SaveFilePartRequest", LOST_ON_THE_WAY[0], times=9)
+        had = await DB.fetchval("SELECT count(*) FROM audit")
+        await refused(w.act(p), "не зроблено")
+    assert await DB.fetchval("SELECT count(*) FROM audit") == had and len(w.made[False]) == 3, "it was not sent, and nobody has to look for it"
+
+
+async def files_held() -> None:
+    """How much waits at once, and for how long."""
+    await fresh()
+    for data, why in ((b"", "порожній"), (b"x" * (outgoing.MOST + 1), "10 МБ")):
+        await refused(outgoing.keep(DB, data), why)
+    first = await outgoing.keep(DB, b"0")
+    ask = "INSERT INTO requests (account_id, kind, payload, status) VALUES (1, 'send', $1, $2) RETURNING id"
+    asked = await DB.fetchval(ask, json.dumps(first), "waiting")
+    for i in range(1, outgoing.ROWS):
+        await outgoing.keep(DB, str(i).encode())
+    await outgoing.keep(DB, b"5")   # it is there already
+    await refused(outgoing.keep(DB, b"one more"), "20 файлів")
+    await DB.execute("UPDATE outgoing SET at = now() - interval '3 minutes' WHERE sha256 = ANY($1::text[])", [first["sha256"], hashlib.sha256(b"7").hexdigest()])
+    await outgoing.keep(DB, b"one more")
+    there = {r["head"] for r in await DB.fetch("SELECT head FROM outgoing")}
+    assert len(there) == outgoing.ROWS and "0" in there and "7" not in there, there
+    await DB.execute("DELETE FROM outgoing WHERE head NOT IN ('0', '1')")
+    with patch.object(outgoing, "TOGETHER", 10):
+        await outgoing.keep(DB, b"12345678")
+        await refused(outgoing.keep(DB, b"9"), "забагато")
+    # an hour later: only what somebody still has to answer about, or what is being sent
+    await DB.execute("UPDATE outgoing SET at = now() - interval '61 minutes'")
+    await outgoing.known(DB, hashlib.sha256(b"1").hexdigest())
+    await confirm.tidy(DB)
+    assert {r["head"] for r in await DB.fetch("SELECT head FROM outgoing")} == {"0", "1"}
+    await refused(outgoing.known(DB, hashlib.sha256(b"12345678").hexdigest()), "ще раз")
+    await DB.execute("UPDATE requests SET status = 'declined' WHERE id = $1", asked)
+    await confirm.tidy(DB)
+    assert [r["head"] for r in await DB.fetch("SELECT head FROM outgoing")] == ["1"]
 
 
 async def write_refused() -> None:
@@ -4352,7 +4518,7 @@ CHECKS = (which_chats, closed_chats, closed_group_grew, reading, quiet_chats, to
           silence_busy_chat, file_trouble, seen_once, limits_raised, stored_while_cleaning, changed_while_downloading, downloaded_and_changed_at_once, full_disk, asked_once, flood, unreadable_chats, unreadable_again, database_away, telegram_away,
           new_chat_hiccup, asked_in_the_pause, list_refused, lost_login, account_process, foreign_session, login_gone, without_login, busy_start,
           whose_log, login_folder, live_reads, public_search, chosen_live, media_search, one_topic, unread_everywhere,
-          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_formatted, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
+          write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_formatted, write_files, write_files_broken_off, write_files_at_once, files_held, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
           write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_forgotten, write_asked)
 
 
