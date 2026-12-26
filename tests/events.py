@@ -121,8 +121,8 @@ async def rounds() -> None:
 
 async def written(pool, chat: int, n: int, acc: int = 1, ago: float = 0, **more) -> None:
     """Somebody has written: the collector has stored it."""
-    await pool.execute(f"INSERT INTO acc_{acc}.messages (chat_id, msg_id, date, sender_name, text, out, deleted) VALUES ($1, $2, now() - $3 * interval '1 second', 'Іван', "
-                       "'таємні слова', $4, $5)", chat, n, float(ago), more.get("out", False), more.get("deleted", False))
+    await pool.execute(f"INSERT INTO acc_{acc}.messages (chat_id, msg_id, date, sender_name, text, out, deleted) VALUES ($1, $2, coalesce($6, now() - $3 * interval '1 second'), "
+                       "'Іван', 'таємні слова', $4, $5)", chat, n, float(ago), more.get("out", False), more.get("deleted", False), more.get("at"))
 
 
 async def fixed() -> None:
@@ -292,18 +292,20 @@ async def elsewhere(app: App, pool) -> None:
 
 async def waking(app: App, pool) -> None:
     """What is told, and to whom: which message it is and nothing else, once, however often the courier looks."""
-    await pool.execute("UPDATE core.app_events SET created_at = now() - interval '10 minutes'; UPDATE acc_1.wake_chats SET at = now() - interval '10 minutes'; "
-                       "UPDATE acc_2.wake_chats SET at = now() - interval '10 minutes'")
+    second = await pool.fetchval("SELECT date_trunc('second', now()) - interval '10 minutes'")
+    for table, since in (("core.app_events", "created_at"), ("acc_1.wake_chats", "at"), ("acc_2.wake_chats", "at")):
+        await pool.execute(f"UPDATE {table} SET {since} = $1", second + timedelta(seconds=0.7))
     SITE.forget()
     await written(pool, IVAN, 1)
     await written(pool, IVAN, 1, acc=2, ago=30)       # another message in another account, by the same numbers
     await written(pool, IVAN, 2, out=True)
     await written(pool, IVAN, 3, deleted=True)
-    await written(pool, IVAN, 4, ago=700)              # before he chose it, and before it was asked for
+    await written(pool, IVAN, 4, at=second - timedelta(seconds=1))   # before he chose it, and before it was asked for
+    await written(pool, IVAN, 5, at=second)            # in that very second, of which Telegram tells no parts
     await written(pool, TEAM, 5)                       # nobody asked for this one
-    await until(lambda: len(SITE.events()) == 2)
+    await until(lambda: len(SITE.events()) == 3)
     await rounds()
-    assert SITE.told() == [(1, IVAN, 1), (2, IVAN, 1)], SITE.told()
+    assert SITE.told() == [(1, IVAN, 1), (1, IVAN, 5), (2, IVAN, 1)], SITE.told()
     for _, headers, body in SITE.got:
         e = json.loads(body)
         assert set(e) == {"eventId", "name", "timestamp", "data", "cursor"} and e["name"] == NAME and e["cursor"] is None and e["eventId"] == headers["webhook-id"], e
@@ -313,9 +315,9 @@ async def waking(app: App, pool) -> None:
     await pool.execute("UPDATE core.app_events SET created_at = now() - interval '3 hours'; UPDATE acc_1.wake_chats SET at = now() - interval '3 hours'")
     await written(pool, IVAN, 6, ago=4000)
     await written(pool, IVAN, 7, ago=3000)
-    await until(lambda: len(SITE.events()) == 4)   # and that one of before he chose it is one he has chosen now
+    await until(lambda: len(SITE.events()) == 5)   # and that one of before he chose it is one he has chosen now
     await rounds()
-    assert SITE.told() == [(1, IVAN, 1), (1, IVAN, 4), (1, IVAN, 7), (2, IVAN, 1)], SITE.told()
+    assert SITE.told() == [(1, IVAN, 1), (1, IVAN, 4), (1, IVAN, 5), (1, IVAN, 7), (2, IVAN, 1)], SITE.told()
     # of every chat the owner chooses, also of one he chooses later
     await app.subscribe(delivery={"url": HOOK + "all"})
     await pool.execute("UPDATE acc_1.wake_chats SET at = now() - interval '3 hours'")

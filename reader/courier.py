@@ -173,11 +173,12 @@ async def challenges(pool) -> None:
 # a subscription that is alive, of an app that still has access: $2 is the address of the server today
 LIVE = "core.app_events e JOIN core.app_grants g ON g.id = e.grant_id AND g.resource = $2 AND e.verified_at IS NOT NULL AND e.expires_at > now()"
 # There is no mark of what has been looked at: the last hour is read again and again, by the index of the time, and a stop shorter than that
-# loses nothing. History that is read in, and an edit, are no news. NOT EXISTS: many times cheaper than to have each row refused. OFFSET 0: each
-# is looked up by the index. As a join it goes by the statistics, which know nothing of the last hour, and compares every row with every other one
+# loses nothing. History that is read in, and an edit, are no news. date_trunc: Telegram tells the time in whole seconds, as in wake_messages.
+# NOT EXISTS: many times cheaper than to have each row refused. OFFSET 0: each is looked up by the index. As a join it goes by the statistics,
+# which know nothing of the last hour, and compares every row with every other one
 NEW = f"""INSERT INTO core.app_deliveries (sub_id, account_id, chat_id, msg_id, at)
 SELECT e.id, $1::int, m.chat_id, m.msg_id, m.date FROM {LIVE} JOIN {{acc}}.wake_messages m ON e.chat_id IS NULL OR e.chat_id = m.chat_id
-WHERE m.date > e.created_at AND m.date > now() - interval '1 hour' AND NOT EXISTS (
+WHERE m.date >= date_trunc('second', e.created_at) AND m.date > now() - interval '1 hour' AND NOT EXISTS (
     SELECT 1 FROM core.app_deliveries d WHERE d.sub_id = e.id AND d.account_id = $1 AND d.chat_id = m.chat_id AND d.msg_id = m.msg_id OFFSET 0)
 ON CONFLICT DO NOTHING"""
 # One of each subscription first, the oldest message of it, and so on: an address that is out of order does not hold up the others. Which of them

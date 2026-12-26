@@ -264,9 +264,10 @@ CREATE OR REPLACE VIEW open_chats AS
     SELECT id, title, kind FROM chats
     WHERE enabled AND {visible:id};
 
--- what wakes an app, and all the courier sees of an account: ids and time
+-- what wakes an app, and all the courier sees of an account: ids and time. Telegram tells the time in whole seconds: what came in the very
+-- second the owner chose the chat is new
 CREATE OR REPLACE VIEW wake_messages WITH (security_barrier) AS
-    SELECT m.chat_id, m.msg_id, m.date FROM messages m JOIN wake_chats w ON w.chat_id = m.chat_id AND m.date >= w.at JOIN open_chats c ON c.id = m.chat_id
+    SELECT m.chat_id, m.msg_id, m.date FROM messages m JOIN wake_chats w ON w.chat_id = m.chat_id AND m.date >= date_trunc('second', w.at) JOIN open_chats c ON c.id = m.chat_id
     WHERE NOT m.out AND NOT m.deleted;
 
 -- what an MCP reader may see: only open chats, no deleted messages
