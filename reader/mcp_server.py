@@ -3230,14 +3230,17 @@ async def stands(pool, request_id: int) -> str:
 async def changes(limit: int = 20) -> str:
     """What agents have changed: rules of chats, the directory, groups of people, decisions, settings, and in Telegram; newest
     first, with the numbers for undo_change. Before them, the requests that wait for the owner or were answered in the last week."""
+    limit = clamp(limit, 200)
     asked = await (await user_db()).fetch(
-        f"SELECT id, at, kind, payload, status, result, NOT ({confirm.OPEN}) AS late FROM requests WHERE at > now() - interval '7 days' "
-        f"AND {REQUESTS_SEEN} ORDER BY id DESC LIMIT 20")
+        f"SELECT id, at, kind, payload, status, result, NOT ({confirm.OPEN}) AS late, status IN ('waiting', 'approved') AS open FROM requests "
+        f"WHERE at > now() - interval '7 days' AND {REQUESTS_SEEN} ORDER BY open DESC, id DESC LIMIT 20")
+    # those not answered yet whatever the limit is
+    asked = sorted([r for r in asked if r["open"]] + [r for r in asked if not r["open"]][:limit], key=lambda r: -r["id"])
     out = [mask(tr(f"request r{r['id']}", f"запит r{r['id']}") + f" {local(r['at'])} | {short(one_line(confirm.text(r)), 300)} | "
                 + one_line(confirm.shown(r["status"], r["late"], r["result"]))) for r in asked]
     rows = await (await user_db()).fetch(
         "SELECT id, at, text, kind, undone_at FROM audit a WHERE made_by = 'agent' AND (kind IS NOT NULL OR chat_id IS NOT NULL AND ref IS NULL AND text LIKE 'Telegram, %') "
-        f"AND {journal.SEEN} ORDER BY id DESC LIMIT $1", clamp(limit, 200))
+        f"AND {journal.SEEN} ORDER BY id DESC LIMIT $1", limit)
     if not rows and not out:
         return tr("Nothing has been changed yet.", "Ще нічого не змінювали.")
     undone, final = tr(" [undone]", " [скасовано]"), tr(" [record only]", " [лише запис]")

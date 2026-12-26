@@ -1213,6 +1213,11 @@ async def writing(pool) -> None:
         await pool.execute("UPDATE closed_chats SET chat_id = $1", FILES)
         # how it ended is said first: "not done" is not to be read as "ask the owner"
         first, second = [r["id"] for r in await pool.fetch("SELECT id FROM requests ORDER BY id LIMIT 2")]
+        # the limit is for those that are answered, one that waits is always there
+        await pool.execute("INSERT INTO requests (account_id, kind, payload, status, at) SELECT 1, 'send', '{}', 'declined', now() - interval '2 days' FROM generate_series(1, 25) g")
+        r = await M.changes(limit=3)
+        assert f"запит r{second} " in r and r.count("відхилено") == 3 and (await M.changes()).count("запит r") == 20, r
+        await pool.execute("DELETE FROM requests WHERE status = 'declined'")
         for n, status, result, words in ((first, "done", "[1/2]", "Зроблено"), (second, "failed", "тему закрито", "Не зроблено"), (second, "declined", "", "Не зроблено"),
                                          (second, "approved", "", "виконується")):
             await pool.execute("UPDATE requests SET status = $2, result = $3 WHERE id = $1", n, status, result)
