@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "react"
 import { BusyButton } from "@/components/busy-button"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { keepFocus } from "@/lib/keep-focus"
+import { tr } from "@/lib/lang"
 
 export function LoadError({ title, text, onRetry, busy }: { title: string; text: string; onRetry: () => void; busy: boolean }) {
   const button = useRef<HTMLButtonElement>(null)
@@ -23,7 +24,7 @@ export function LoadError({ title, text, onRetry, busy }: { title: string; text:
       <AlertDescription>
         <p className="first-letter:uppercase">{text}</p>
         <BusyButton ref={button} variant="outline" size="sm" className="mt-2 text-foreground" onClick={onRetry} busy={busy}>
-          <RotateCwIcon className={busy ? "animate-spin" : undefined} /> Спробувати ще раз
+          <RotateCwIcon className={busy ? "animate-spin" : undefined} /> {tr("Try again", "Спробувати ще раз")}
         </BusyButton>
       </AlertDescription>
     </Alert>

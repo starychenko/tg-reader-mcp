@@ -2,6 +2,7 @@
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { tr } from "@/lib/lang"
 
 export interface Question {
   title: string; text: string; yes: string; no?: string
@@ -21,7 +22,7 @@ export function ConfirmDialog({ question, open, onYes, onClose, onCloseAutoFocus
           <AlertDialogDescription className="wrap-anywhere">{question?.text}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>{question?.no ?? "Скасувати"}</AlertDialogCancel>
+          <AlertDialogCancel>{question?.no ?? tr("Cancel", "Скасувати")}</AlertDialogCancel>
           <AlertDialogAction variant={question?.calm ? "default" : "destructive"} onClick={onYes}>{question?.yes}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
