@@ -41,7 +41,8 @@ server {
         proxy_set_header Connection "";
         proxy_buffering off;
     }
-    location ~ ^/(\.well-known/oauth-(protected-resource(/mcp)?|authorization-server)|oauth/(token|revoke))$ {
+    # \z and not $, which lets a path with a line feed after it through: the limits above would not count that one
+    location ~ ^/(\.well-known/oauth-(protected-resource(/mcp)?|authorization-server)|oauth/(token|revoke))\z {
         if ($oauth = "") { return 404; }
         limit_req zone=reads burst=20 nodelay;
         limit_req zone=tokens burst=20 nodelay;

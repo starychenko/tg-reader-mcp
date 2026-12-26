@@ -60,6 +60,7 @@ check "the token of an app" 401 /mcp -H "Authorization: Bearer tga_$A43"
 same "the challenge" "$(challenge)" "Bearer"
 
 which=on
+for path in /oauth/token%0A /oauth/revoke%0a /.well-known/oauth-authorization-server%0A; do check "$path: nobody counts it" 404 "$path"; done
 for path in /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server; do
     same "$path" "$(body "$path")" "GET $path mcp"
 done
