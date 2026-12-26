@@ -223,6 +223,11 @@ class Telegram(collect.ReadOnlyClient):
         """The entities as they come, from what was sent."""
         return [T.MessageEntityMentionName(e.offset, e.length, e.user_id.user_id) if isinstance(e, T.InputMessageEntityMentionName) else e for e in entities or ()]
 
+    @staticmethod
+    def _header(r):
+        """What a message answers and the topic it is in, as they come."""
+        return r.reply_to and T.MessageReplyHeader(reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id))
+
     def _updates(self, *updates):
         return T.Updates(updates=list(updates), users=[], chats=[], date=NOW, seq=1)
 
@@ -233,7 +238,7 @@ class Telegram(collect.ReadOnlyClient):
         there = self.queue.setdefault(self._id(r.peer), [])
         n = self.random[r.random_id] = max([m.id for m in there] or [4]) + 1
         there.append(T.Message(id=n, peer_id=utils.get_peer(self._id(r.peer)), date=r.schedule_date, message=r.message, out=True, from_id=T.PeerUser(ME),
-                               entities=self._come(r.entities), **more))
+                               entities=self._come(r.entities), reply_to=self._header(r), **more))
         return self._updates(T.UpdateMessageID(id=n, random_id=r.random_id), T.UpdateNewScheduledMessage(copy.deepcopy(there[-1])))
 
     def messages_GetScheduledHistoryRequest(self, r):
@@ -253,8 +258,7 @@ class Telegram(collect.ReadOnlyClient):
     def messages_SendMessageRequest(self, r):
         if r.schedule_date:
             return self._later(r)
-        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), entities=self._come(r.entities), reply_to=r.reply_to and T.MessageReplyHeader(
-            reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id)))
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=self._page(r), entities=self._come(r.entities), reply_to=self._header(r))
         if self._id(r.peer) == OLENA:   # in private Telegram answers in short
             return T.UpdateShortSentMessage(id=mid, pts=1, pts_count=1, date=NOW, out=True)
         return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
@@ -271,8 +275,7 @@ class Telegram(collect.ReadOnlyClient):
         media = photo(len(data)) if isinstance(r.media, T.InputMediaUploadedPhoto) else doc(len(data), r.media.attributes[0].file_name)
         if r.schedule_date:
             return self._later(r, media=media)
-        mid = self._put(self._id(r.peer), r.message, r.random_id, media=media, entities=self._come(r.entities), reply_to=r.reply_to and T.MessageReplyHeader(
-            reply_to_msg_id=r.reply_to.reply_to_msg_id, reply_to_top_id=r.reply_to.top_msg_id, forum_topic=bool(r.reply_to.top_msg_id)))
+        mid = self._put(self._id(r.peer), r.message, r.random_id, media=media, entities=self._come(r.entities), reply_to=self._header(r))
         self.files[mid] = data
         return self._updates(T.UpdateMessageID(id=mid, random_id=r.random_id))
 
@@ -4541,6 +4544,10 @@ async def write_scheduled() -> None:
         got = (await ask("/scheduled", chat=OLENA, quote=300)).json()["messages"]
         assert [(x["msg_id"], x["own"]) for x in got] == [(6, True), (5, True), (9, False)] and got[1]["date"] == day, got
         assert got[1]["said"] == f's5, {permits.clock(day)}: "Добрий ранок"' and got[2]["said"] == 's9, коли адресат буде в мережі, повторюється: "моє"' and len(got[0]["mark"]) == 64, got
+        assert [x["repeats"] for x in got] == [False, False, True], got
+        del col.peers[TEAM]   # of a forum that is saved the server of the tools has the names
+        [there] = (await ask("/scheduled", chat=TEAM)).json()["messages"]
+        assert (there["topic_id"], there["topic"]) == (7, "Ціни"), there
         assert "said" not in (await ask("/scheduled", chat=OLENA)).json()["messages"][0]
         await permits.set_level(DB, "self")
         assert (await ask("/scheduled", chat=OLENA)).status_code == 403
