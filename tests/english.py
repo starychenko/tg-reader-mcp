@@ -320,7 +320,9 @@ async def live(pool) -> None:
         await says(M.search_live("price", before_msg_id=5, chat=TEAM), "Telegram found nothing (nothing older).")
         await says(M.read_live(TEAM), "No messages match.")
     async for _ in answers(400, {"error": "no such chat"}):
-        await refuses(M.read_live("@nobody"), "Telegram: no such chat")
+        assert await T.failure(M.read_live("@nobody")) == "no such chat"   # it is ours to say, not a refusal of Telegram
+    async for _ in answers(502, {"error": "asks to wait 28 s"}):
+        await refuses(M.read_live("@nobody"), "Telegram: asks to wait 28 s")
     async for _ in answers(200, {"topics": [[1, "General"], [7, "Prices"]]}):
         await refuses(M.read_live(FILES, topic="Sales"), 'no topic "Sales"', "General (1); Prices (7)")
     async for _ in answers(200, {"topics": []}):

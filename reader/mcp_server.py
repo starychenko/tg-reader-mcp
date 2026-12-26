@@ -926,7 +926,8 @@ async def internal(path: str, payload: dict, binary: bool = False):
             err = r.json().get("error")
         except ValueError:
             err = r.text[:200]
-        raise scope.Refused(f"Telegram: {one_line(str(err))}", r.status_code)
+        # 502 is Telegram's own trouble; the rest are the words of the collector: what the owner or the program does not allow, or was asked wrong
+        raise scope.Refused(("Telegram: " if r.status_code == 502 else "") + one_line(str(err)), r.status_code)
     return r if binary else r.json()
 
 
