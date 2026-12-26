@@ -35,7 +35,8 @@ Not checked:
 
 - [x] The level "For me" on the real Telegram, in Saved Messages (2026-12-25): a note, forwarding to oneself, a draft, the sound, undoing each.
 - [ ] On the real Telegram: folders and the archive; the level "Messages too": sending, editing, deleting, a reaction, marking as read.
-- [ ] On the real Telegram: formatting; a file and an image, the biggest ones of 10 MB too; scheduling, changing the time and the text, cancelling.
+- [x] On the real Telegram, in Saved Messages (2026-12-26): formatting; a file, one of 10 MB too, and an image; scheduling, changing the time and the
+      text, cancelling; editing, a reaction, undoing each.
 - [ ] Only chosen chats with the folders of a real account: a chat added to a folder or taken out of it in Telegram.
 - [ ] The bot's buttons (`BOT_BUTTONS`), with a separate bot.
 - [ ] Connecting the real ChatGPT and Claude by OAuth, including the refresh of the keys after an hour and signing in through the panel's proxy.
