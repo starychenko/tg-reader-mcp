@@ -106,6 +106,11 @@ async def described(_pool) -> None:
         english(json.dumps(t.input_schema, ensure_ascii=False))
         assert 40 < len(t.description) <= 2000 and "{tz}" not in t.description, (t.name, len(t.description), t.description)
     assert "America/New_York" in next(t for t in tools if t.name == "sql").description
+    # the questions that bench/choose.py asks a model: a renamed tool or argument would be an answer nobody can give
+    takes = {t.name: set(t.input_schema["properties"]) for t in tools}
+    for q in json.loads((Path(__file__).parent.parent / "bench" / "questions.json").read_text(encoding="utf-8")):
+        assert all(name in takes and set(q["args"]) <= takes[name] for name in q["tool"].split("|") if name), q
+        assert q["tool"] or not q["args"], q
 
 
 async def messages(pool) -> None:
