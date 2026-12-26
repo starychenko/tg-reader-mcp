@@ -330,7 +330,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 "saved": want, "closed": r["closed"], "gone": r["gone"], "own": r["id"] == me,
                 # agents: what they see now; chosen and by_folder hold also while they see all the chats. To write there at once they have to see it
                 "sees": seen.sees(r["id"]), "chosen": r["chosen"], "by_folder": by[0]["name"] if by else None, "direct": r["direct"] and seen.sees(r["id"]),
-                "wakes": r["wakes"] and want and seen.sees(r["id"]),   # a new message here wakes the apps that asked for it
+                "wakes": bool(cfg.mcp_origin) and r["wakes"] and want and seen.sees(r["id"]),   # a new message here wakes the apps that asked for it
                 "pending": want != r["saved"] and not r["gone"],   # asked for, the collector has not picked it up yet
                 "done": bool(r["done"]) if r["saved"] else None,
                 "note": r["note"], "n": r["n"], "since": r["since"].isoformat() if r["since"] else None,
@@ -408,7 +408,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             ids = await chat_actions.ids(con, chat_id)
             direct = closed and [acc for acc in await chat_actions.accounts(con)
                                  if await con.fetchval(f"SELECT EXISTS (SELECT 1 FROM {acc}direct_chats WHERE chat_id = ANY($1::bigint[]))", ids)]
-            was = await journal.state(con, "close", json.dumps(ids))
+            was, woke = await journal.state(con, "close", json.dumps(ids)), await waking(con)
             try:
                 changed = await chat_actions.close(con, ids, d["title"]) if closed else await chat_actions.reopen(con, ids)
             except ValueError as e:
@@ -418,8 +418,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                                      + (tr("closed to the agent", "закрито для агента") if closed else tr("open to the agent", "відкрито для агента")),
                                      "close", json.dumps(ids), was, account_id=request["id"], chat_id=chat_id, owner=True)
                 n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["chat_id"] in ids] if closed else [], cancel, "panel")
-        # one chat, in however many accounts it was written to at once
-        return web.json_response({"ok": True, "direct_off": int(bool(changed and direct)), "cancelled": n})
+            wake_off = await waking(con) < woke
+        # one chat, in however many accounts it was written to at once or woke an app
+        return web.json_response({"ok": True, "direct_off": int(bool(changed and direct)), "wake_off": int(wake_off), "cancelled": n})
 
     async def allow(request: web.Request):
         """Whether an agent writes to the chat at once; to any other each message goes once the owner has confirmed it."""
@@ -449,6 +450,11 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                     ids = await chat_actions.ids(con, chat_id)
                     n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["account_id"] == request["id"] and r["chat_id"] in ids], cancel, "panel")
         return web.json_response({"ok": True, "cancelled": n})
+
+    async def waking(con) -> int:
+        """How many chats the owner lets wake an app, in all his accounts. What hides some of them tells how many it takes that from."""
+        return sum([await con.fetchval(f"SELECT count(*) FROM {acc}wake_chats WHERE chat_id NOT IN (SELECT chat_id FROM closed_chats)")
+                    for acc in await chat_actions.accounts(con)]) if cfg.mcp_origin else 0
 
     async def wake(request: web.Request):
         """Whether a new message there wakes the apps that asked to be woken: they learn which one it is and read it themselves."""
@@ -492,19 +498,20 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 why = tr("closed to the agent, open it first", "закрито для агента, спершу відкрий його") if d["closed"] else tr("no longer in Telegram", "вже немає в Telegram")
                 return web.json_response({"error": f'"{shown(d["title"]) or d["id"]}": {why}'}, status=409)
         async with request["db"].acquire() as con, con.transaction():
-            before, off = await ahead.found(con, mine_at()), 0
+            before, woke, off = await ahead.found(con, mine_at()), await waking(con), 0
             for d in those:
                 if (less := await sight.choose(con, await chat_actions.ids(con, d["id"]), d["title"], on)) is not None:
                     off += less
                     await audit(con, request["account"] + of_chat(d["title"], d["id"]) + (
                         tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
                         tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
-            n = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel")
-        return web.json_response({"ok": True, "direct_off": off, "cancelled": n})
+            n, wake_off = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel"), woke - await waking(con)
+        return web.json_response({"ok": True, "direct_off": off, "wake_off": wake_off, "cancelled": n})
 
     async def put_sight(request: web.Request):
         """All the chats but the closed ones, or only the chosen: for every agent and every account. direct_off, here and in the three others that
-        change what agents see: in how many chats they wrote at once and do so no more, because he has hidden those."""
+        change what agents see: in how many chats they wrote at once and do so no more, because he has hidden those. wake_off: how many woke
+        an app and do so no more."""
         try:
             body = await request.json()
             on, cancel = body["only"], told(body)
@@ -513,12 +520,12 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         async with request["db"].acquire() as con, con.transaction():
-            before = await ahead.found(con, mine_at())
+            before, woke = await ahead.found(con, mine_at()), await waking(con)
             if (off := await sight.only(con, on)) is not None:
                 await audit(con, tr("agents see only the chosen chats", "агенти бачать лише вибрані чати") if on else
                             tr("agents see every chat but the closed ones", "агенти бачать усі чати, крім закритих"))
-            n = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel")
-        return web.json_response({"ok": True, "direct_off": off or 0, "cancelled": n})
+            n, wake_off = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel"), woke - await waking(con)
+        return web.json_response({"ok": True, "direct_off": off or 0, "wake_off": wake_off, "cancelled": n})
 
     async def put_sight_folder(request: web.Request):
         """A folder of Telegram with all that is in it, now and later. One that is not there any more can still be taken off."""
@@ -534,13 +541,13 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             name = next((f for f in every if f.lower() == name.lower()), None if on else name)
             if name is None:
                 return web.json_response({"error": tr("there is no such folder in Telegram, reload the page", "такої папки в Telegram немає, онови сторінку")}, status=409)
-            before = await ahead.found(con, mine_at())
+            before, woke = await ahead.found(con, mine_at()), await waking(con)
             if (off := await sight.folder(con, name, on)) is not None:
                 await audit(con, request["account"] + tr(f'folder "{name[:200]}": ', f'папка "{name[:200]}": ') + (
                     tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
                     tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
-            n = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel")
-        return web.json_response({"ok": True, "direct_off": off or 0, "cancelled": n})
+            n, wake_off = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel"), woke - await waking(con)
+        return web.json_response({"ok": True, "direct_off": off or 0, "wake_off": wake_off, "cancelled": n})
 
     async def opens(request: web.Request):
         """What the owner is about to show to agents, for him to look at before he says yes: by ?folder=<name>, or by turning the mode on.

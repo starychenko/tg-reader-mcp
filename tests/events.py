@@ -196,7 +196,8 @@ async def panel(app: App, pool) -> None:
     lines = [r[0] for r in await pool.fetch("SELECT text FROM audit WHERE text LIKE '%будить%' ORDER BY id")]
     assert len(lines) == 3 and "Іван" in lines[0] and "нове повідомлення тут будить" in lines[0] and "Робочий" in lines[2], lines
     with patch.object(cfg, "mcp_origin", ""):   # there is nobody to be woken: it can only be taken off
-        assert (await app.panel.get("/api/chats", headers=ME)).json()["wake_on"] is False
+        r = (await app.panel.get("/api/chats", headers=ME)).json()
+        assert r["wake_on"] is False and not any(c["wakes"] for c in r["chats"])
         assert (await app.set(f"chats/{TEAM}/wake", on=True)).status_code == 400 and (await app.set(f"chats/{TEAM}/wake", on=False)).status_code == 200
     assert (await app.set(f"chats/{TEAM}/wake", on=False)).status_code == 200 and {k for k, v in (await chats()).items() if v} == {IVAN}
     assert await pool.fetchval("SELECT count(*) FROM audit WHERE text LIKE '%більше не будять%'") == 1
@@ -415,15 +416,16 @@ async def failing(app: App, pool) -> None:
 
 async def taken_back(app: App, pool) -> None:
     """Between the row and the posting the owner closes the chat, or no longer wants to be woken by it: it does not go."""
-    async def hide() -> None:
-        r = await app.set("sight", only=True)
-        assert r.json()["direct_off"] == 0, r.text   # that is of the chats where agents wrote at once
+    async def hide(path: str, woke: int, **body) -> None:
+        r = (await app.set(path, **body)).json()
+        assert (r["direct_off"], r["wake_off"]) == (0, woke), r   # the first is of the chats where agents wrote at once
+    assert await pool.fetch("SELECT chat_id FROM acc_2.wake_chats") == [(IVAN,)]
     SITE.forget()
     n = 2000
     for off, on in ((lambda: app.set(f"chats/{IVAN}/wake", on=False), lambda: app.set(f"chats/{IVAN}/wake", on=True)),
-                    (lambda: app.set(f"chats/{IVAN}/close", closed=True), lambda: app.set(f"chats/{IVAN}/close", closed=False)),
+                    (lambda: hide(f"chats/{IVAN}/close", 1, closed=True), lambda: hide(f"chats/{IVAN}/close", 0, closed=False)),   # one chat in two accounts
                     (lambda: app.set(f"chats/{IVAN}", save=False), lambda: app.set(f"chats/{IVAN}", save=True)),
-                    (lambda: hide(), lambda: app.set("sight", only=False)),
+                    (lambda: hide("sight", 2, only=True), lambda: hide("sight", 0, only=False)),
                     (lambda: pool.execute("UPDATE messages SET deleted = true WHERE msg_id = $1", n), None)):
         n += 1
         with patch.object(courier, "AGAIN", (1, 1, 1, 1)):
