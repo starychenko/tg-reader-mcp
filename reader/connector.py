@@ -33,36 +33,40 @@ from telethon.tl.types import auth
 from .collect import LOGIN_REQUESTS, ReadOnlyClient, make_client, person_name
 from .config import cfg
 from .crypto import CryptoError, seal
+from .lang import tr
 
 log = logging.getLogger("reader.connector")
 
-FAILED = "вхід не вдався, спробуй ще раз"
-AGAIN = "почни вхід знову"
-CANCELLED = "вхід скасовано"
-TIMED_OUT = f"час на вхід вийшов, {AGAIN}"
-ABANDONED = f"сторінка входу не відповіла, {AGAIN}"
-RESTARTING = f"сервіс входу перезапускається, {AGAIN}"
-SILENT = "збирач не відповідає, акаунт з'явиться, коли він запуститься"
-PHONE_WRONG = "номер не підійшов, введи його з кодом країни"
-CODE_WRONG = "код не підійшов"
-PASSWORD_WRONG = "пароль не підійшов"
-NOT_NOW = "зараз цей крок недоступний"
-BUSY = "попередній крок ще виконується, зачекай"
-SLOW = "Telegram ще не відповів, зачекай: вводити ще раз не треба"
-NOT_DIGITS = "код для цього номера приходить на пошту або словами, тут його не ввести: увійди за QR-кодом"
-NO_LINK = "немає зв'язку з Telegram, спробуй ще раз"
-NO_API = "на сервері не задано TG_API_ID і TG_API_HASH"
-NO_KEY = "на сервері немає відкритого ключа, вхід неможливий"
-NO_DB = "база недоступна, спробуй за хвилину"
-NOT_SAVED = "не вдалося зберегти вхід, спробуй ще раз"
-UNSURE = "невідомо, чи збережено вхід: перевір за хвилину, чи з'явився акаунт"
+FAILED = tr("the sign-in failed, try again", "вхід не вдався, спробуй ще раз")
+AGAIN = tr("start the sign-in again", "почни вхід знову")
+CANCELLED = tr("the sign-in is cancelled", "вхід скасовано")
+TIMED_OUT = tr(f"the time to sign in is up, {AGAIN}", f"час на вхід вийшов, {AGAIN}")
+ABANDONED = tr(f"the sign-in page did not answer, {AGAIN}", f"сторінка входу не відповіла, {AGAIN}")
+RESTARTING = tr(f"the sign-in service is restarting, {AGAIN}", f"сервіс входу перезапускається, {AGAIN}")
+SILENT = tr("the collector does not answer, the account will appear once it starts", "збирач не відповідає, акаунт з'явиться, коли він запуститься")
+PHONE_WRONG = tr("this number did not work, enter it with the country code", "номер не підійшов, введи його з кодом країни")
+CODE_WRONG = tr("this code did not work", "код не підійшов")
+PASSWORD_WRONG = tr("this password did not work", "пароль не підійшов")
+NOT_NOW = tr("this step is not available now", "зараз цей крок недоступний")
+BUSY = tr("the previous step is still under way, wait", "попередній крок ще виконується, зачекай")
+SLOW = tr("Telegram has not answered yet, wait: there is no need to enter it again", "Telegram ще не відповів, зачекай: вводити ще раз не треба")
+NOT_DIGITS = tr("the code for this number comes by e-mail or in words and cannot be entered here: sign in by the QR code",
+                "код для цього номера приходить на пошту або словами, тут його не ввести: увійди за QR-кодом")
+NO_LINK = tr("there is no connection to Telegram, try again", "немає зв'язку з Telegram, спробуй ще раз")
+NO_API = tr("TG_API_ID and TG_API_HASH are not set on the server", "на сервері не задано TG_API_ID і TG_API_HASH")
+NO_KEY = tr("there is no public key on the server, nobody can sign in", "на сервері немає відкритого ключа, вхід неможливий")
+NO_DB = tr("the database is not available, try again in a minute", "база недоступна, спробуй за хвилину")
+NOT_SAVED = tr("the sign-in could not be saved, try again", "не вдалося зберегти вхід, спробуй ще раз")
+UNSURE = tr("it is not known whether the sign-in was saved: check in a minute whether the account has appeared",
+            "невідомо, чи збережено вхід: перевір за хвилину, чи з'явився акаунт")
 REASONS = (
-    (errors.PhoneCodeExpiredError, f"код застарів, {AGAIN}"),
+    (errors.PhoneCodeExpiredError, tr(f"the code is out of date, {AGAIN}", f"код застарів, {AGAIN}")),
     ((errors.PhoneNumberBannedError, errors.UserDeactivatedError, errors.UserDeactivatedBanError),
-     "Telegram заблокував цей акаунт"),
-    (errors.PhoneNumberUnoccupiedError, "з цим номером немає акаунта Telegram"),
-    ((errors.PhoneNumberFloodError, errors.PhonePasswordFloodError), "забагато спроб входу, спробуй пізніше"),
-    ((errors.ApiIdInvalidError, errors.ApiIdPublishedFloodError), "Telegram не приймає TG_API_ID і TG_API_HASH"),
+     tr("Telegram has blocked this account", "Telegram заблокував цей акаунт")),
+    (errors.PhoneNumberUnoccupiedError, tr("there is no Telegram account with this number", "з цим номером немає акаунта Telegram")),
+    ((errors.PhoneNumberFloodError, errors.PhonePasswordFloodError), tr("too many attempts to sign in, try later", "забагато спроб входу, спробуй пізніше")),
+    ((errors.ApiIdInvalidError, errors.ApiIdPublishedFloodError),
+     tr("Telegram does not accept TG_API_ID and TG_API_HASH", "Telegram не приймає TG_API_ID і TG_API_HASH")),
     (OSError, NO_LINK),   # ConnectionError and TimeoutError too
 )
 # a code by e-mail goes in another field of SignInRequest, which Telethon does not fill; the rest are not digits
@@ -101,7 +105,8 @@ def reason(e: Exception) -> str:
         return str(e)
     if isinstance(e, errors.FloodError) and getattr(e, "seconds", 0):
         minutes = math.ceil(e.seconds / 60)
-        return "Telegram просить зачекати " + (f"{minutes} хв" if minutes <= 120 else f"{math.ceil(minutes / 60)} год")
+        wait = tr(f"{minutes} min", f"{minutes} хв") if minutes <= 120 else tr(f"{math.ceil(minutes / 60)} h", f"{math.ceil(minutes / 60)} год")
+        return tr(f"Telegram asks to wait {wait}", f"Telegram просить зачекати {wait}")
     return next((text for types, text in REASONS if isinstance(e, types)), FAILED)
 
 
@@ -313,7 +318,7 @@ class Logins:
         except errors.PasswordHashInvalidError:
             login.tries += 1
             if login.tries >= self.limits.password_tries:
-                raise Failed(f"{PASSWORD_WRONG} {login.tries} разів, {AGAIN}") from None
+                raise Failed(tr(f"the password did not work {login.tries} times, {AGAIN}", f"пароль не підійшов {login.tries} разів, {AGAIN}")) from None
             login.error = PASSWORD_WRONG
         else:
             await self._save(login, user)
@@ -479,7 +484,7 @@ def build_app(client_factory, pool: asyncpg.Pool, public_key: Path, *, token: st
             raise
         except Exception as e:  # noqa: BLE001
             log.error("%s: %s", request.path, type(e).__name__)
-            return error(500, "помилка сервісу входу")
+            return error(500, tr("the sign-in service has failed", "помилка сервісу входу"))
 
     def with_body(handler):
         async def read(request):
@@ -487,22 +492,23 @@ def build_app(client_factory, pool: asyncpg.Pool, public_key: Path, *, token: st
                 body = json.loads(await request.read())
             except (ValueError, RecursionError):
                 body = None
-            return await handler(body) if isinstance(body, dict) else error(400, "очікую JSON")
+            return await handler(body) if isinstance(body, dict) else error(400, tr("JSON is expected", "очікую JSON"))
         return read
 
     def with_login(handler):
         async def find(body):
             login = logins.find(body.get("id"))
-            return await handler(login, body) if login else error(404, "такого входу немає")
+            return await handler(login, body) if login else error(404, tr("there is no such sign-in", "такого входу немає"))
         return with_body(find)
 
     async def start(body):
         user_id, account_id = body.get("user_id"), body.get("account_id")
         if not _id(user_id) or not (account_id is None or _id(account_id)):
-            return error(400, "user_id або account_id неправильний")
+            return error(400, tr("user_id or account_id is wrong", "user_id або account_id неправильний"))
         login = await logins.start(user_id, account_id)
         if login is None:
-            return error(409, f"уже триває інший вхід, почати новий можна буде не пізніше ніж за {logins.minutes_left()} хв")
+            return error(409, tr(f"another sign-in is under way, a new one can be started in {logins.minutes_left()} min at the latest",
+                                 f"уже триває інший вхід, почати новий можна буде не пізніше ніж за {logins.minutes_left()} хв"))
         return web.json_response({"id": login.id, **login.view()})
 
     async def state(login, _body):
@@ -512,7 +518,7 @@ def build_app(client_factory, pool: asyncpg.Pool, public_key: Path, *, token: st
         async def enter(login, body):
             value = body.get("value")
             if not isinstance(value, str) or not 0 < len(value) <= 256:
-                return error(400, "value: рядок до 256 символів")
+                return error(400, tr("value: a string of up to 256 characters", "value: рядок до 256 символів"))
             return web.json_response(await logins.step(login, name, value))
         return with_login(enter)
 

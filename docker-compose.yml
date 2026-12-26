@@ -18,7 +18,7 @@ x-hardening: &hardening
 
 # starting values of what the panel changes (reader/settings.py): the same for every service that uses them
 x-settings: &settings
-  AGENT_LANG: ${AGENT_LANG:-uk}         # en or uk: the tools of the agent and the messages of the bot
+  AGENT_LANG: ${AGENT_LANG:-uk}         # en or uk: the tools of the agent, the panel and the messages of the bot
   TZ_NAME: ${TZ_NAME:-Europe/Kyiv}
   READ_FOLDERS: ${READ_FOLDERS:-Робота}
   WORK_FOLDERS: ${WORK_FOLDERS:-}       # empty: all the folders being saved
@@ -81,6 +81,7 @@ services:
       CONNECTOR_DATABASE_URL: postgresql://connector_app:${CONNECTOR_DB_PASSWORD}@db:5432/reader
       CONNECTOR_TOKEN: ${CONNECTOR_TOKEN}
       CONNECTOR_BIND: 10.250.12.13
+      AGENT_LANG: ${AGENT_LANG:-uk}     # its errors are shown in the panel
       TG_API_ID: ${TG_API_ID:-}
       TG_API_HASH: ${TG_API_HASH:-}
     volumes:

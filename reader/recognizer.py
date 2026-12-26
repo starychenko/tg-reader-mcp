@@ -95,12 +95,13 @@ def refusal(status: int, body: bytes) -> Exception:
     """What a failed answer means. The body is never logged or shown: it can repeat a part of the key."""
     low = body[:4000].decode("utf-8", "replace").lower()
     if status == 402 or any(x in low for x in ("quota_exceeded", "insufficient_quota", "credit balance", "not_enough_credits")):
-        return Stop("закінчились кошти або безкоштовні кредити")
+        return Stop(tr("the money or the free credits have run out", "закінчились кошти або безкоштовні кредити"))
     if status in (401, 403):
-        return Stop("ключу бракує прав на розпізнавання" if "permission" in low else "ключ не підходить")
+        return Stop(tr("the key has no permission for recognition", "ключу бракує прав на розпізнавання") if "permission" in low else
+                    tr("the key is not accepted", "ключ не підходить"))
     if status == 429 or status >= 500:
         return Later(60)
-    return Refused(f"сервіс відмовив ({status})")
+    return Refused(tr(f"the service refused ({status})", f"сервіс відмовив ({status})"))
 
 
 async def hear(c: Config, http: httpx.AsyncClient, key: str, data: bytes, is_video: bool) -> Result:
@@ -120,7 +121,7 @@ async def hear(c: Config, http: httpx.AsyncClient, key: str, data: bytes, is_vid
     try:
         text = r.json()["text"]
     except (ValueError, KeyError, TypeError):
-        raise Refused("незрозуміла відповідь сервісу") from None
+        raise Refused(tr("the answer of the service is not clear", "незрозуміла відповідь сервісу")) from None
     billed = max(seconds, 10) if provider == "groq" else seconds   # Groq bills at least 10 seconds
     return Result(str(text).strip(), billed / 3600 * settings.STT[c.stt_model][1])
 
@@ -248,7 +249,7 @@ class Queue:
         provider = self.provider(c)
         key = await self.pool.fetchval("SELECT value FROM secrets WHERE name = $1", provider)
         if not key:
-            self.note = f"немає ключа {settings.PROVIDERS[provider]}"
+            self.note = tr(f"there is no key of {settings.PROVIDERS[provider]}", f"немає ключа {settings.PROVIDERS[provider]}")
             return 30
         asks = key, self.model(c), c.stt_lang
         if self.asks and self.asks != asks:   # what was refused or not answered before may be taken now
@@ -259,10 +260,10 @@ class Queue:
             self.note = self.stopped[1]
             return 30
         if await self.over_limit(c):
-            self.note = "місячний ліміт вичерпано"
+            self.note = tr("the limit of the month is used up", "місячний ліміт вичерпано")
             return 60
         if not self.media_dir.is_dir():   # a missing file is recorded as an error; a missing folder is waited for
-            self.note = "немає теки з файлами"
+            self.note = tr("there is no folder with the files", "немає теки з файлами")
             return 30
         away = self.service == "away"
         self.note = self.stopped[1] if away else ""
@@ -283,16 +284,18 @@ class Queue:
         except Later as e:
             ref = (r["chat_id"], r["msg_id"])
             self.again = (ref, self.again[1] + 1 if self.again[0] == ref else 1)
-            self.note = "сервіс не відповідає, пробую ще"
+            self.note = tr("the service does not answer, trying again", "сервіс не відповідає, пробую ще")
             if self.again[1] >= 5 or away:   # this very file may be the reason: let the others go first
                 self.again = ((), 0)
                 self.unanswered += 1
                 if self.unanswered > 1 or away:   # not the files then; nothing is wrong with the key: its state stays
-                    self.note = f"сервіс не відповідає, пробую не частіше ніж раз на {PAUSE_MIN} хв"
+                    self.note = tr(f"the service does not answer, trying no more than once in {PAUSE_MIN} min",
+                                   f"сервіс не відповідає, пробую не частіше ніж раз на {PAUSE_MIN} хв")
                     # before anything is written: the database may be away too
                     self.service, self.stopped = "away", (key, self.note, now + PAUSE_MIN * 60)
                     log.warning("%s: stopped, the service does not answer", self.kind)
-                await self.record(c, r, "error", "", "сервіс не відповів на цей файл", 0, 0, self.service == "works")
+                await self.record(c, r, "error", "", tr("the service did not answer to this file", "сервіс не відповів на цей файл"),
+                                  0, 0, self.service == "works")
             return e.seconds
         if answered:   # the key works, whichever queue it had stopped; no write when that is known
             self.stopped, self.service, self.refused, self.unanswered = None, "works", 0, 0
@@ -308,12 +311,12 @@ class Queue:
         status, text, error, refused = "done", "", None, False
         try:
             if root not in path.parents or not path.is_file():
-                raise Bad("файлу немає на диску")
+                raise Bad(tr("the file is not on the disk", "файлу немає на диску"))
             data = await asyncio.to_thread(path.read_bytes)
             if self.kind == "voice":
                 seconds = duration(data)
                 if not seconds:
-                    raise Bad("не схоже на голосове")
+                    raise Bad(tr("it does not look like a voice message", "не схоже на голосове"))
                 res = await hear(c, self.http, key, data, r["media_kind"] == "round")
             else:
                 res = await look(c, key, data)
@@ -326,7 +329,7 @@ class Queue:
         self.refused += refused
         if refused and (self.refused >= 5 or self.service == "away"):
             self.service = "away"
-            raise Stop(f"сервіс відхиляє всі файли: {error}")
+            raise Stop(tr(f"the service rejects every file: {error}", f"сервіс відхиляє всі файли: {error}"))
         return status != "error"
 
     async def record(self, c: Config, r, status: str, text: str, error: str | None, seconds: float, usd: float,
