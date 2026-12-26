@@ -6,7 +6,5 @@ export const LEFT: ReadonlySet<string> = new Set<string>([
 
   "people", "decisions",
 
-  "settings", "agent",
-
-  "signin", "accounts", "shell",
+  "settings",
 ])

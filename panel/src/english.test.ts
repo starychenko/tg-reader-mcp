@@ -9,9 +9,16 @@ import { LoadError } from "./components/load-error"
 import { LongText } from "./components/long-text"
 import { RefreshButton } from "./components/refresh-button"
 import { SearchInput } from "./components/search-input"
+import { NoAccount } from "./features/accounts/no-account"
+import { undoQuestion } from "./features/agent/journal-section"
 import { usageLines } from "./features/settings/draft"
 import { withLevel } from "./features/settings/level"
 import { PAGES, titleOf, type Page } from "./features/shell/use-page"
+import { connectedText, Done } from "./features/signin/done"
+import { Progress } from "./features/signin/progress"
+import type { Outcome } from "./features/signin/sign-in"
+import { CodeStep, IntroStep, PasswordStep, PhoneStep, QrStep, SavingStep } from "./features/signin/steps"
+import { closedWhileSaving } from "./features/signin/use-sign-in"
 import { api, type Account, type AgentRequest, type AgentWork, type Chat, type Decision, type Person, type Settings, type Status } from "./lib/api"
 import { failedAway } from "./lib/failed"
 import { calendarDay, count, day, messages, moment, showTimesOf, size } from "./lib/format"
@@ -142,6 +149,38 @@ it("has nothing Ukrainian in what the pages share", () => {
   expect(ukrainian(shared)).toEqual([])
   for (const text of ["Try again", "Refresh", "Show in full", "Clear the search"]) expect(shared).toContain(text)
   expect(titleOf("chats")).toMatch(/ - Unofficial Telegram MCP$/)
+})
+
+it("has nothing Ukrainian on the way to a new account", () => {
+  const account = { ...ACCOUNTS[0]!, messages: 0 }
+  const outcomes: Outcome[] = [
+    { kind: "fresh", account }, { kind: "fresh", account: { ...account, wasListed: true } }, { kind: "fresh", account: ACCOUNTS[0]! }, { kind: "again" }, { kind: "known" }, { kind: "unread" },
+  ]
+  const html = [
+    ...[[], ACCOUNTS].map((list) => createElement(NoAccount, { list, onConnect: vi.fn() })), createElement(Progress, { step: "done" }), createElement(IntroStep),
+    ...["", "data:image/png;base64,"].map((qr) => createElement(QrStep, { qr })), createElement(PhoneStep, { invalid: false }), createElement(CodeStep, { invalid: false }),
+    createElement(PasswordStep, { hint: "the cat", invalid: false }), createElement(SavingStep), ...outcomes.map((outcome) => createElement(Done, { outcome })),
+  ].map((part) => renderToStaticMarkup(part)).join("")
+  expect(ukrainian(html)).toEqual([])
+  expect(html.replace(/<[^>]+>/g, "")).toContain("The account is protected by a two-step verification password. Hint: the cat")
+
+  expect(connectedText(ACCOUNTS[0]!)).toBe("Account connected again")
+  expect(connectedText(account)).toBe("Account connected. No chat is saved yet: turn on the ones you need on the Chats page")
+  vi.useFakeTimers()
+  const said = vi.spyOn(toast, "info")
+  for (const of of [account, null]) closedWhileSaving(new QueryClient(), of)
+  vi.useRealTimers()
+  expect(said.mock.calls.map(([text]) => String(text).split(",")[0])).toEqual(["The sign-in is still being completed", "If the sign-in has gone through"])
+})
+
+it("asks before a change is undone, in the words of the server", () => {
+  expect(undoQuestion({ text: "this will delete a part of what is saved: Files", deletes: true })).toEqual({
+    title: "Delete a part of what is saved?", text: "If you undo this change, this will delete a part of what is saved: Files. It will be gone for good.",
+    yes: "Undo the change and delete", no: "Leave as is",
+  })
+  expect(undoQuestion({ text: 'agents will see the chat again: "Team"', deletes: false })).toEqual({
+    title: "Undo this change?", text: 'After that: agents will see the chat again: "Team".', yes: "Undo the change", no: "Leave as is",
+  })
 })
 
 it("writes numbers and dates as the English do, the month as a word", () => {
