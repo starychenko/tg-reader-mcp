@@ -460,7 +460,7 @@ async def owners_yes() -> None:
         assert "tg-reader-mcp writes" in await p.tool("note_to_self", text="milk")
         await permits.set_level(pool, "send")   # of a client that has started already: read again at every act
         names = {t["name"] for t in (await p.ask("tools/list"))["tools"]}
-        assert M.WRITING.keys() <= names and len(names) == 36
+        assert M.WRITING.keys() <= names and len(names) == 38
         r = await p.tool("note_to_self", text="milk")
         change = int(re.search(r"#(\d+)", r)[1])
         assert "milk" in await p.tool("read_live", chat=str(ME)) and "Undone" in await p.tool("undo_change", change_id=change)

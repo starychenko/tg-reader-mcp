@@ -19,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import urlsplit, urlunsplit
+from zoneinfo import ZoneInfo
 
 OWNER = os.environ["DATABASE_URL"]
 MEDIA_ROOT = Path(tempfile.mkdtemp(prefix="tgr-media-"))
@@ -269,7 +270,7 @@ async def namesakes(pool) -> None:
 async def tools_named(_pool) -> None:
     """What a client shows its user in place of send_message."""
     called = [t.annotations.title for t in await MCPServer.list_tools(M.mcp)]   # those too that are seen only once the owner lets agents write
-    assert len(set(called)) == len(called) == 36 and all(3 <= len(x) <= 40 and re.search("[а-яіїєґ]", x) for x in called), called
+    assert len(set(called)) == len(called) == 38 and all(3 <= len(x) <= 40 and re.search("[а-яіїєґ]", x) for x in called), called
     assert M.mcp.title == "Неофіційний Telegram MCP", M.mcp.title
 
 
@@ -1064,7 +1065,7 @@ async def forgotten(pool) -> None:
     await pool.execute("DELETE FROM chat_rules")
 
 
-WRITING = {"note_to_self", "save_draft", "organize_chat", "forward_message", "send_message", "change_message", "mark_read"}
+WRITING = {"note_to_self", "save_draft", "organize_chat", "forward_message", "send_message", "change_message", "scheduled_messages", "change_scheduled", "mark_read"}
 
 
 async def writing(pool) -> None:
@@ -1233,6 +1234,86 @@ async def writing(pool) -> None:
     await asyncio.gather(*M._LOG_TASKS)
     log = "\n".join(str(tuple(r)) for r in await pool.fetch("SELECT tool, args, head, tail, error FROM tool_calls"))
     assert "send_message" in log and not [w for w in ("кав", "Доброго", "Післязавтра", "Поставка", "таємниця") if w in log] and '"message": "(8)"' in log, log
+    for t in ("requests", "audit", "owner_settings", "direct_chats", "closed_chats"):
+        await pool.execute(f"DELETE FROM {t}")
+
+
+async def scheduled(pool) -> None:
+    """A message for later: its time is that of the owner's clock, its number is of a kind of its own, and an agent changes at once only what it
+    has scheduled itself."""
+    for t in ("requests", "audit", "tool_calls"):
+        await pool.execute(f"DELETE FROM {t}")
+    there = datetime.now(timezone.utc).astimezone(ZoneInfo("Europe/Kyiv")).replace(second=0, microsecond=0, hour=10, minute=0) + timedelta(days=2)
+    given, iso = f"{there:%Y-%m-%d %H:%M}", there.isoformat()
+    m = {"chat_id": CHAT, "chat": "Команда", "sender": "Власник", "sender_id": 111, "out": True, "text": "Доброго\nдня", "media": None}
+    asked, queue = [], [{**m, "msg_id": 12, "date": iso, "own": True}, {**m, "msg_id": 5, "date": permits.ONLINE.isoformat(), "text": "моє " + "х" * 1500, "own": False}]
+
+    async def telegram(path, payload, binary=False):
+        asked.append((path, payload))
+        if path == "/scheduled":
+            return {"messages": [x | ({"said": f's{x["msg_id"]}: "Доброго дня"', "mark": f"m{x['msg_id']}"} if payload.get("quote") else {}) for x in queue]}
+        return {"text": "зроблено", "change": 41}
+
+    async def request() -> tuple:
+        [r] = await pool.fetch("SELECT * FROM requests")
+        await pool.execute("DELETE FROM requests")
+        return r["kind"], json.loads(r["payload"]), confirm.text(r)
+    named = {"chat_id": CHAT, "title": "Команда", "which": "", "account": ""}
+    with patch.object(M, "internal", telegram):
+        for call in (M.scheduled_messages(CHAT), M.change_scheduled(CHAT, "s12", "cancel")):
+            assert "вимкнено" in await failure(call) and not asked
+        await permits.set_level(pool, "send")
+        r = await M.send_message(CHAT, "Доброго дня", at=given)
+        assert await request() == ("send", {**named, "text": "Доброго дня", "at": iso}, f'Написати в "Команда" {there:%d.%m.%Y} 10:00 (Europe/Kyiv)\n\nДоброго дня') and "Ще не зроблено" in r, r
+        # the owner's clock: an hour that is not there, one that comes twice, and only what lies ahead
+        for at, now, said in (("2027-03-28 03:30", "2027-03-01T00:00+00:00", "переводять"), ("2027-10-31 03:30", "2027-10-01T00:00+00:00", "2027-10-31T03:30:00+03:00"),
+                              ("2027-03-01 10:00", "2027-03-01T07:59:30+00:00", "від хвилини"), ("2027-03-01 09:00", "2027-03-01T07:59:30+00:00", "від хвилини"),
+                              ("2027-03-01 10:01", "2027-03-01T07:59:30+00:00", "2027-03-01T10:01:00+02:00"), ("2028-02-29 10:01", "2027-03-01T08:00:00+00:00", "365"),
+                              ("завтра о 10", "2027-03-01T08:00:00+00:00", "РРРР-ММ-ДД"), ("2027-03-02T10:00", "2027-03-01T08:00:00+00:00", "Europe/Kyiv")):
+            with patch.object(permits, "datetime", type("At", (datetime,), {"now": classmethod(lambda cls, tz=None, now=now: datetime.fromisoformat(now))})):
+                try:
+                    got = permits.when(at)
+                except ValueError as e:
+                    got = str(e)
+            assert said in got, (at, got)
+        assert "РРРР-ММ-ДД" in await failure(M.send_message(CHAT, "Доброго дня", at="завтра")) and not asked
+        # his own is shown too, and none of the numbers is one of a message
+        r = await M.scheduled_messages(CHAT)
+        assert f"\n[s12] {M.local(iso)} | Я: Доброго ⏎ дня\n" in r and "\n[s5] коли адресат буде в мережі | Я: моє ххх" in r and "get_message" not in r and "2038" not in r, r
+        assert asked == [("/scheduled", {"chat": CHAT})]
+        for n in (12, "12", "s", "s12; s5", "-100/12"):
+            assert "s12" in await failure(M.change_scheduled(CHAT, n, "cancel")), n
+        for more in ({"action": "edit"}, {"action": "edit", "text": " "}, {"action": "cancel", "text": "так"}, {"action": "cancel", "at": given}, {"action": "send"}, {"action": "edit", "at": "2020-01-01 10:00"}):
+            assert await failure(M.change_scheduled(CHAT, "s12", **more)), more
+        assert len(asked) == 1 and "надіслано, скасовано" in await failure(M.change_scheduled(CHAT, "s6", "cancel")), asked
+        later = {**named, "later": 12, "said": 's12: "Доброго дня"', "mark": "m12"}
+        for more, kind, payload, words in (
+                ({"action": "cancel"}, "delete", {}, 'Скасувати в "Команда" відкладене повідомлення s12: "Доброго дня"'),
+                ({"action": "edit", "at": given}, "edit", {"at": iso}, f'Змінити в "Команда" відкладене повідомлення s12: "Доброго дня"\nНовий час: {there:%d.%m.%Y} 10:00 (Europe/Kyiv)'),
+                ({"action": "edit", "text": "**так**", "markdown": True, "at": given}, "edit", {"text": "**так**", "markdown": True, "at": iso},
+                 f'Змінити в "Команда" відкладене повідомлення s12: "Доброго дня"\nНовий час: {there:%d.%m.%Y} 10:00 (Europe/Kyiv)\n\nНовий текст (з форматуванням):\n**так**')):
+            await M.change_scheduled(CHAT, "s12", **more)
+            assert await request() == (kind, later | payload, words), more
+        # where he lets agents write at once
+        await permits.allow(pool, CHAT, "", True)
+        for call, body in ((lambda: M.send_message(CHAT, "так", at=given), {"action": "send", "text": "так", "at": iso, "reply_to": None, "topic": None}),
+                           (lambda: M.change_scheduled(CHAT, "s12", "cancel"), {"action": "cancel", "later": 12}),
+                           (lambda: M.change_scheduled(CHAT, " s12 ", "edit", text="так", at=given), {"action": "edit", "later": 12, "text": "так", "at": iso})):
+            asked.clear()
+            r = await call()
+            assert [x for x in asked if x[0] == "/act"] == [("/act", {"chat": CHAT, **body})] and "зроблено" in r and not await pool.fetchval("SELECT count(*) FROM requests"), asked
+        await M.change_scheduled(CHAT, "s5", "cancel")
+        assert (await request())[1]["later"] == 5, "not scheduled by an agent"
+        queue.clear()
+        assert "Нічого не відкладено" in await M.scheduled_messages(CHAT)
+    # an agent closes the chat at the owner's word: how many are still to go from there, he reads in the journal
+    for n, at in ((12, iso), (13, "2026-01-01T10:00:00+00:00")):   # the second has gone
+        await journal.write(pool, "Telegram, ...", "telegram", json.dumps({"chat": CHAT, "msg": n, "what": "scheduled"}), None, {"said": "", "at": at}, account_id=1, chat_id=CHAT, by_collector=True)
+    r = await M.close_chat(CHAT)
+    assert "ще не надіслано: 1." in r and "ще не надіслано: 1" in await pool.fetchval("SELECT text FROM audit WHERE kind = 'close'"), r
+    await asyncio.gather(*M._LOG_TASKS)
+    log = "\n".join(str(tuple(r)) for r in await pool.fetch("SELECT tool, args, head, tail, error FROM tool_calls"))
+    assert "change_scheduled" in log and "s12" in log and not [w for w in ("Доброго", "**так**", "моє") if w in log], log
     for t in ("requests", "audit", "owner_settings", "direct_chats", "closed_chats"):
         await pool.execute(f"DELETE FROM {t}")
 
@@ -1627,12 +1708,12 @@ async def chosen_chats(pool) -> None:
     named = {(tool, "chat") for tool in (
         "read_saved", "search_saved", "waiting_for_me", "get_message", "get_attachment", "search_files", "read_live", "search_live", "read_unread",
         "save_chat", "exclude_chat", "reset_chat", "delete_saved", "close_chat", "remember_decision", "save_draft", "organize_chat", "send_message",
-        "change_message", "forward_message", "mark_read")} | {("forward_message", "to_chat"), ("search_saved", "older_than"), ("search_files", "older_than")}
+        "change_message", "scheduled_messages", "change_scheduled", "forward_message", "mark_read")} | {("forward_message", "to_chat"), ("search_saved", "older_than"), ("search_files", "older_than")}
     there = {(tool, p) for tool, params in M.PARAMS.items() for p in params if "chat" in p and p != "chats" or p == "older_than"}
     assert there == named, there ^ named
     needed = {"get_message": {"msg_id": 1}, "get_attachment": {"msg_id": 1}, "remember_decision": {"text": "x", "topic": "t", "msg_id": 1},
               "save_draft": {"text": "x"}, "organize_chat": {"action": "archive"}, "send_message": {"text": "x"},
-              "change_message": {"msg_id": 1, "action": "delete"}, "forward_message": {"msg_id": 1}, "search_live": {"query": word}}
+              "change_message": {"msg_id": 1, "action": "delete"}, "change_scheduled": {"scheduled_id": "s1", "action": "cancel"}, "forward_message": {"msg_id": 1}, "search_live": {"query": word}}
 
     async def refused(*accounts) -> None:
         """Called by every name a chat may have, and by one of the same sort that no chat has: the answers are the same."""
@@ -2331,7 +2412,7 @@ async def ten_accounts(pool) -> None:
 
 
 CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, album, waiting,
-          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
+          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
 
