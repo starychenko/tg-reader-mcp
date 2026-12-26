@@ -1,5 +1,5 @@
 name: publish
-# a release puts the version on PyPI, after the owner has approved the environment "pypi" (docs/uk/operations.md, "Випуск")
+# a release puts the version on PyPI, after the owner has approved the environment "pypi" (docs/operations.md, "Releasing")
 on:
   release:
     types: [published]
