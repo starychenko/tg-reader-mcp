@@ -33,6 +33,15 @@ PICTURES = ("jpeg", "png")
 STILL = (b"heic", b"heix", b"mif1", b"msf1", b"avif")   # photos in the wrapping of a video: of an unknown type, as their names are
 CONTROL = re.compile("[\x00-\x08\x0e-\x1a\x1c-\x1f]")   # not in a text. Without \x1b: logs are coloured with it
 TYPES = MimeTypes()   # the table of Python alone: that of the system is another one on every computer
+for mime, exts in {   # and what only a new Python knows, or none: the type is not to depend on it
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx", "application/vnd.ms-word.document.macroEnabled.12": "docm",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "xlsx", "application/vnd.ms-excel.sheet.macroEnabled.12": "xlsm",
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation": "pptx", "application/vnd.ms-powerpoint.presentation.macroEnabled.12": "pptm",
+        "application/vnd.oasis.opendocument.text": "odt", "application/vnd.oasis.opendocument.spreadsheet": "ods", "application/vnd.oasis.opendocument.presentation": "odp",
+        "application/epub+zip": "epub", "application/rtf": "rtf", "application/vnd.rar": "rar", "application/x-7z-compressed": "7z", "application/yaml": "yaml yml",
+        "image/webp": "webp", "audio/ogg": "ogg oga", "audio/mp4": "m4a", "video/x-m4v": "m4v"}.items():
+    for ext in exts.split():
+        TYPES.add_type(mime, f".{ext}")
 one = asyncio.Lock()  # what is held is counted by one call at a time
 
 

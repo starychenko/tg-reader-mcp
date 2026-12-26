@@ -1420,7 +1420,11 @@ async def files_sent(pool) -> None:
         for name in ("звіт.xlsx", "звіт.DOCX", "a.pdf", "a.png"):
             assert ".csv" in await failure(M.send_message(CHAT, file=M.File(name=name, text=csv))), name
         payload, text = await request()
-        assert (payload["text"], payload["head"]) == ("", "") and text == 'Написати в "Команда"\nФайл: "звіт.xlsx", 1 КБ, application/octet-stream\nУвага, за вмістом це PDF', text
+        assert (payload["text"], payload["head"]) == ("", "") and text == ('Написати в "Команда"\nФайл: "звіт.xlsx", 1 КБ, '
+                                                                          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet\nУвага, за вмістом це PDF'), text
+        for name, mime in (("a.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"), ("A.XLSM", "application/vnd.ms-excel.sheet.macroEnabled.12"),
+                           ("a.m4a", "audio/mp4"), ("a.webp", "image/webp"), ("a.tar.gz", "application/octet-stream"), ("a.unknown", "application/octet-stream"), ("a", "application/octet-stream")):
+            assert outgoing.about(name, {"looks": ""}, False)["mime"] == mime, name   # in every version of Python
         for name, brand in (("a.heic", b"heic"), ("a.mp4", b"isom")):   # a photo of a phone and a video begin alike
             await M.send_message(CHAT, file=M.File(name=name, base64=base64.b64encode(bytes(4) + b"ftyp" + brand + bytes(9)).decode()))
             assert "Увага" not in (await request())[1], name
