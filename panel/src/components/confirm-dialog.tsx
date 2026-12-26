@@ -45,7 +45,8 @@ export function ConfirmDialog({ question, open, onYes, onClose, onCloseAutoFocus
 }) {
   return (
     <AlertDialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
-      <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
+      {/* a long question on a low screen: it is scrolled, with its title and its buttons */}
+      <AlertDialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto" onCloseAutoFocus={onCloseAutoFocus}>
         {/* fading out, it still takes presses: a double click is one yes */}
         <Body question={question} onYes={(tick) => { if (open) onYes(tick) }} />
       </AlertDialogContent>
