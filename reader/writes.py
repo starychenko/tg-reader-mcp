@@ -240,9 +240,8 @@ def _wording(text: str, entities) -> str:
 
 def _waiting(m) -> dict:
     """A scheduled message as a state."""
-    return {"said": _wording(m.message or "", m.entities), "at": m.date.isoformat(), "raw": {
-        "text": m.message or "", "entities": [_kept(e) for e in m.entities or ()], "page": isinstance(m.media, MessageMediaWebPage),
-        "above": bool(m.invert_media), "repeat": m.schedule_repeat_period}}
+    return {"said": _wording(m.message or "", m.entities), "at": m.date.isoformat(), "file": media_id(m), "repeat": m.schedule_repeat_period, "raw": {
+        "text": m.message or "", "entities": [_kept(e) for e in m.entities or ()], "page": isinstance(m.media, MessageMediaWebPage), "above": bool(m.invert_media)}}
 
 
 def _anew(p: dict, now: dict) -> dict:
@@ -668,7 +667,7 @@ class Writer:
         raw, at = to["raw"], permits.still(to["at"])
         entities = [e for kept in raw["entities"] if (e := _thing(kept))]
         await self.write(messages.EditMessageRequest(peer, ref["msg"], no_webpage=None if raw["page"] else True, invert_media=raw["above"] or None, message=raw["text"],
-                                                     entities=await self._sent_so(entities), schedule_date=at, schedule_repeat_period=raw["repeat"]), "send")
+                                                     entities=await self._sent_so(entities), schedule_date=at, schedule_repeat_period=to["repeat"]), "send")
 
     async def _is_reaction(self, ref: dict, peer) -> dict:
         r = (await self._message(peer, ref["msg"])).reactions
@@ -731,7 +730,7 @@ class Writer:
     async def record(self, ref: dict, was, became, text: str, owner: bool = False, about: int | None = None) -> int:
         """about: the chat it tells of, when that is not where the thing is."""
         if ref["what"] == "scheduled" and became:   # its words are kept only where they are needed to be put back
-            became = {k: became[k] for k in ("said", "at")}
+            became = {k: v for k, v in became.items() if k != "raw"}
         return await journal.write(self.pool, f"Telegram, {await self.title(ref['chat'])}: {text}", "telegram", json.dumps(ref, ensure_ascii=False, sort_keys=True),
                                    was, became, account_id=self.account_id, chat_id=about or ref["chat"], owner=owner, by_collector=True)
 
@@ -885,6 +884,18 @@ class Writer:
         return await self.pool.fetchval(f"SELECT max(id) FROM audit WHERE account_id = $1 AND {ahead.ENTRY} AND ref = $2 AND was = 'null'",
                                         self.account_id, json.dumps(ref, sort_keys=True)) or 0
 
+    async def _still_that(self, change_id: int, ref: dict, now: dict) -> None:
+        """What the owner cancels he may have changed himself since, its words or its time. Both, or a time that has passed: that is
+        another message, which has got the number of one that is sent."""
+        left = json.loads(await self.pool.fetchval(f"SELECT became FROM audit WHERE account_id = $1 AND {ahead.ENTRY} AND ref = $2 ORDER BY id DESC LIMIT 1",
+                                                   self.account_id, json.dumps(ref, sort_keys=True)))
+        if _same(now, left):
+            return
+        if datetime.fromisoformat(left["at"]) <= datetime.now(timezone.utc):
+            raise ValueError(f"#{change_id}: {GONE}")
+        if now["at"] != left["at"] and (now["said"], now["file"]) != (left["said"], left.get("file")):
+            raise ValueError(journal.changed_since(change_id))
+
     async def _new(self, peer, request, random_id: int, chat: int, same, text: str, *, said: str, needed: str = "self", owner: bool = False,
                    since: datetime | None = None, about: int | None = None, quote: str = "") -> dict:
         """same: whether a message is the one this request makes; since: it cannot be older; said: its words; quote: _quoted()."""
@@ -1019,7 +1030,8 @@ class Writer:
         # and not "so already": it may have been sent, and its number given to another one
         if ref["what"] == "scheduled" and (now is None or change_id < await self._entry(ref)):
             raise ValueError(f"#{change_id}: {GONE}")
-        if ref["what"] == "scheduled" and was is None and owner:   # he takes it back whatever it says by now
+        if ref["what"] == "scheduled" and was is None and owner:
+            await self._still_that(change_id, ref, now)
             became = now
         if ref["what"] == "message" and now and (owner or "said" not in became):   # the owner knows what he has written in it since
             now, became = {"id": now["id"]}, {"id": became["id"]}

@@ -4596,6 +4596,59 @@ async def write_scheduled() -> None:
     await refused(w.act({**b, "at": day}), "сто")
 
 
+async def scheduled_touched() -> None:
+    """The owner has changed in Telegram what an agent has scheduled: an agent asks about it from then on, and he still cancels it. One of his
+    own that has got the number of it is left alone."""
+    tg, col, w = await written(OLENA)
+    await permits.allow(DB, OLENA, "", True)
+    day, two, pdf = hence(1440), hence(2880), await held(PDF, "ціни.pdf")
+
+    async def made() -> tuple:
+        tg.queue[OLENA] = []
+        change = (await w.act({"action": "send", "chat": OLENA, "text": "ціни", "at": day, **pdf}))["change"]
+        assert [own for _, own in await w.queue(peer(OLENA))] == [True]
+        return change, tg.queue[OLENA][0]
+
+    async def no_longer_own() -> None:
+        assert [own for _, own in await w.queue(peer(OLENA))] == [False]
+        for x in ({"action": "edit", "text": "ні"}, {"action": "cancel"}):
+            await refused(w.act({"chat": OLENA, "later": 5, **x}), "сам")
+    one = {"media": doc(9, "інше.pdf"), "schedule_repeat_period": 86400, "message": "нові ціни", "date": permits.still(two)}
+    for what, value in one.items():
+        change, m = await made()
+        setattr(m, what, value)
+        await no_longer_own()
+        await refused(w.act({"action": "undo", "change": change}), "ще раз")
+        assert await w.undo(change, owner=True) and not tg.queue[OLENA], what
+    # what he has confirmed leaves the rest of it as he has made it
+    change, m = await made()
+    m.schedule_repeat_period = 86400
+    n = await approved(tg, "edit", OLENA, later=5, text="інші ціни")
+    assert await w.answer() and (await ended(n))[0] == "done" and (m.message, m.schedule_repeat_period, m.file.name) == ("інші ціни", 86400, "ціни.pdf"), await ended(n)
+    # an entry that does not tell of the file nor of the repetition
+    change, m = await made()
+    await DB.execute("UPDATE audit SET became = $2 WHERE id = $1", change, json.dumps({k: v for k, v in json.loads((await journal_of(change))["became"]).items() if k in ("said", "at")}))
+    await no_longer_own()
+    # another one under the same number: ours was sent before its time, or in time and he cancels late
+    for other in ("message", "media"):
+        change, m = await made()
+        m.date = permits.still(two)
+        setattr(m, other, one[other])
+        await refused(w.undo(change, owner=True), "ще раз")
+        assert tg.queue[OLENA] == [m], other
+    change, m = await made()
+    [r] = await ahead.found(DB)
+    await ahead.settle(DB, [r], True, "panel")
+    await DB.execute("UPDATE audit SET became = replace(became, $2, $3) WHERE id = $1", change, day, hence(-1))   # its time came with no connection
+    await DB.execute("UPDATE requests SET decided_at = now() - interval '5 hours'")
+    assert await w.answer() and tg.queue[OLENA] == [m] and "надіслано або скасовано" in (await ended(await DB.fetchval("SELECT max(id) FROM requests")))[1]
+    # moved by an agent since: how it was left last is what counts
+    change, m = await made()
+    await w.act({"action": "edit", "chat": OLENA, "later": 5, "text": "інші ціни", "at": two})
+    await DB.execute("UPDATE audit SET became = replace(became, $2, $3) WHERE id = $1", change, day, hence(-1))
+    assert await w.undo(change, owner=True) and not tg.queue[OLENA]
+
+
 async def write_scheduled_confirmed() -> None:
     """Where the owner confirms: he is shown the message with its time, and it is looked at again before it is done."""
     tg, col, w = await written(OLENA, TEAM)
@@ -4793,7 +4846,7 @@ CHECKS = (which_chats, closed_chats, closed_group_grew, reading, quiet_chats, to
           new_chat_hiccup, asked_in_the_pause, list_refused, lost_login, account_process, foreign_session, login_gone, without_login, busy_start,
           whose_log, login_folder, live_reads, public_search, chosen_live, media_search, one_topic, unread_everywhere,
           write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_formatted, write_files, write_files_broken_off, write_files_at_once, files_held, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
-          write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_scheduled, write_scheduled_confirmed, scheduled_ahead, write_forgotten, write_asked)
+          write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_scheduled, scheduled_touched, write_scheduled_confirmed, scheduled_ahead, write_forgotten, write_asked)
 
 
 async def main() -> None:
