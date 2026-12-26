@@ -14,10 +14,10 @@ from .lang import tr
 
 log = logging.getLogger("reader.logins")
 
-BROKEN = "сесія пошкоджена, спробуй ще раз"
-OTHER_TELEGRAM = "увійшли іншим акаунтом Telegram"
-CONNECTED = "цей Telegram уже підключений як інший акаунт"
-OTHER_USER = "цей акаунт уже підключений іншим користувачем"
+BROKEN = tr("the session is damaged, try again", "сесія пошкоджена, спробуй ще раз")
+OTHER_TELEGRAM = tr("the sign-in was with another Telegram account", "увійшли іншим акаунтом Telegram")
+CONNECTED = tr("this Telegram is already connected as another account", "цей Telegram уже підключений як інший акаунт")
+OTHER_USER = tr("this account is already connected by another user", "цей акаунт уже підключений іншим користувачем")
 NEW_MEDIA_GB = 5     # the default (30) for every account may not fit on the disk; the owner raises it in the panel
 # a new account replaces views that a query of the agent or the backup may be reading. Less than deadlock_timeout (1 s), as in
 # schema.py: it is the account that waits for the next pass, never the reader that fails

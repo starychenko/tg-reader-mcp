@@ -2999,7 +2999,7 @@ async def get_settings(account: AccountArg = None) -> str:
     for s in settings.known().values():
         if common and s.key in settings.USER_KEYS:
             continue
-        out.append(f"{s.key} = {settings.written(s, getattr(c, s.key))} | {s.name} ({s.takes()})" + " *" * settings.guarded(s))
+        out.append(f"{s.key} = {settings.written(s, getattr(c, s.key))} | {s.label} ({s.takes()})" + " *" * settings.guarded(s))
     if common:
         out.append(tr("What is the same for all the accounts is in the first section.", "Спільне для всіх акаунтів - у першому розділі."))
     elif not cfg.lite:

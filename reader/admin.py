@@ -33,6 +33,7 @@ from . import accounts, chats as chat_actions, confirm, groups, journal, permits
 from .accounts import Account
 from .common import PANEL_NOTE, REGULAR_NOTE
 from .config import SERVICE_CHATS, Config, cfg
+from .lang import tr
 
 log = logging.getLogger("admin")
 
@@ -52,8 +53,8 @@ PACKED = ("text/", "application/json", "image/svg+xml")   # what gets smaller on
 LABEL = 40            # characters of the owner's own name for an account
 CONNECT_SEC = 60.0    # the connector answers a step within 20 s, ending a session it no longer needs takes longer
 AUDIT_SEC = 5.0       # the note about a sign-in that has already begun never holds back its answer for longer
-NO_CONNECTOR = "сервіс входу зараз не відповідає, спробуй за хвилину"
-BAD = "неправильний запит, онови сторінку"
+NO_CONNECTOR = tr("the sign-in service does not answer now, try again in a minute", "сервіс входу зараз не відповідає, спробуй за хвилину")
+BAD = tr("the request is wrong, reload the page", "неправильний запит, онови сторінку")
 CONNECT = {"start", "state", "phone", "code", "password", "cancel"}
 
 
@@ -85,7 +86,12 @@ def hint(c: Config, kind: str, saved: bool, days: int | None, rule: str | None, 
     return None
 
 
-HERE = "адмінка, "   # of the journal: a change made on this page
+HERE = tr("panel, ", "адмінка, ")   # of the journal: a change made on this page
+
+
+def of_chat(title: str, chat_id: int) -> str:
+    """What such an entry of the journal is about."""
+    return tr(f'chat "{title[:200] or chat_id}": ', f'чат "{title[:200] or chat_id}": ')
 
 
 async def audit(con, text: str) -> None:
@@ -95,8 +101,9 @@ async def audit(con, text: str) -> None:
 
 def losing(new: dict[str, tuple]) -> web.Response | None:
     """The next cleanup deletes for good: never by one click."""
-    less = [settings.SETTINGS[k].label for k, (was, v) in new.items() if settings.SETTINGS[k].shrink and v < was]
-    return web.json_response({"error": "це видалить частину збереженого: " + ", ".join(less), "sure": True, "deletes": True}, status=409) if less else None
+    less = ", ".join(settings.SETTINGS[k].label for k, (was, v) in new.items() if settings.SETTINGS[k].shrink and v < was)
+    return web.json_response({"error": tr(f"this will delete a part of what is saved: {less}", f"це видалить частину збереженого: {less}"),
+                              "sure": True, "deletes": True}, status=409) if less else None
 
 
 def shown(text: str) -> str:
@@ -128,16 +135,17 @@ async def rename(con: asyncpg.Connection, account_id: int, label: str) -> None:
                                user_id(), account_id)
         return {plain(x).lower() for r in rows for x in r}
     if label and label.lower() in await others():
-        raise Refused("так уже зветься інший акаунт")
+        raise Refused(tr("another account is called so already", "так уже зветься інший акаунт"))
     await con.execute("UPDATE core.accounts SET label = $2 WHERE id = $1", account_id, label)
     title = await con.fetchval("SELECT title FROM core.account_titles WHERE id = $1", account_id)
     if plain(title).lower() in await others():   # an empty label: the name in Telegram may be another one's label
-        raise Refused("назва збігається з іншим акаунтом")
+        raise Refused(tr("the name is the same as that of another account", "назва збігається з іншим акаунтом"))
 
 
 def load_pages(folder: Path) -> dict[str, tuple[bytes, str]]:
-    """Address -> content and type of every file the panel serves: nothing else can be asked for. Without a complete
-    build the panel does not start: an error in the log is better than a blank page."""
+    """Address -> content and type of every file the panel serves: nothing else can be asked for. All as they were built, but the page
+    itself is told our language (panel/src/lib/lang.ts). Without a complete build the panel does not start: an error in the log is
+    better than a blank page."""
     names = {"/": "index.html", "/theme.js": "theme.js", "/icon.svg": "icon.svg"}
     names |= {ASSETS + f.name: "assets/" + f.name for f in sorted(folder.glob("assets/*")) if f.is_file()}
     missing = [n for n in names.values() if not (folder / n).is_file()]
@@ -147,8 +155,11 @@ def load_pages(folder: Path) -> dict[str, tuple[bytes, str]]:
     if missing:
         raise SystemExit(f"the panel's pages are not built, missing in {folder}: {', '.join(missing)}. The image builds "
                          "them itself (Dockerfile); without it: npm run build in panel/ and WEB_DIR=panel/dist")
-    return {path: ((folder / n).read_bytes(), TYPES.get(Path(n).suffix, "application/octet-stream"))
-            for path, n in names.items()}
+
+    def content(n: str) -> bytes:
+        body = (folder / n).read_bytes()
+        return re.sub(rb'<html lang="\w+">', b'<html lang="%s">' % cfg.lang.encode(), body, count=1) if n == "index.html" else body
+    return {path: (content(n), TYPES.get(Path(n).suffix, "application/octet-stream")) for path, n in names.items()}
 
 
 def build_app(emails: set[str], origin: str, connector_url: str = "", connector_token: str = "") -> web.Application:
@@ -168,10 +179,10 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         else:
             a = next((a for a in accs if given == [str(a.id)]), None)
         if a is None:
-            raise web.HTTPNotFound(reason="такого акаунта немає або його вимкнено")
+            raise web.HTTPNotFound(reason=tr("there is no such account or it is turned off", "такого акаунта немає або його вимкнено"))
         request["db"], request["id"] = await pools.get(a), a.id
         request["cfg"] = await settings.values(request["db"])
-        request["account"] = f'акаунт "{plain(a.title)[:60]}", ' if len(accs) > 1 else ""   # for the audit
+        request["account"] = tr(f'account "{plain(a.title)[:60]}", ', f'акаунт "{plain(a.title)[:60]}", ') if len(accs) > 1 else ""   # for the audit
 
     def saved_folders(c: Config) -> set[str]:
         return {f.lower() for f in c.folders}
@@ -182,23 +193,25 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             return web.Response(text="ok")
         who = request.headers.getall("Remote-Email", [])
         if len(who) != 1 or who[0].strip().lower() not in emails:
-            res = web.json_response({"error": "немає доступу"}, status=403)
+            res = web.json_response({"error": tr("no access", "немає доступу")}, status=403)
         elif request.method not in ("GET", "HEAD") and (
                 request.content_type != "application/json" or request.headers.get("Origin", "").lower() != origin):
-            res = web.json_response({"error": "запит прийшов не зі сторінки адмінки"}, status=403)
+            res = web.json_response({"error": tr("the request did not come from a page of the panel", "запит прийшов не зі сторінки адмінки")}, status=403)
         else:
             try:
                 if request.path.startswith("/api/") and not request.path.startswith(("/api/accounts", "/api/connect/")):
                     await choose(request)
                 res = await handler(request)
             except web.HTTPException as e:
-                res = web.json_response({"error": "забагато тексту в одному запиті" if e.status == 413 else e.reason}, status=e.status)
+                why = tr("too much text in one request", "забагато тексту в одному запиті") if e.status == 413 else e.reason
+                res = web.json_response({"error": why}, status=e.status)
             except (asyncpg.PostgresError, asyncpg.InterfaceError, OSError, TimeoutError) as e:
                 log.warning("%s: %s at %s", request.path, type(e).__name__, where(e))
-                res = web.json_response({"error": "база зараз недоступна, спробуй за хвилину"}, status=503)
+                res = web.json_response({"error": tr("the database is not available now, try again in a minute",
+                                                     "база зараз недоступна, спробуй за хвилину")}, status=503)
             except Exception as e:  # noqa: BLE001 - the page takes an answer that is not JSON for a sign-in that has ended
                 log.error("%s: %s at %s", request.path, type(e).__name__, where(e))
-                res = web.json_response({"error": "збій панелі, спробуй ще раз"}, status=500)
+                res = web.json_response({"error": tr("the panel has failed, try again", "збій панелі, спробуй ще раз")}, status=500)
         res.headers.update(HEADERS)
         if res.status == 200 and request.path.startswith("/api/"):
             res.headers["X-Time-Zone"] = cfg.tz   # the dates on the page are of the same days as those counted here
@@ -230,8 +243,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         problems = json.loads(st["problems"]["value"]) if "problems" in st else []
         if "media:skipped" in st:   # reader/supervisor.py: they stay there until someone sorts them out by hand
             names = json.loads(st["media:skipped"]["value"])
-            problems.append("Старі файли не перенесено в теку акаунта, бо такі назви там уже є: "
-                            + ", ".join(names[:20]) + (f" і ще {len(names) - 20}" if len(names) > 20 else ""))
+            listed = ", ".join(names[:20]) + (tr(f" and {len(names) - 20} more", f" і ще {len(names) - 20}") if len(names) > 20 else "")
+            problems.append(tr(f"Old files were not moved to the folder of the account, because such names are there already: {listed}",
+                               f"Старі файли не перенесено в теку акаунта, бо такі назви там уже є: {listed}"))
         return web.json_response({
             "session": st["session"]["value"] if "session" in st else None, "session_at": at("session"),
             "heartbeat": at("heartbeat"), "backup": backup.isoformat() if backup else None,
@@ -278,7 +292,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             days = (r["days"] or 0) if r["saved"] else r["days30"]
             out.append({
                 "id": str(r["id"]), "kind": r["kind"],
-                "title": "Збережене" if r["id"] == me else shown(r["title"]) or r["username"] or str(r["id"]),
+                "title": tr("Saved Messages", "Збережене") if r["id"] == me else shown(r["title"]) or r["username"] or str(r["id"]),
                 "files": int(r["files"]), "purging": r["purging"] and r["n"] > 0,
                 "username": r["username"], "work": bool(fl & work), "in_folder": in_folder,
                 "saved": want, "closed": r["closed"], "gone": r["gone"], "direct": r["direct"] and not r["closed"], "own": r["id"] == me,
@@ -311,7 +325,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                                         UNION ALL SELECT chat_id, title, '{}', true FROM closed_chats) d
                LEFT JOIN chat_rules r ON r.chat_id = d.id WHERE d.id = $1 ORDER BY d.gone, d.title DESC LIMIT 1""", chat_id)
         if d is None:
-            raise web.HTTPNotFound(reason="такого чату вже немає, онови сторінку")
+            raise web.HTTPNotFound(reason=tr("there is no such chat any more, reload the page", "такого чату вже немає, онови сторінку"))
         return d
 
     async def switch(request: web.Request):
@@ -325,15 +339,17 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         pool = request["db"]
         d = await find(pool, chat_id)
         if d["closed"]:
-            return web.json_response({"error": "чат закрито для агента: спершу відкрий його"}, status=409)
+            return web.json_response({"error": tr("the chat is closed to the agent: open it first", "чат закрито для агента: спершу відкрий його")}, status=409)
         if save and d["gone"]:
-            return web.json_response({"error": "чату вже немає в Telegram: його можна вимкнути або видалити збережене"}, status=409)
+            return web.json_response({"error": tr("the chat is no longer in Telegram: it can be turned off, or what is saved of it deleted",
+                                                  "чату вже немає в Telegram: його можна вимкнути або видалити збережене")}, status=409)
         mode = plan(bool({f.lower() for f in d["folders"]} & saved_folders(request["cfg"])), save)
         note = f"{REGULAR_NOTE}, {PANEL_NOTE}" if save and body.get("regular") is True else PANEL_NOTE
         async with pool.acquire() as con, con.transaction():
             if save:
                 await con.execute("DELETE FROM purge_requests WHERE chat_id = $1", chat_id)
-            await journal.change(con, HERE + request["account"] + f'чат "{d["title"][:200] or chat_id}": ' + ("зберігати" if save else "не зберігати"),
+            await journal.change(con, HERE + request["account"] + of_chat(d["title"], chat_id)
+                                 + (tr("save", "зберігати") if save else tr("do not save", "не зберігати")),
                                  "rule", chat_id, mode and {"mode": mode, "note": note}, account_id=request["id"], chat_id=chat_id, owner=True)
         return web.json_response({"ok": True})
 
@@ -357,7 +373,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             except ValueError as e:
                 return web.json_response({"error": str(e)}, status=409)
             if changed:
-                await journal.record(con, HERE + f'чат "{d["title"][:200] or chat_id}": {"закрито" if closed else "відкрито"} для агента',
+                await journal.record(con, HERE + of_chat(d["title"], chat_id)
+                                     + (tr("closed to the agent", "закрито для агента") if closed else tr("open to the agent", "відкрито для агента")),
                                      "close", json.dumps(ids), was, account_id=request["id"], chat_id=chat_id, owner=True)
         return web.json_response({"ok": True})
 
@@ -371,12 +388,16 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             raise web.HTTPBadRequest(reason=BAD) from None
         d = await find(request["db"], chat_id)
         if on and (d["closed"] or d["gone"]):
-            return web.json_response({"error": "чат закритий для агента: спершу відкрий його" if d["closed"] else "чату вже немає в Telegram"}, status=409)
+            return web.json_response({"error": tr("the chat is closed to the agent: open it first", "чат закритий для агента: спершу відкрий його")
+                                      if d["closed"] else tr("the chat is no longer in Telegram", "чату вже немає в Telegram")}, status=409)
         if on and chat_id == await own_id(request["db"]):
-            return web.json_response({"error": "у Збережене агент пише й без дозволу, його бачиш лише ти"}, status=409)
+            return web.json_response({"error": tr("the agent writes to Saved Messages without permission too, only you see them",
+                                                  "у Збережене агент пише й без дозволу, його бачиш лише ти")}, status=409)
         async with request["db"].acquire() as con, con.transaction():
             if await permits.allow(con, chat_id, d["title"], on):
-                await audit(con, request["account"] + f'чат "{d["title"][:200] or chat_id}": агент пише сюди {"одразу" if on else "лише з підтвердженням"}')
+                await audit(con, request["account"] + of_chat(d["title"], chat_id)
+                            + (tr("the agent writes here at once", "агент пише сюди одразу") if on else
+                               tr("the agent writes here only what you have confirmed", "агент пише сюди лише з підтвердженням")))
         return web.json_response({"ok": True})
 
     async def put_writes(request: web.Request):
@@ -389,8 +410,10 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         async with request["db"].acquire() as con, con.transaction():
             was = await permits.set_level(con, to)
             if was != to:
-                said = {"off": "лише читання", "self": "лише для себе", "send": "ще й повідомлення"}
-                await audit(con, request["account"] + f"запис агента в Telegram: {said[was]} -> {said[to]}")
+                said = {"off": tr("only reading", "лише читання"), "self": tr("only for yourself", "лише для себе"),
+                        "send": tr("messages too", "ще й повідомлення")}
+                await audit(con, request["account"] + tr(f"writing of the agent in Telegram: {said[was]} -> {said[to]}",
+                                                         f"запис агента в Telegram: {said[was]} -> {said[to]}"))
         return web.json_response({"ok": True})
 
     async def purge(request: web.Request):
@@ -402,7 +425,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 await chat_actions.forget(con, chat_id)
             except ValueError as e:
                 return web.json_response({"error": str(e)}, status=409)
-            await audit(con, request["account"] + f'чат "{d["title"][:200] or chat_id}": видалити збережене')
+            await audit(con, request["account"] + of_chat(d["title"], chat_id) + tr("delete what is saved", "видалити збережене"))
         return web.json_response({"ok": True})
 
     async def people(request: web.Request):
@@ -441,9 +464,10 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             raise web.HTTPBadRequest(reason=BAD) from None
         long = [k for k, cap in PERSON.items() if len(f[k]) > cap]
         if long or not f["name"] or not all(isinstance(x, bool) for x in flags) or not 0 < key < 2 ** 53:
-            return web.json_response({"error": "задовгий текст або немає імені"}, status=400)
+            return web.json_response({"error": tr("the text is too long or there is no name", "задовгий текст або немає імені")}, status=400)
         if named is None or len(named) > groups.PER_PERSON or not all(0 < len(g) <= groups.NAME for g in named):
-            return web.json_response({"error": f"груп може бути до {groups.PER_PERSON}, назва кожної - від 1 до {groups.NAME} символів"}, status=400)
+            return web.json_response({"error": tr(f"there can be up to {groups.PER_PERSON} groups, the name of each from 1 to {groups.NAME} characters",
+                                                  f"груп може бути до {groups.PER_PERSON}, назва кожної - від 1 до {groups.NAME} символів")}, status=400)
         pool = request["db"]
         async with pool.acquire() as con, con.transaction():
             entry = await journal.state(con, "person", key) if b.get("id") is not None else None
@@ -459,18 +483,23 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                     "AND NOT EXISTS (SELECT 1 FROM v_directory d WHERE d.person_id = p.id) "
                     "ON CONFLICT DO NOTHING RETURNING id", key, *f.values(), *flags)
             if done is None:
-                return web.json_response({"error": "людину вже змінили або прибрали, онови сторінку"}, status=409)
+                return web.json_response({"error": tr("the person has been changed or removed meanwhile, reload the page",
+                                                      "людину вже змінили або прибрали, онови сторінку")}, status=409)
             had = await groups.of_person(con, done)
             if before is not None:
                 sent = {groups.key(g) for g in named}
                 named = [g for g in had if groups.key(g) not in before - sent] + [g for g in named if groups.key(g) not in before]
                 if len({groups.key(g) for g in named}) > groups.PER_PERSON:
-                    raise web.HTTPBadRequest(reason=f"груп може бути до {groups.PER_PERSON}, а людина вже в {len(had)}, онови сторінку")
+                    raise web.HTTPBadRequest(reason=tr(
+                        f"there can be up to {groups.PER_PERSON} groups, and the person is in {len(had)} already, reload the page",
+                        f"груп може бути до {groups.PER_PERSON}, а людина вже в {len(had)}, онови сторінку"))
             await groups.put(con, done, await groups.found_or_made(con, named))
             d, now = await con.fetchrow("SELECT * FROM v_directory WHERE id = $1", done), await groups.of_person(con, done)
             gone = ", ".join(g for g in had if g not in now)
-            await journal.record(con, HERE + f'довідник, {d["name"]}: роль "{d["role"]}", групи "{", ".join(now)}", команда {d["team"]}, '
-                                 f'термінові {d["alert"]}' + (f"; прибрано з груп: {gone}" if gone else ""), "person", done, entry, owner=True)
+            said = tr(f'directory, {d["name"]}: role "{d["role"]}", groups "{", ".join(now)}", team {d["team"]}, urgent {d["alert"]}',
+                      f'довідник, {d["name"]}: роль "{d["role"]}", групи "{", ".join(now)}", команда {d["team"]}, термінові {d["alert"]}')
+            await journal.record(con, HERE + said + (tr(f"; taken out of groups: {gone}", f"; прибрано з груп: {gone}") if gone else ""),
+                                 "person", done, entry, owner=True)
         return web.json_response({"ok": True})
 
     async def group(request: web.Request):
@@ -485,24 +514,26 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         if not step and not 0 < len(name) <= groups.NAME:
-            return web.json_response({"error": f"назва групи: від 1 до {groups.NAME} символів"}, status=400)
+            return web.json_response({"error": tr(f"the name of a group: from 1 to {groups.NAME} characters",
+                                                  f"назва групи: від 1 до {groups.NAME} символів")}, status=400)
         if step == "merge" and into == gid:
-            return web.json_response({"error": "це та сама група"}, status=400)
+            return web.json_response({"error": tr("it is the same group", "це та сама група")}, status=400)
         async with request["db"].acquire() as con, con.transaction():
             all_ = await groups.locked(con)
             have = dict(all_.values())
             if gid is not None and gid not in have or step == "merge" and into not in have:
-                return web.json_response({"error": "такої групи вже немає, онови сторінку"}, status=404)
+                return web.json_response({"error": tr("there is no such group any more, reload the page", "такої групи вже немає, онови сторінку")}, status=404)
             was = {g["id"]: g["n"] for g in await groups.counted(con)}
             touched = [gid, into] if step == "merge" else [gid]
             before = await journal.state(con, "group", json.dumps(touched)) if gid is not None else None
             if step == "merge":
                 await groups.merge(con, gid, into)
                 now = {g["id"]: g["n"] for g in await groups.counted(con)}
-                done = f'влито в групу "{have[into]}", людей там {was[into]} -> {now[into]}'
+                done = tr(f'merged into "{have[into]}", people there {was[into]} -> {now[into]}',
+                          f'влито в групу "{have[into]}", людей там {was[into]} -> {now[into]}')
             elif step:
                 await groups.delete(con, gid)
-                done = f"видалено, людей у ній було {was[gid]}"
+                done = tr(f"deleted, people in it: {was[gid]}", f"видалено, людей у ній було {was[gid]}")
             else:
                 other = groups.called(name, all_)
                 made = None if other and other[0] != gid else \
@@ -510,11 +541,12 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 if not made:   # or another page has just made it
                     other = other if other and other[0] != gid else tuple(
                         await con.fetchrow("SELECT id, name FROM people_groups WHERE key = $1", groups.key(name)))
-                    return web.json_response({"error": f'група "{other[1]}" вже є', "id": other[0]}, status=409)
-                done = "створено" if gid is None else f'нова назва "{name}"'
+                    return web.json_response({"error": tr(f'there is a group "{other[1]}" already', f'група "{other[1]}" вже є'), "id": other[0]}, status=409)
+                done = tr("made", "створено") if gid is None else tr(f'new name "{name}"', f'нова назва "{name}"')
             if gid is None:
                 touched, before = [made], {str(made): None}
-            await journal.record(con, HERE + f'група людей "{have.get(gid, name)}": {done}', "group", json.dumps(touched), before, owner=True)
+            said = tr(f'group of people "{have.get(gid, name)}": {done}', f'група людей "{have.get(gid, name)}": {done}')
+            await journal.record(con, HERE + said, "group", json.dumps(touched), before, owner=True)
         return web.json_response({"ok": True} if step else {"id": gid or made, "name": name})
 
     async def get_settings(request: web.Request):
@@ -561,7 +593,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 return less
             for k, (was, v) in new.items():
                 await journal.change(con, HERE + ("" if k in settings.USER_KEYS else request["account"])
-                                     + f'налаштування "{settings.SETTINGS[k].label}": {was} -> {v}', "setting", k, {"value": v},
+                                     + tr(f'setting "{settings.SETTINGS[k].label}": {was} -> {v}',
+                                          f'налаштування "{settings.SETTINGS[k].label}": {was} -> {v}'), "setting", k, {"value": v},
                                      account_id=request["id"], owner=True)
         return web.json_response({"ok": True, "changed": len(new)})
 
@@ -576,13 +609,15 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             raise web.HTTPBadRequest(reason=BAD) from None
         value = value.strip() if value is not None else None
         if value is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{20,300}", value):
-            return web.json_response({"error": "це не схоже на ключ: скопіюй його ще раз повністю"}, status=400)
+            return web.json_response({"error": tr("this does not look like a key: copy the whole of it once more",
+                                                  "це не схоже на ключ: скопіюй його ще раз повністю")}, status=400)
         pool = request["db"]
         async with pool.acquire() as con, con.transaction():
             await con.execute("DELETE FROM secrets WHERE name = $1", name)
             if value is not None:
                 await con.execute("INSERT INTO secrets (name, value, hint) VALUES ($1, $2, $3)", name, value, value[-4:])
-            await audit(con, f"ключ {settings.PROVIDERS[name]}: " + ("збережено" if value else "видалено"))
+            await audit(con, tr(f"key of {settings.PROVIDERS[name]}: ", f"ключ {settings.PROVIDERS[name]}: ")
+                        + (tr("saved", "збережено") if value else tr("deleted", "видалено")))
         return web.json_response({"ok": True})
 
     async def agent(request: web.Request):
@@ -608,7 +643,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         r = await pool.fetchrow(f"SELECT * FROM {table} WHERE id = $1", n)
         there = next((a for a in await mine() if r and a.id == r["account_id"]), None)
         if there is None and r and r["account_id"] is not None and needed(r):
-            raise web.HTTPConflict(reason="акаунт вимкнено: спершу увімкни його на сторінці акаунтів")
+            raise web.HTTPConflict(reason=tr("the account is turned off: turn it on first, on the page of accounts",
+                                             "акаунт вимкнено: спершу увімкни його на сторінці акаунтів"))
         return await pools.get(there) if there else pool
 
     async def answer(request: web.Request):
@@ -621,13 +657,14 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         async with (await of_account(request["db"], "requests", n, lambda r: yes and r["status"] == "waiting")).acquire() as con, con.transaction():
             r = await con.fetchrow("SELECT status FROM requests WHERE id = $1 FOR UPDATE", n)
             if r is None:
-                return web.json_response({"error": "такого запиту немає, онови сторінку"}, status=404)
+                return web.json_response({"error": tr("there is no such request, reload the page", "такого запиту немає, онови сторінку")}, status=404)
             if r["status"] != "waiting":
-                return web.json_response({"error": "на цей запит уже відповіли, онови сторінку"}, status=409)
+                return web.json_response({"error": tr("this request has been answered already, reload the page", "на цей запит уже відповіли, онови сторінку")}, status=409)
             status = await confirm.decide(con, n, yes, "panel")
             result = await con.fetchval("SELECT result FROM requests WHERE id = $1", n)
         if status == "expired":
-            return web.json_response({"error": "строк запиту минув: нехай агент попросить ще раз"}, status=409)
+            return web.json_response({"error": tr("the time of the request is up: let the agent ask once more",
+                                                  "строк запиту минув: нехай агент попросить ще раз")}, status=409)
         return web.json_response({"ok": True, "status": status} | ({"result": result} if result else {}))
 
     async def undo(request: web.Request):
@@ -657,8 +694,10 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             except ValueError as e:
                 return web.json_response({"error": str(e)}, status=409)
             except (KeyError, TypeError, AttributeError):   # none of ours
-                return web.json_response({"error": "запис журналу зіпсований, скасувати його не можна"}, status=409)
-        return web.json_response({"ok": True}) if done else web.json_response({"error": "цю зміну вже скасовано"}, status=409)
+                return web.json_response({"error": tr("the entry of the journal is broken, it cannot be undone",
+                                                      "запис журналу зіпсований, скасувати його не можна")}, status=409)
+        return web.json_response({"ok": True}) if done else \
+            web.json_response({"error": tr("this change has been undone already", "цю зміну вже скасовано")}, status=409)
 
     async def decisions(request: web.Request):
         pool, titles = request["db"], {a.id: a.title for a in await mine()}
@@ -684,13 +723,15 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         except (ValueError, TypeError, AttributeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         if long := [k for k, v in new.items() if k in DECISION and not (k == "note" or v) or len(v) > DECISION.get(k, 20)]:
-            return web.json_response({"error": f"порожнє або задовге: {', '.join(long)}"}, status=400)
+            return web.json_response({"error": tr(f"empty or too long: {', '.join(long)}", f"порожнє або задовге: {', '.join(long)}")}, status=400)
         async with request["db"].acquire() as con, con.transaction():
             was = await journal.state(con, "decision", n)
             if was is None:
-                return web.json_response({"error": "такої домовленості немає, онови сторінку"}, status=404)
-            said = {"active": "повернуто", "replaced": "замінено", "cancelled": "скасовано"}.get(new.get("status"), "виправлено")
-            await journal.change(con, HERE + f'рішення #{n} "{was["topic"][:60]}": {said}' + (f', {new["text"]}' if "text" in new else ""),
+                return web.json_response({"error": tr("there is no such decision, reload the page", "такої домовленості немає, онови сторінку")}, status=404)
+            said = {"active": tr("active again", "повернуто"), "replaced": tr("replaced", "замінено"),
+                    "cancelled": tr("cancelled", "скасовано")}.get(new.get("status"), tr("corrected", "виправлено"))
+            await journal.change(con, HERE + tr(f'decision #{n} "{was["topic"][:60]}": {said}', f'рішення #{n} "{was["topic"][:60]}": {said}')
+                                 + (f', {new["text"]}' if "text" in new else ""),
                                  "decision", n, {**was, **new}, owner=True)
         return web.json_response({"ok": True})
 
@@ -718,24 +759,24 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             raise web.HTTPBadRequest(reason=BAD) from None
         a = next((a for a in await mine() if a.id == int(request.match_info["id"])), None)
         if a is None:
-            return web.json_response({"error": "такого акаунта немає"}, status=404)
+            return web.json_response({"error": tr("there is no such account", "такого акаунта немає")}, status=404)
         label = " ".join(label.split())
         if len(label) > LABEL or any(ord(ch) < 32 for ch in label):
-            return web.json_response({"error": f"назва: до {LABEL} символів"}, status=400)
+            return web.json_response({"error": tr(f"the name: up to {LABEL} characters", f"назва: до {LABEL} символів")}, status=400)
         if label.replace(" ", "").isdigit():   # a number is an id for the agent
-            return web.json_response({"error": "назва не може бути самим числом"}, status=400)
+            return web.json_response({"error": tr("the name cannot be only a number", "назва не може бути самим числом")}, status=400)
         try:
             async with (await pools.get(a)).acquire() as con, con.transaction():
                 await rename(con, a.id, label)
-                await audit(con, f'акаунт "{plain(a.title)[:60]}": назва "{label}"')
+                await audit(con, tr(f'account "{plain(a.title)[:60]}": name "{label}"', f'акаунт "{plain(a.title)[:60]}": назва "{label}"'))
         except Refused as e:
             return web.json_response({"error": str(e)}, status=409)
         return web.json_response({"ok": True})
 
     async def note_start(account_id: int | None) -> None:
         if accs := await mine():
-            again = next((f' в акаунт "{plain(a.title)[:60]}"' for a in accs if a.id == account_id), "")
-            await audit(await pools.get(accs[0]), f"почато вхід у Telegram{again}")
+            again = next((tr(f' for the account "{plain(a.title)[:60]}"', f' в акаунт "{plain(a.title)[:60]}"') for a in accs if a.id == account_id), "")
+            await audit(await pools.get(accs[0]), tr(f"a sign-in to Telegram was started{again}", f"почато вхід у Telegram{again}"))
 
     async def connect(request: web.Request):
         """One step of signing in to Telegram, passed on to the connector. Of the body only what the step takes goes
@@ -758,7 +799,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         if not good:
             raise web.HTTPBadRequest(reason=BAD)
         if step == "start" and body["account_id"] is not None and body["account_id"] not in {a.id for a in await mine()}:
-            return web.json_response({"error": "такого акаунта немає"}, status=404)
+            return web.json_response({"error": tr("there is no such account", "такого акаунта немає")}, status=404)
         try:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=CONNECT_SEC, connect=5)) as http, \
                     http.post(f"{connector_url}/{step}", json=body, allow_redirects=False,

@@ -29,43 +29,13 @@ IMG = {   # model: name, dollars per million tokens in and out
     "claude-opus-5-5": ("Claude Opus 5.5", 4.0, 20.0),
 }
 PROVIDERS = {"elevenlabs": "ElevenLabs", "openai": "OpenAI", "groq": "Groq", "anthropic": "Anthropic (Claude)"}
-UNITS = {"": "", "$": "$", "год": "h", "хв": "min", "с": "s", "днів": "days", "ГБ": "GB", "МБ": "MB", "днів на місяць": "days a month"}
-ENGLISH = {
-    "stt_on": "Recognize voice messages",
-    "stt_model": "Model for voice",
-    "stt_round": "Round videos too",
-    "stt_lang": "Language of voice",
-    "stt_scope": "In which chats, voice",
-    "stt_month_hours": "Limit a month, voice",
-    "stt_old": "Old voice messages too",
-    "img_on": "Recognize photos",
-    "img_model": "Model for photos",
-    "img_scope": "In which chats, photos",
-    "img_month_usd": "Limit a month, photos",
-    "img_old": "Old photos too",
-    "alerts_on": "Send alerts",
-    "alert_delay_min": "Wait for the owner's answer",
-    "quiet_from": "Quiet from",
-    "quiet_to": "Quiet until",
-    "urgent_words": "Urgent words",
-    "folders": "Folders saved",
-    "work_folders": "Work folders",
-    "text_retention_days": "Text of messages",
-    "retention_days": "Files and photos",
-    "backfill_days": "Read the history back",
-    "media_max_gb": "Space for files",
-    "media_max_mb": "Largest file",
-    "poll_sec": "Look at the chats every",
-    "regular_days": "Regular contact from",
-    "stale_min": "Warn when the collector is silent",
-}
-SCOPE = {"all": "усі збережені чати", "work": "лише робочі папки"}
+SCOPE = {"all": tr("all the saved chats", "усі збережені чати"), "work": tr("only the work folders", "лише робочі папки")}
 
 
 @dataclass(frozen=True)
 class Setting:
     key: str                    # the attribute of config.Config
-    label: str
+    label: str                  # the journal and the agent show it without its group
     kind: str                   # bool | int | choice | words | folders
     help: str = ""
     lo: int = 0
@@ -74,63 +44,81 @@ class Setting:
     options: dict | None = None
     shrink: bool = False        # a smaller value deletes what is stored: the panel asks twice
 
-    @property
-    def name(self) -> str:
-        """For the agent and the journal; the panel is in Ukrainian and takes label."""
-        return self.label if cfg.lang == "uk" else ENGLISH[self.key]
-
     def takes(self) -> str:
         """The values it may have, for the agent."""
         if self.kind == "bool":
             return "true / false"
         if self.kind == "int":
-            return f"{self.lo}..{self.hi} {self.unit if cfg.lang == "uk" else UNITS[self.unit]}".rstrip()
+            return f"{self.lo}..{self.hi} {self.unit}".rstrip()
         if self.kind == "choice":
             return " / ".join(self.options)
         return tr("a list", "список")
 
 
 def _price(v: float) -> str:
-    return f"{v:.2f}".replace(".", ",")
+    return f"{v:.2f}" if cfg.lang == "en" else f"{v:.2f}".replace(".", ",")
 
 
+PAST_LIMIT = tr("Past the limit recognition waits for the next month.", "Після ліміту розпізнавання чекає наступного місяця.")
 GROUPS: list[tuple[str, str, list[Setting]]] = [
-    ("voice", "Голосові", [
-        Setting("stt_on", "Розпізнавати голосові", "bool", "Звук іде до вибраного сервісу, текст зберігається в базі і шукається."),
-        Setting("stt_model", "Модель", "choice", options={k: f"{n}, {_price(p)} $ за годину" for k, (n, p) in STT.items()}),
-        Setting("stt_round", "Відеокружечки теж", "bool"),
-        Setting("stt_lang", "Мова", "choice", options={"auto": "визначати саму", "uk": "українська", "ru": "російська"}),
-        Setting("stt_scope", "У яких чатах", "choice", options=SCOPE),
-        Setting("stt_month_hours", "Ліміт на місяць", "int", "Після ліміту розпізнавання чекає наступного місяця.", 1, 200, "год"),
-        Setting("stt_old", "Старі голосові теж", "bool", "Ті, чиї файли вже прибрано з сервера: завантажить з Telegram і розпізнає, коли впорається з новими."),
+    ("voice", tr("Voice messages", "Голосові"), [
+        Setting("stt_on", tr("Recognize voice messages", "Розпізнавати голосові"), "bool",
+                tr("The audio goes to the service you choose, the text is kept in the database and can be searched.",
+                   "Звук іде до вибраного сервісу, текст зберігається в базі і шукається.")),
+        Setting("stt_model", tr("Voice model", "Модель"), "choice",
+                options={k: tr(f"{n}, ${_price(p)} an hour", f"{n}, {_price(p)} $ за годину") for k, (n, p) in STT.items()}),
+        Setting("stt_round", tr("Recognize round videos too", "Відеокружечки теж"), "bool"),
+        Setting("stt_lang", tr("Voice language", "Мова"), "choice",
+                options={"auto": tr("detect it", "визначати саму"), "uk": tr("Ukrainian", "українська"), "ru": tr("Russian", "російська")}),
+        Setting("stt_scope", tr("Recognize voice in", "У яких чатах"), "choice", options=SCOPE),
+        Setting("stt_month_hours", tr("Voice limit per month", "Ліміт на місяць"), "int", PAST_LIMIT, 1, 200, tr("h", "год")),
+        Setting("stt_old", tr("Old voice messages too", "Старі голосові теж"), "bool",
+                tr("Those whose files are no longer on the server: they are downloaded from Telegram and recognized once the new ones are done.",
+                   "Ті, чиї файли вже прибрано з сервера: завантажить з Telegram і розпізнає, коли впорається з новими.")),
     ]),
-    ("photo", "Фото", [
-        Setting("img_on", "Розпізнавати фото", "bool", "Claude записує текст із фото і що на ньому."),
-        Setting("img_model", "Модель", "choice", options={k: f"{n}, {_price(i)} / {_price(o)} $ за млн токенів" for k, (n, i, o) in IMG.items()}),
-        Setting("img_scope", "У яких чатах", "choice", options=SCOPE),
-        Setting("img_month_usd", "Ліміт на місяць", "int", "Після ліміту розпізнавання чекає наступного місяця.", 1, 100, "$"),
-        Setting("img_old", "Старі фото теж", "bool", "Ті, чиї файли вже прибрано з сервера."),
+    ("photo", tr("Photos", "Фото"), [
+        Setting("img_on", tr("Recognize photos", "Розпізнавати фото"), "bool",
+                tr("Claude writes down the text in a photo and what is in it.", "Claude записує текст із фото і що на ньому.")),
+        Setting("img_model", tr("Photo model", "Модель"), "choice",
+                options={k: tr(f"{n}, ${_price(i)} / ${_price(o)} per million tokens", f"{n}, {_price(i)} / {_price(o)} $ за млн токенів")
+                         for k, (n, i, o) in IMG.items()}),
+        Setting("img_scope", tr("Recognize photos in", "У яких чатах"), "choice", options=SCOPE),
+        Setting("img_month_usd", tr("Photo limit per month", "Ліміт на місяць"), "int", PAST_LIMIT, 1, 100, "$"),
+        Setting("img_old", tr("Old photos too", "Старі фото теж"), "bool",
+                tr("Those whose files are no longer on the server.", "Ті, чиї файли вже прибрано з сервера.")),
     ]),
-    ("alerts", "Термінові сповіщення", [
-        Setting("alerts_on", "Надсилати сповіщення", "bool", "Бот пише тобі, якщо терміново, а ти не відповів. Який саме бот, задано на сервері у файлі .env (BOT_TOKEN)."),
-        Setting("alert_delay_min", "Чекати твоєї відповіді", "int", "", 1, 240, "хв"),
-        Setting("quiet_from", "Тиша з", "int", "", 0, 23, "год"),
-        Setting("quiet_to", "Тиша до", "int", "", 0, 23, "год"),
-        Setting("urgent_words", "Термінові слова", "words", "Через кому. Достатньо початку слова."),
+    ("alerts", tr("Urgent alerts", "Термінові сповіщення"), [
+        Setting("alerts_on", tr("Send alerts", "Надсилати сповіщення"), "bool",
+                tr("The bot writes to you if it is urgent and you have not answered. Which bot it is, is set on the server in the file .env (BOT_TOKEN).",
+                   "Бот пише тобі, якщо терміново, а ти не відповів. Який саме бот, задано на сервері у файлі .env (BOT_TOKEN).")),
+        Setting("alert_delay_min", tr("Wait for an answer before an alert", "Чекати твоєї відповіді"), "int", "", 1, 240, tr("min", "хв")),
+        Setting("quiet_from", tr("Quiet from", "Тиша з"), "int", "", 0, 23, tr("h", "год")),
+        Setting("quiet_to", tr("Quiet until", "Тиша до"), "int", "", 0, 23, tr("h", "год")),
+        Setting("urgent_words", tr("Urgent words", "Термінові слова"), "words",
+                tr("Separated by commas. The beginning of a word is enough.", "Через кому. Достатньо початку слова.")),
     ]),
-    ("store", "Що і скільки зберігати", [
-        Setting("folders", "Папки, що зберігаються", "folders", "Усі чати цих папок Telegram зберігаються автоматично."),
-        Setting("work_folders", "Робочі папки", "folders", "Для вкладки \"Робочі\" і вибору \"лише робочі папки\". Якщо не вибрано жодної - усі, що зберігаються."),
-        Setting("text_retention_days", "Текст повідомлень", "int", "", 90, 1825, "днів", shrink=True),
-        Setting("retention_days", "Файли і фото", "int", "", 7, 365, "днів", shrink=True),
-        Setting("backfill_days", "Читати історію назад", "int", "Не далі, ніж зберігається текст.", 30, 1825, "днів"),
-        Setting("media_max_gb", "Місце під файли", "int", "Коли місце закінчиться, найстаріші файли прибираються.", 1, 60, "ГБ", shrink=True),
-        Setting("media_max_mb", "Найбільший файл", "int", "Більші не завантажуються.", 1, 50, "МБ"),
+    ("store", tr("What to save and for how long", "Що і скільки зберігати"), [
+        Setting("folders", tr("Folders that are saved", "Папки, що зберігаються"), "folders",
+                tr("All the chats of these Telegram folders are saved automatically.", "Усі чати цих папок Telegram зберігаються автоматично.")),
+        Setting("work_folders", tr("Work folders", "Робочі папки"), "folders",
+                tr("For the tab \"Work\" and the choice \"only the work folders\". If none is chosen: all that are saved.",
+                   "Для вкладки \"Робочі\" і вибору \"лише робочі папки\". Якщо не вибрано жодної - усі, що зберігаються.")),
+        Setting("text_retention_days", tr("Storage time of messages", "Текст повідомлень"), "int", "", 90, 1825, tr("days", "днів"), shrink=True),
+        Setting("retention_days", tr("Storage time of files and photos", "Файли і фото"), "int", "", 7, 365, tr("days", "днів"), shrink=True),
+        Setting("backfill_days", tr("Read the history back", "Читати історію назад"), "int",
+                tr("No further than messages are kept.", "Не далі, ніж зберігається текст."), 30, 1825, tr("days", "днів")),
+        Setting("media_max_gb", tr("Space for files", "Місце під файли"), "int",
+                tr("When the space runs out, the oldest files are removed.", "Коли місце закінчиться, найстаріші файли прибираються."),
+                1, 60, tr("GB", "ГБ"), shrink=True),
+        Setting("media_max_mb", tr("Largest file", "Найбільший файл"), "int",
+                tr("Larger ones are not downloaded.", "Більші не завантажуються."), 1, 50, tr("MB", "МБ")),
     ]),
-    ("work", "Робота збирача", [
-        Setting("poll_sec", "Перевіряти чати кожні", "int", "", 60, 900, "с"),
-        Setting("regular_days", "Регулярне спілкування від", "int", "За цим правилом адмінка підказує, які особисті чати зберігати.", 2, 30, "днів на місяць"),
-        Setting("stale_min", "Попередити, якщо збирач мовчить", "int", "", 5, 240, "хв"),
+    ("work", tr("Work of the collector", "Робота збирача"), [
+        Setting("poll_sec", tr("Check the chats every", "Перевіряти чати кожні"), "int", "", 60, 900, tr("s", "с")),
+        Setting("regular_days", tr("Regular contact from", "Регулярне спілкування від"), "int",
+                tr("By this rule the panel suggests which private chats to save.", "За цим правилом адмінка підказує, які особисті чати зберігати."),
+                2, 30, tr("days a month", "днів на місяць")),
+        Setting("stale_min", tr("Warn if the collector is silent for", "Попередити, якщо збирач мовчить"), "int", "", 5, 240, tr("min", "хв")),
     ]),
 ]
 SETTINGS = {s.key: s for _, _, items in GROUPS for s in items}
@@ -198,8 +186,8 @@ def check(s: Setting, v, folders: list[str] | None = None):
         out = [plain(x) if s.kind == "words" else x.strip() for x in v]
         if all(0 < len(x) <= 60 for x in out) and (s.kind == "words" or folders is None or set(out) <= set(folders)):
             return [x.lower() for x in out] if s.kind == "words" else out
-    limits = f" (від {s.lo} до {s.hi})" if s.kind == "int" else ""
-    raise ValueError(f'"{s.label}": неправильне значення{limits}')
+    limits = tr(f" (from {s.lo} to {s.hi})", f" (від {s.lo} до {s.hi})") if s.kind == "int" else ""
+    raise ValueError(tr(f'"{s.label}": the value is wrong{limits}', f'"{s.label}": неправильне значення{limits}'))
 
 
 async def changed(con: asyncpg.Pool | asyncpg.Connection, wanted: dict) -> dict[str, tuple]:

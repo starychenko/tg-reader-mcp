@@ -14,8 +14,9 @@ _CYR = re.compile("[\u0400-\u04ff]")
 # these know the words of both languages at once: secrets in a text, letters that look alike, names of the owner, forms of words
 _ANY_LANGUAGE = {"_TAGS", "_LISTS", "_CHOICE", "_LAB", "_LAB_CYR", "_NO_SUM", "_NOT_VALUE", "LABELLED_RES", "LIST_RES", "CARD_WORD", "CODE_WORD", "_ALIKE", "_ME_ALIKE", "_ME", "OWNER_NAMES",
                  "PAGE", "_NUMBERS", "_UNIT", "_CYRILLIC", "_ANNOUNCES", "PANEL_NOTE", "REGULAR_NOTE", "folders", "urgent_words"}
-# the panel and the digest are in Ukrainian; terms.py is about Ukrainian words. The pairs in these are looked at all the same
-_UKRAINIAN = {"admin", "connector", "digest", "logins", "migrate", "recognizer", "settings", "terms"}
+# migrate.py moves only a database older than the first public version; terms.py is about Ukrainian words. The pairs in these are looked at
+# all the same
+_UKRAINIAN = {"migrate", "terms"}
 # in one of them on purpose: an example of a phone; a function for dates as Americans write them
 _DIFFER = {"+1", "+380", "to_date"}
 
@@ -136,8 +137,7 @@ _run_by_us = {k for k, v in _services.items() if "local/tg-reader" in v}
 assert _run_by_us == {"collector", "connector", "mcp", "notifier", "indexer", "admin", "recognizer", "digest", "login"}, _run_by_us
 for _word, _line in (("AGENT_LANG", r"(?m)^ +AGENT_LANG: \$\{AGENT_LANG:-uk\}"), ("TZ_NAME", r"(?m)^ +TZ_NAME: \$\{TZ_NAME:-Europe/Kyiv\}")):
     assert re.search(_line, _settings), _word
-    # the pages of the connector are the panel's, in Ukrainian; the login has no dates
-    for _service in _run_by_us - {"connector"} - ({"login"} if _word == "TZ_NAME" else set()):
+    for _service in _run_by_us - ({"connector", "login"} if _word == "TZ_NAME" else set()):   # signing in has no dates
         assert re.search(r"(?m)^ +<<: \*settings", _services[_service]) or re.search(_line, _services[_service]), (_word, _service)
 
 # a language or a zone that is not there stops the start, and deploy.sh before the versions are changed (migrate --check). The error

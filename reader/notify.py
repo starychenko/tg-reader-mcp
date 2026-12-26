@@ -28,7 +28,7 @@ import asyncpg
 from . import accounts, questions, settings
 from .common import alert_key, get_state, sent_key, set_state
 from .config import SERVICE_CHATS, Config, cfg
-from .digest import alert, defang, msg_link, send
+from .digest import DAY_TIME, alert, defang, msg_link, send
 from .lang import tr
 
 log = logging.getLogger("notify")
@@ -36,7 +36,6 @@ URGENT_CHATS = [int(x) for x in os.environ.get("URGENT_CHATS", "").split(",") if
 LOOKBACK_H = 16          # hours, at least: lookback()
 TEXT_CAP = 300
 SUPERGROUP = -1000000000000   # ids from here down: supergroups and channels, where msg_id is the same for every member
-DAY_TIME = tr("%d %b %H:%M", "%d.%m %H:%M")   # 05.06 is the 6th of May to some
 LONG_AGO = datetime.min.replace(tzinfo=timezone.utc)
 STEADY = timedelta(minutes=10)   # a collector process that has worked this long is well again (supervisor.STABLE_SEC)
 

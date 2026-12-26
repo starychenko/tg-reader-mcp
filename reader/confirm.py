@@ -132,7 +132,7 @@ def _settings_words(p: dict) -> str:
         s = settings.SETTINGS[key]
         # some are the owner's for all his accounts, whichever one the agent has named
         of = "" if not p["account"] else tr(" (for all accounts)", " (для всіх акаунтів)") if key in settings.USER_KEYS else _of(p["account"])
-        lines.append(f"{s.name}{of}: {plain(settings.written(s, v['now']))} -> {plain(settings.written(s, v['then']))}"
+        lines.append(f"{s.label}{of}: {plain(settings.written(s, v['now']))} -> {plain(settings.written(s, v['then']))}"
                      + (tr(" (what is older is deleted)", " (давніше буде видалено)") if s.shrink else ""))
     return tr("Settings", "Налаштування") + ":\n" + "\n".join(lines)
 

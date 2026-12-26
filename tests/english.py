@@ -1,5 +1,6 @@
-"""The tools as somebody abroad sets them up: answers in English, another time zone. What the tools do is checked in
-mcp_tools.py; here, that nothing Ukrainian is left in what they say, and what depends on the words themselves.
+"""The server as somebody abroad sets it up: answers in English, another time zone. What the tools do is checked in
+mcp_tools.py, the panel and the other services in suites of their own; here, that nothing Ukrainian is left in what they say, and
+what depends on the words themselves.
 
     DATABASE_URL=postgresql://reader:pw@localhost:5432/reader python tests/english.py
 
@@ -11,8 +12,12 @@ import io
 import json
 import os
 import re
+import struct
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import TestCase
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
@@ -23,7 +28,8 @@ import mcp_tools as T  # noqa: E402
 from mcp_tools import M, cfg, common, httpx, scope  # noqa: E402
 
 from mcp.server.mcpserver import MCPServer  # noqa: E402
-from reader import admin, collect, docs, indexer, notify, parse_file, recognizer, sessions  # noqa: E402
+from telethon import errors  # noqa: E402
+from reader import admin, collect, connector, digest, docs, indexer, logins, notify, parse_file, recognizer, sessions, settings  # noqa: E402
 
 CYR = re.compile("[\u0400-\u04ff]")
 NY = ZoneInfo("America/New_York")
@@ -444,10 +450,179 @@ async def panel():
     await runner.setup()
     await admin.web.TCPSite(runner, "127.0.0.1", 8099).start()
     try:
-        async with httpx.AsyncClient(base_url="http://127.0.0.1:8099", headers={"Remote-Email": "owner@example.com"}) as c:
+        async with httpx.AsyncClient(base_url="http://127.0.0.1:8099", headers={"Remote-Email": "owner@example.com", "Origin": "https://panel.test"}) as c:
             yield c
     finally:
         await runner.cleanup()
+
+
+def answered(r: httpx.Response, status: int, *parts: str) -> dict:
+    """What a page gets: JSON of a server has no letters but those of ASCII, so it is read first."""
+    assert r.status_code == status, (r.request.url, r.text)
+    english(json.dumps(r.json(), ensure_ascii=False), *parts)
+    return r.json()
+
+
+async def pages(_pool) -> None:
+    """The page of the panel names the language before its script runs. Only the page, and only its own mark."""
+    folder, page, script = Path(tempfile.mkdtemp()), '<!doctype html>\n<html lang="%s">\n<script src="/theme.js"></script><!-- <html lang="uk"> -->', b'"<html lang=\"uk\">" \xff'
+    (folder / "index.html").write_text(page % "uk", encoding="utf-8")
+    for name in ("theme.js", "icon.svg"):
+        (folder / name).write_bytes(script)
+    got = admin.load_pages(folder)
+    assert got["/"][0].decode() == page % "en" and got["/theme.js"][0] == got["/icon.svg"][0] == script, got
+
+
+async def in_the_panel(pool) -> None:
+    """What the panel gets from its server, and what a click there leaves in the journal."""
+    await pool.execute("DELETE FROM audit")
+    await pool.execute("UPDATE chat_rules SET note = NULL")   # a mark in the database, the page does not show it
+    await common.set_state(pool, "me", '{"id": 111, "name": "Private"}')
+    await common.set_state(pool, "media:skipped", json.dumps([str(-i) for i in range(22)]))
+    await pool.execute("INSERT INTO dialogs (id, title, kind, folders) VALUES (111, 'Private', 'user', '{}'), (5, 'Bob', 'user', '{}')")
+    ann, sales = [await pool.fetchval(q) for q in ("SELECT id FROM directory WHERE name = 'Ann'", "INSERT INTO people_groups (name, key) VALUES ('Sales', 'sales') RETURNING id")]
+    await pool.execute("INSERT INTO requests (account_id, kind, payload) VALUES (1, 'setting', $1)",
+                       json.dumps({"set": {"retention_days": {"now": 90, "then": 30}, "stt_on": {"now": False, "then": True}}, "account": ""}))
+    async with panel() as c:
+        got = answered(await c.get("/api/status"), 200, "Old files were not moved", "-19 and 2 more")
+        assert len(got["problems"]) == 1, got
+        got = answered(await c.get("/api/chats"), 200)
+        assert next(x["title"] for x in got["chats"] if x["own"]) == "Saved Messages"
+        got = (await c.get("/api/settings")).json()
+        shown = {i["key"]: i for g in got["groups"] for i in g["items"]}
+        assert CYR.search("".join(shown["urgent_words"].pop("value")))   # the words of both languages
+        english(json.dumps(got, ensure_ascii=False), '"What to save and for how long"')
+        assert [shown[k]["label"] for k in ("stt_model", "stt_month_hours", "img_model")] == ["Voice model", "Voice limit per month", "Photo model"]
+        assert len({i["label"] for i in shown.values()}) == len(shown), shown   # the journal names one without its group
+        assert shown["stt_model"]["options"]["elevenlabs/scribe_v3"] == "ElevenLabs Scribe v3, $0.20 an hour", shown["stt_model"]
+        assert shown["img_model"]["options"]["claude-haiku-5-5"] == "Claude Haiku 5.5, $0.10 / $0.50 per million tokens", shown["img_model"]
+        assert (shown["poll_sec"]["unit"], shown["stt_scope"]["options"]["work"]) == ("s", "only the work folders")
+        answered(await c.get("/api/agent"), 200, "Settings:\\nStorage time of files and photos: 90 -> 30 (what is older is deleted)\\nRecognize voice messages: false -> true")
+        answered(await c.get("/api/status", headers={"Remote-Email": "x@y.z"}), 403, "no access")
+        answered(await c.post("/api/writes", json={}, headers={"Origin": "https://evil.test"}), 403, "a page of the panel")
+        person = {"person_id": "7", "name": "Bob", "role": "", "note": "", "team": False, "alert": False, "groups": []}
+        for path, body, status, part in (
+                ("/api/chats/5", {"save": 1}, 400, "reload the page"), ("/api/chats/5", {"save": "x" * 20000}, 413, "too much text"),
+                ("/api/chats/6", {"save": True}, 404, "no such chat"), (f"/api/chats/{HIDDEN}", {"save": True}, 409, "closed to the agent"),
+                (f"/api/chats/{HIDDEN}/direct", {"on": True}, 409, "closed to the agent"), ("/api/chats/111/direct", {"on": True}, 409, "Saved Messages"),
+                (f"/api/chats/{TEAM}/purge", {}, 409, ""), ("/api/chats/5?account=9", {"save": True}, 404, "no such account"),
+                ("/api/people", person | {"name": ""}, 400, "there is no name"), ("/api/people", person | {"groups": [""]}, 400, "up to 20 groups"),
+                ("/api/people", person, 409, "changed or removed"), ("/api/groups", {"name": ""}, 400, "from 1 to 60 characters"),
+                ("/api/groups", {"name": "sales"}, 409, 'there is a group \\"Sales\\" already'), ("/api/groups/999/delete", {}, 404, "no such group"),
+                (f"/api/groups/{sales}/merge", {"into": sales}, 400, "the same group"),
+                ("/api/settings", {"values": {"poll_sec": 1}}, 400, '\\"Check the chats every\\": the value is wrong (from 60 to 900)'),
+                ("/api/settings", {"values": {"retention_days": 30}}, 409, "this will delete a part of what is saved: Storage time of files and photos"),
+                ("/api/keys", {"name": "openai", "value": "short"}, 400, "does not look like a key"),
+                ("/api/requests/999", {"approve": True}, 404, "no such request"), ("/api/journal/999/undo", {}, 409, "no change #999"),
+                ("/api/decisions/999", {"status": "active"}, 404, "no such decision"), ("/api/decisions/1", {"topic": ""}, 400, "empty or too long: topic"),
+                ("/api/accounts/9", {"label": "x"}, 404, "no such account"), ("/api/accounts/1", {"label": "x" * 41}, 400, "up to 40 characters"),
+                ("/api/accounts/1", {"label": "12"}, 400, "only a number"), ("/api/connect/start", {}, 503, "the sign-in service")):
+            answered(await c.post(path, json=body), status, part)
+        for path, body in (("/api/chats/5", {"save": True}), ("/api/chats/5/direct", {"on": True}), ("/api/chats/5/direct", {"on": False}), ("/api/writes", {"level": "self"}),
+                           ("/api/chats/5/close", {"closed": True}), ("/api/chats/5/close", {"closed": False}), ("/api/chats/5", {"save": False}), ("/api/chats/5/purge", {}),
+                           ("/api/people", person | {"id": ann, "name": "Ann", "groups": ["Shop"]}), ("/api/people", person | {"id": ann, "name": "Ann"}),
+                           ("/api/groups", {"name": "Stock"}), (f"/api/groups/{sales}", {"name": "Sales 2"}), (f"/api/groups/{sales}/delete", {}),
+                           ("/api/settings", {"values": {"poll_sec": 300}}), ("/api/keys", {"name": "openai", "value": "k" * 40}), ("/api/keys", {"name": "openai", "value": None}),
+                           ("/api/decisions/1", {"status": "cancelled"}), ("/api/decisions/1", {"status": "active", "text": "Prices grow"}), ("/api/accounts/1", {"label": "Home"})):
+            answered(await c.post(path, json=body), 200)
+        shop, stock = [await pool.fetchval("SELECT id FROM people_groups WHERE key = $1", k) for k in ("shop", "stock")]
+        answered(await c.post(f"/api/groups/{shop}/merge", json={"into": stock}), 200)
+        told = [r["text"] for r in await pool.fetch("SELECT text FROM audit ORDER BY id")]
+        n = await pool.fetchval("SELECT id FROM audit WHERE text LIKE '%Check the chats every%'")
+        answered(await c.post(f"/api/journal/{n}/undo", json={}), 200)
+        answered(await c.post(f"/api/journal/{n}/undo", json={}), 409, "undone already")
+    assert all(x.startswith("panel, ") for x in told) and len(told) == 20, told
+    english("\n".join(told), 'chat "Bob": save', 'chat "Bob": the agent writes here at once', 'chat "Bob": the agent writes here only what you have confirmed',
+            "writing of the agent in Telegram: only reading -> only for yourself", 'chat "Bob": closed to the agent', 'chat "Bob": open to the agent', 'chat "Bob": do not save',
+            'chat "Bob": delete what is saved', 'directory, Ann: role "", groups "Shop", team False, urgent False', "; taken out of groups: Shop",
+            'group of people "Stock": made', 'group of people "Sales": new name "Sales 2"', 'group of people "Sales 2": deleted, people in it: 0',
+            'group of people "Shop": merged into "Stock", people there 0 -> 0', 'setting "Check the chats every": 120 -> 300', "key of OpenAI: saved", "key of OpenAI: deleted",
+            'decision #1 "prices": cancelled', 'decision #1 "prices": active again, Prices grow', 'account "Private": name "Home"')
+    await pool.execute("DELETE FROM purge_requests; UPDATE core.accounts SET label = '' WHERE id = 1; DELETE FROM dialogs WHERE id IN (5, 111)")
+
+
+async def signing_in(pool) -> None:
+    """What the connector and the collector say of a sign-in: the panel shows it as it is."""
+    runner = admin.web.AppRunner(connector.build_app(None, pool, Path("nothing.pub"), token="itConnectorToken123"))
+    await runner.setup()
+    await admin.web.TCPSite(runner, "127.0.0.1", 8098).start()
+    try:
+        async with httpx.AsyncClient(base_url="http://127.0.0.1:8098", headers={"X-Connector-Token": "itConnectorToken123"}) as c:
+            r = answered(await c.post("/start", json={"user_id": 1}), 200, "no public key on the server")
+            for path, body, status, part in (("/start", {}, 400, "user_id"), ("/start", [], 400, "JSON"), ("/state", {}, 404, "no such sign-in"),
+                                             ("/phone", {"id": r["id"], "value": ""}, 400, "up to 256 characters")):
+                answered(await c.post(path, json=body), status, part)
+    finally:
+        await runner.cleanup()
+    for seconds, said in ((61, "2 min"), (7201, "3 h")):
+        assert connector.reason(errors.FloodWaitError(request=None, capture=seconds)) == f"Telegram asks to wait {said}", seconds
+    english("\n".join([text for _, text in connector.REASONS] + [v for m in (connector, logins) for k, v in vars(m).items() if k.isupper() and isinstance(v, str)]),
+            "start the sign-in again", "already connected by another user")
+
+
+async def recognition(pool) -> None:
+    """Why the recognition stands: for the panel and for the agent."""
+    async with httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(401, json={}))) as http:
+        q = recognizer.Queue(pool, http, "voice", T.MEDIA_ROOT)
+        await pool.execute("INSERT INTO user_settings (key, value) VALUES ('stt_on', 'true')")
+        await q.step(await settings.values(pool))
+        english(q.note, "there is no key of ElevenLabs")
+        await pool.execute("INSERT INTO secrets (name, value, hint) VALUES ('elevenlabs', 'k', 'k')")
+        (T.MEDIA_ROOT / "voice.bin").write_bytes(b"OggS\0\0" + struct.pack("<q", 48000) + bytes(999))
+        await T.message(pool, TEAM, 40, media="voice message", media_kind="voice", media_status="stored", media_path="voice.bin")
+        await q.step(await settings.values(pool))
+    await pool.execute("SELECT recognizer_report($1)", json.dumps({"voice": {"waiting": q.waiting, "note": q.note}}))
+    await says(M.service_status(), "waiting 1; the key is not accepted")
+    async with panel() as c:
+        got = (await c.get("/api/settings")).json()
+        assert got["used"]["voice"]["note"] == got["keys"][0]["status"] == "the key is not accepted", got
+    for status, body, said in ((402, b"", "the money or the free credits"), (403, b"missing_permissions", "no permission"), (400, b"", "the service refused (400)")):
+        english(str(recognizer.refusal(status, body)), said)
+
+
+async def digests(pool) -> None:
+    """The digest: what the model is told, and what the owner gets."""
+    asked, sent = [], []
+
+    async def model(text):
+        asked.append(json.loads(text))
+        new = [digest.NewItem(kind="task", ref=m["ref"], text="Asks you to look", due="Friday") for m in asked[-1]["messages"] if m["text"] == "look, please"]
+        return digest.DigestResult(new=new, closed=[]), 1, 1
+
+    async def fails(_pool):
+        raise RuntimeError("no model")
+    english(digest.SYSTEM, "Always in English, whatever the language of the chat", '"ok, will look"')
+    await pool.execute("DELETE FROM messages; DELETE FROM items")
+    await T.message(pool, TEAM, 1, "look, please", sender_name="Ann")
+    await common.set_state(pool, "failing", '{"5": "x"}')
+    with patch.object(digest, "ask_model", model), patch.object(digest, "send", lambda text: asyncio.sleep(0, sent.append(text))):
+        await digest.run_digest(pool)
+        await digest.run_digest(pool)
+        await pool.execute("DELETE FROM messages")
+        await pool.execute("UPDATE items SET created_at = $1", AT)
+        with patch.object(cfg, "item_ttl_days", 100000):
+            await digest.run_digest(pool)
+        await digest.run_digest(pool)
+        # the last try of the day
+        await pool.execute("INSERT INTO state (key, value, updated_at) VALUES ($1, '2', now() - interval '11 minutes')", f"digest:{datetime.now(NY):%Y-%m-%d} 09:00")
+        with patch.object(digest, "due_slot", lambda _now: "09:00"), patch.object(digest, "run_digest", fails), TestCase().assertLogs("digest", "ERROR"):
+            task = asyncio.create_task(digest.run_service(pool))
+            for _ in range(100):
+                if len(sent) == 5:
+                    break
+                await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.wait([task])
+    day, time = r"\d\d [A-Z][a-z]{2}", r"\d\d:\d\d"
+    assert re.fullmatch(f"{day} {time} - {day} {time}", asked[0]["period"]) and re.fullmatch(f"{day} {time}", asked[0]["messages"][0]["time"]), asked[0]
+    assert re.fullmatch(day, asked[1]["open_items"][0]["since"]), asked[1]
+    first, still, gone, nothing, failed = sent
+    assert re.match(f"<b>Work chats</b> {day} {time} - {day} {time}\n", first), first
+    english(first, "The chat reader has not been working for ", "Chats that cannot be read: 1.", "\n<b>On you</b>\n- Asks you to look (due: Friday) - Ann, ", "\nMessages: 1")
+    english(still, "\n<b>Still open</b>\n- Asks you to look (due: Friday) - since ", ", Ann, <a href=")
+    english(gone, " - since 04 Jun, the message is gone")
+    english(nothing, "Nothing on you.", ", dropped after 7 days: 1")
+    english(failed, "The digest of 09:00 was not made: RuntimeError.")
 
 
 async def accounts(pool) -> None:
@@ -503,7 +678,8 @@ async def main() -> None:
     pool = await common.connect_db()
     await seed(pool)
     scope.pools.ttl = 0
-    for check in (described, messages, not_the_owner, files, live, rules_and_people, counted, accounts, state):
+    for check in (described, messages, not_the_owner, files, live, rules_and_people, counted, accounts, state, pages, in_the_panel, signing_in,
+                  recognition, digests):
         await check(pool)
     print("english checks passed")
 

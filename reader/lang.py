@@ -1,9 +1,10 @@
 # Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
-"""The language of what the agent reads and of what the bot writes to the owner: AGENT_LANG, English or Ukrainian.
+"""The language of what the agent reads, of the panel and of what the bot writes to the owner: AGENT_LANG, English or Ukrainian.
 
 Both texts stand side by side where they are used, tr(<English>, <Ukrainian>): each is a whole sentence with its own word
-order, and a value left out of one of them is seen at once (tests/texts.py checks it). The panel is in Ukrainian only.
-Read once, at the start: the descriptions of the tools are made then."""
+order, and a value left out of one of them is seen at once (tests/texts.py checks it). The pages of the panel have the same tr()
+in panel/src/lib/lang.ts and are told the language by admin.load_pages(). Read once, at the start: the descriptions of the tools
+are made then."""
 from .config import cfg
 
 
