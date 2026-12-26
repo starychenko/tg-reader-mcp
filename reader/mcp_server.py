@@ -877,7 +877,7 @@ async def _resolve(chat: str, prefer_saved: bool = False) -> tuple[int | str, st
         return int(chat), row["title"] if row else chat
     like = chat.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     rows = await (await db()).fetch(
-        f"SELECT id, title FROM v_dialogs WHERE {as_shown('title')} ILIKE '%' || {as_shown('$2')} || '%' "
+        f"SELECT id, title, kind, username, last_date FROM v_dialogs WHERE {as_shown('title')} ILIKE '%' || {as_shown('$2')} || '%' "
         f"ORDER BY (lower({as_shown('title')}) = lower({as_shown('$1')})) DESC, last_date DESC NULLS LAST LIMIT 6", chat, like)
     if not rows:
         raise ValueError(tr(f'chat "{chat}" not found; see list_chats.', f'чат "{chat}" не знайдено; дивись list_chats.') + await scope.some_only())
@@ -889,7 +889,12 @@ async def _resolve(chat: str, prefer_saved: bool = False) -> tuple[int | str, st
             r = next(r for r in rows if r["id"] == saved[0]["id"])
             return r["id"], r["title"]
     if len(exact) > 1 or (len(rows) > 1 and not exact):
-        opts = "; ".join(f'{r["id"]} "{titled(r["title"])}"' for r in rows)
+        names = [titled(r["title"]).lower() for r in rows]
+
+        def about(r) -> str:   # by which the owner can tell two chats of one name
+            marks = [r["kind"], *([f"@{r['username']}"] if r["username"] else []), *([tr("last ", "останнє ") + local(r["last_date"])] if r["last_date"] else [])]
+            return f" ({', '.join(marks)})" if names.count(titled(r["title"]).lower()) > 1 else ""
+        opts = "; ".join(f'{r["id"]} "{titled(r["title"])}"{about(r)}' for r in rows)
         raise ValueError(tr(f'"{chat}" matches several chats: {opts}. Give the id.',
                             f'"{chat}" підходить до кількох чатів: {opts}. Вкажи id.'))
     r = exact[0] if exact else rows[0]

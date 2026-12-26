@@ -584,6 +584,15 @@ async def far_cell(_pool) -> None:
     assert "\n5\tтовар\n" in M.render_doc(doc, page=1, columns="B,D", rows="3-9")[0]   # a short row among the columns asked
 
 
+async def of_one_name(pool) -> None:
+    """Chats of one name: the owner knows no ids, so each is told with what he can know it by."""
+    for chat, title, username, last in ((8031, "Двійник", "dviinyk_a", NOW), (8032, "двійник", None, None), (8033, "Двійник брат", "dviinyk_b", NOW)):
+        await pool.execute("INSERT INTO dialogs (id, title, kind, username, last_date) VALUES ($1, $2, 'user', $3, $4)", chat, title, username, last)
+    r = await failure(M.read_live("Двійник"))
+    assert f'8031 "Двійник" (user, @dviinyk_a, останнє {M.local(NOW)}); ' in r and '8032 "двійник" (user)' in r and '8033 "Двійник брат"' in r and "dviinyk_b" not in r, r
+    await pool.execute("DELETE FROM dialogs WHERE id BETWEEN 8031 AND 8033")
+
+
 async def album(pool) -> None:
     """Files sent in one second and answers cut by size: the hints lead through every file exactly once."""
     line = "годинник " + "опис " * 100
@@ -2531,7 +2540,7 @@ async def ten_accounts(pool) -> None:
             assert [re.findall(r"-(\d+)-", s) for s in sections] == [[str(i)] * (2 if name == "search_saved" else 1) for i in range(1, 11)], text
 
 
-CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, album, waiting,
+CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting,
           people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
