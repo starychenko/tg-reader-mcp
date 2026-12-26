@@ -94,11 +94,17 @@ def nothing_of_ours() -> None:
     assert "secret-of-the-test" not in str(env) and "TG_API_HASH" not in env, env
 
 
+def homeless() -> None:
+    """Nor does it know the folder of the user: on Windows, and on Linux for a user without a name, Path.home() fails there."""
+    with child("import pathlib\npathlib.Path.home = None\nimport reader.parse_file\nprint('{\"ok\": true}')"):
+        parse_file.run(["doc"])
+
+
 if __name__ == "__main__":
     import tempfile
     with tempfile.TemporaryDirectory(prefix="tgr-parse-") as tmp:
         os.environ["TGR_TMP"] = tmp
-        for check in (reads, limits, left_behind, pictures, nothing_of_ours):
+        for check in (reads, limits, left_behind, pictures, nothing_of_ours, homeless):
             check()
             print(f"{check.__name__}: ok")
     sys.exit(0)

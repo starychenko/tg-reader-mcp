@@ -6,7 +6,11 @@ order, and a value left out of one of them is seen at once (tests/texts.py check
 in panel/src/lib/lang.ts and are told the language by admin.load_pages(). Read once, at the start: the descriptions of the tools
 are made then."""
 from .config import cfg
-from .lite.home import RUN
+
+if cfg.lite:
+    from .lite.home import RUN
+else:   # nor does the child of parse_file.py come here: it is told of no folder of the user, and without one home.py fails on Windows
+    RUN = ""
 
 
 def tr(en: str, uk: str) -> str:
