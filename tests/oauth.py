@@ -11,6 +11,7 @@ import os
 import socket
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
@@ -381,6 +382,13 @@ async def refreshing(way: Way, pool) -> None:
     left = {r["kind"]: r["left"] for r in await pool.fetch("SELECT kind, round(extract(epoch FROM expires_at - now()) / 3600) AS left FROM core.app_tokens t "
                                                            "JOIN core.app_grants g ON g.id = grant_id WHERE client_id = $1 AND t.used_at IS NULL", CLIENT)}
     assert left == {"access": 1, "refresh": 1440}, left
+    async with pool.acquire() as con:   # the same where the clocks are changed tomorrow, and back in a hundred days
+        t = con.transaction()
+        await t.start()
+        await con.execute("SELECT set_config('TimeZone', 'AAA0BBB,J' || ($1::int + 1) || ',J' || (($1::int + 100) % 365 + 1), true)", date.today().timetuple().tm_yday % 365)
+        new = await oauth.issue(con, await con.fetchval("SELECT id FROM core.app_grants WHERE client_id = $1", CLIENT))
+        assert await con.fetchval("SELECT extract(epoch FROM expires_at - now()) / 3600 FROM core.app_tokens WHERE hash = $1", oauth._hash(new["refresh_token"])) == 1440
+        await t.rollback()
     await pool.execute("UPDATE core.app_tokens SET expires_at = now() WHERE kind = 'access'")
     assert (await way.call(one["access_token"])).status_code == 401
     assert (await way.refresh(one["refresh_token"], client_id=None)).status_code == 200
