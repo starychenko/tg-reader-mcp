@@ -151,6 +151,7 @@ TOK = "123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw4"
 assert TOKEN_RE.sub("<hidden>", f"POST https://api.telegram.org/bot{TOK}/sendMessage") == \
     "POST https://api.telegram.org/<hidden>/sendMessage"
 assert TOKEN_RE.sub("<hidden>", f"refresh_token=tgr_{'aB3-_' * 8}abc&x tga_{'aB3-_' * 8}abc") == "refresh_token=<hidden>&x <hidden>"
+assert TOKEN_RE.sub("<hidden>", f'"secret": "whsec_{"aB3+/" * 8}abc=", x') == '"secret": "<hidden>", x'
 import logging
 try:
     raise RuntimeError(f"url https://api.telegram.org/bot{TOK}/x")

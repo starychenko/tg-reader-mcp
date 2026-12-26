@@ -5,7 +5,8 @@
 # recognizer: voice and photos to text, has the keys of those services (from the database).
 # notifier:  urgent alerts, has the bot token only.
 # connector: signing in from the panel; seals the new session with the public key, cannot open any.
-# courier:   reads what an app that wants to connect says of itself, at the address it names; has nothing else (MCP_ORIGIN).
+# courier:   reads what an app that wants to connect says of itself, at the address it names, and tells the apps that wait for it
+#            that there is a new message, never what is in it; has nothing else (MCP_ORIGIN).
 # login:     one-off, profile "login": the only service that can write the session files.
 x-hardening: &hardening
   read_only: true
@@ -230,8 +231,9 @@ services:
     pids_limit: 64
     networks: [internal, egress]
 
-  # the way out for what a stranger names (reader/courier.py): fetches the document of an app that asks to be connected. It has neither
-  # keys nor data, its database role sees only those addresses; mcp and admin have no way out at all.
+  # the way out for what a stranger names (reader/courier.py): fetches the document of an app that asks to be connected, and posts to the
+  # apps that asked for it which message is new. It has no keys; its database role sees those addresses and numbers of messages, never a
+  # word of them. mcp and admin have no way out at all.
   courier:
     <<: *hardening
     image: local/tg-reader:latest
