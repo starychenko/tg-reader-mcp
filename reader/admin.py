@@ -785,14 +785,13 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
     async def said_by(client_id: str) -> str:
         """What an app says of itself: the courier fetches it, the panel has no way out."""
         db = await pools.user(user_id())
-        async with db.acquire() as con, con.transaction():
-            await con.execute("DELETE FROM core.app_clients WHERE client_id = $1", client_id)
+        async with db.acquire() as con, con.transaction():   # and not once it is read: another page may be waiting for the same answer
+            await con.execute("DELETE FROM core.app_clients WHERE client_id = $1 OR asked_at < now() - interval '1 minute'", client_id)
             await con.execute("INSERT INTO core.app_clients (client_id) VALUES ($1) ON CONFLICT DO NOTHING", client_id)
         until, r = time.monotonic() + APP_SEC, None
         while r is None and time.monotonic() < until:
             await asyncio.sleep(0.2)
             r = await db.fetchrow("SELECT document, error FROM core.app_clients WHERE client_id = $1 AND (document IS NOT NULL OR error <> '')", client_id)
-        await db.execute("DELETE FROM core.app_clients WHERE client_id = $1", client_id)
         if r is None or r["document"] is None:
             raise oauth.Wrong(r["error"] if r else tr("nobody has gone to look who it is: is the service courier running?",
                                                       "ніхто не пішов дізнатися, хто це: чи працює сервіс courier?"))
@@ -831,7 +830,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 raise ValueError
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
-        at, it = asks.get(number, (0.0, None))
+        at, it = asks.pop(number, (0.0, None))   # before anything is waited for: one answer to one question
         if it is None or time.monotonic() - at > ASK_SEC:
             return web.json_response({"error": tr("this has waited for too long or is answered already: connect the app once more, from the app itself",
                                                   "це чекало задовго або вже має відповідь: підключи застосунок ще раз, із самого застосунку")}, status=409)
@@ -839,7 +838,6 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             async with (await pools.user(user_id())).acquire() as con, con.transaction():
                 code = await oauth.allow(con, it)
                 await audit(con, of_app(it.client_id, it.name) + tr("connected", "підключено"))
-        del asks[number]
         return web.json_response({"to": oauth.back(it, code=code) if yes else oauth.back(it, error="access_denied")})
 
     def of_app(client_id: str, name: str) -> str:

@@ -40,7 +40,7 @@ CREATE TABLE IF NOT EXISTS core.logins (         -- sign-ins made by the connect
 );
 -- apps connected by OAuth (reader/oauth.py), with MCP_ORIGIN set. None of it gets into the daily dumps (docker-compose.yml): a restored
 -- copy must not give back the access that was taken away
-CREATE TABLE IF NOT EXISTS core.app_clients (    -- what an app says of itself, while the owner decides: the panel asks, the courier brings
+CREATE TABLE IF NOT EXISTS core.app_clients (    -- what an app says of itself: the panel asks, the courier brings, a later question clears away
     client_id   text PRIMARY KEY,                -- the address of that document
     asked_at    timestamptz NOT NULL DEFAULT now(),
     document    text,

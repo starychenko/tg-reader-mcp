@@ -152,6 +152,10 @@ async def way_out() -> None:
             raise AssertionError(await courier.fetch("http://localhost:8097/good"))   # a name that leads to our own machine
         except oauth.Wrong as e:
             assert "не відповідає" in str(e) and len(hits) == n, hits[n:]
+    try:
+        raise AssertionError(await courier.fetch(f"https://{'a' * 64}.example/c"))   # not even a name: the courier must live on
+    except oauth.Wrong as e:
+        assert "не відповідає" in str(e), e
     await runner.cleanup()
 
 
@@ -219,7 +223,13 @@ async def whole(way: Way, pool) -> None:
     asked = await way.ask()
     assert asked.pop("id") and asked == {"name": "Чат", "host": "chat.example", "to": "chat.example", "loopback": False, "closed": 2,
                                          "accounts": [{"title": await pool.fetchval("SELECT title FROM core.account_titles"), "writes": "self", "direct": 1}]}, asked
-    assert await pool.fetchval("SELECT count(*) FROM core.app_clients") == 0
+    # the same in two pages, or in one opened again: neither takes the answer away from the other
+    with patch.object(admin, "APP_SEC", 2):
+        async def later() -> dict:
+            await asyncio.sleep(0.1)
+            return await way.ask()
+        one, two = await asyncio.gather(way.ask(), later())
+        assert one["id"] != two["id"] and one["host"] == two["host"]
     asked = await way.ask(client_id=CODER, redirect_uri="http://localhost:5555/callback")
     assert (asked["name"], asked["host"], asked["to"], asked["loopback"]) == ("Coder", "code.example", "localhost", True), asked
     for change, why in (({"resource": None}, MCP + "/mcp"), ({"client_id": "https://nobody.example/c"}, "не відповідає"),
@@ -228,7 +238,10 @@ async def whole(way: Way, pool) -> None:
         assert r.status_code == 400 and why in r.json()["error"], r.text
     with patch.object(admin, "APP_SEC", 0.5), patch.object(courier, "answer", lambda *_a: asyncio.sleep(0)):
         r = await way.post("ask", {"query": query()})
-        assert r.status_code == 400 and "courier" in r.json()["error"] and await pool.fetchval("SELECT count(*) FROM core.app_clients") == 0, r.text
+        assert r.status_code == 400 and "courier" in r.json()["error"], r.text   # what it has said before is not taken for an answer
+    await pool.execute("UPDATE core.app_clients SET asked_at = now() - interval '2 minutes'")
+    await way.ask()
+    assert await pool.fetchval("SELECT array_agg(client_id) FROM core.app_clients") == [CLIENT]   # what nobody waits for goes away
     for path, body in (("ask", {}), ("ask", {"query": 1}), ("ask", []), ("answer", {"id": "x"}), ("answer", {"id": "x", "allow": 1}), ("answer", {"id": 1, "allow": True})):
         assert (await way.post(path, body)).status_code == 400, (path, body)
 
@@ -241,6 +254,12 @@ async def whole(way: Way, pool) -> None:
     with patch.object(admin, "ASK_SEC", 0):
         assert (await way.post("answer", {"id": it, "allow": True})).status_code == 409
     assert await pool.fetchval("SELECT count(*) FROM core.app_grants") == 0 == await pool.fetchval("SELECT count(*) FROM audit")
+    it = (await way.ask())["id"]
+    got = sorted(await asyncio.gather(*(way.post("answer", {"id": it, "allow": True}) for _ in range(3))), key=lambda r: r.status_code)
+    assert [r.status_code for r in got] == [200, 409, 409] and await pool.fetchval("SELECT count(*) FROM core.app_grants") == 1, [r.text for r in got]
+    r = await way.exchange(parse_qs(urlsplit(got[0].json()["to"]).query)["code"][0])
+    assert r.status_code == 200, r.text   # the code he was sent away with is the one that works
+    await pool.execute("DELETE FROM core.app_grants; DELETE FROM audit")
 
     # yes: the code is changed for tokens, once
     code = await way.code()
