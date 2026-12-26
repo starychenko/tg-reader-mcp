@@ -29,15 +29,16 @@ jobs:
           PY
       - name: Build
         run: uv build
-      - name: PyPI will show the README
-        run: uvx twine@7.0.0 check --strict dist/*
-      - name: The wheel works in a clean place
-        run: uvx --from dist/*.whl tg-reader-mcp --version
+      # before the checks: they run packages that nobody has pinned, and what is published is what was built. If one of them fails, "pypi" does not start
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
         with:
           name: dist
           path: dist/
           if-no-files-found: error
+      - name: PyPI will show the README
+        run: uvx twine@7.0.0 check --strict dist/*
+      - name: The wheel works in a clean place
+        run: uvx --from dist/*.whl tg-reader-mcp --version
 
   pypi:
     needs: build
