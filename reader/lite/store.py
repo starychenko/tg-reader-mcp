@@ -119,6 +119,9 @@ def _upgrade(con: sqlite3.Connection) -> int:
                 con.executemany("INSERT INTO people_groups (key, name) VALUES (?, ?)", names.items())
                 con.executemany("INSERT INTO people_group_members (group_id, directory_id) SELECT (SELECT id FROM people_groups WHERE key = ?), ?",
                                 members)
+            if version:   # the copies of that version have yet to see it and end: owner.older()
+                con.execute("INSERT INTO state (key, value) VALUES ('upgraded', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value, "
+                            "updated_at = excluded.updated_at", (str(version),))
             con.execute(f"PRAGMA user_version = {VERSION}")
         con.execute("COMMIT")
     except BaseException:

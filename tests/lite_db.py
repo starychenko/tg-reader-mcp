@@ -212,6 +212,9 @@ async def upgraded() -> None:
     assert was == now, set(was) ^ set(now)
     assert await dbs[0].fetchval("SELECT text FROM messages WHERE msg_id = 5") == "kept"
     assert await dbs[0].fetchval("PRAGMA user_version") == store.VERSION
+    # when it was: the copies of that version take a moment to end (owner.older). A new file has none to wait for
+    upgraded_at = "SELECT value FROM state WHERE key = 'upgraded' AND updated_at > now() - interval '1 minute'"
+    assert (await dbs[0].fetchval(upgraded_at), await dbs[-1].fetchval(upgraded_at)) == ("1", None)
     # a chat where the owner confirmed each message is not one where agents write at once
     assert await dbs[0].fetchval("SELECT count(*) FROM direct_chats") == 0 == await dbs[0].fetchval("SELECT count(*) FROM sqlite_schema WHERE name = 'writable_chats'")
     # the one department of a person became groups, whole but for " / "; that happens once: the next start brings nothing back

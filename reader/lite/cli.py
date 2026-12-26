@@ -304,6 +304,156 @@ async def cmd_allow(args) -> None:
     await _with_db(allow)
 
 
+async def _seen(pool) -> str:
+    """What agents see, in words."""
+    from .. import sight
+    from ..lang import tr
+    if (await sight.now(pool)).chosen is None:
+        return tr("Agents see all the chats but the closed ones.", "Агенти бачать усі чати, крім закритих.")
+    n = (await sight.opens(pool, 1))["n"]
+    return tr(f"Agents see only what you have chosen, chats: {n}.", f"Агенти бачать лише вибране тобою, чатів: {n}.")
+
+
+async def _named(pool, folder: str | None = None) -> None:
+    """The chats that agents are about to see, for the owner to look at: of the folder, or all that they see while only the chosen ones are seen."""
+    from .. import sight
+    from ..lang import tr
+    there = await sight.opens(pool, 1, folder)
+    for c in there["chats"]:
+        print(f"{c['id']:>16}  {line(c['title'])}" + (tr(" (an agent has put it there, unmuted or unarchived it)", " (сюди його додав, увімкнув йому звук або повернув з архіву агент)")
+                                                      if c["by_agent"] else ""))
+    if left := there["n"] - len(there["chats"]):
+        print(tr(f"and {left} more", f"і ще {left}"))
+
+
+def _nothing_chosen() -> str:
+    from ..lang import tr
+    return tr(f"Nothing is chosen. To choose: {home.NAME} choose <chat> or {home.NAME} choose --folder <name>",
+              f"Нічого не вибрано. Вибрати: {home.NAME} choose <чат> або {home.NAME} choose --folder <назва>")
+
+
+async def _choices(pool) -> None:
+    """What is chosen, whether it counts now or not."""
+    from ..lang import tr
+    print(await _seen(pool))
+    there = {f.lower() for f in json.loads(await pool.fetchval("SELECT value FROM state WHERE key = 'folders'") or "[]")}
+    folders = [line(r["name"]) + ("" if r["name"].lower() in there else tr(" (not in Telegram)", " (немає в Telegram)"))
+               for r in await pool.fetch("SELECT name FROM chosen_folders ORDER BY lower(name)")]
+    rows = await pool.fetch("SELECT chat_id, coalesce(d.title, c.title) AS title FROM chosen_chats c LEFT JOIN dialogs d ON d.id = c.chat_id ORDER BY 2, 1")
+    if folders:
+        print(tr("Chosen folders: ", "Вибрані папки: ") + ", ".join(folders))
+    if rows:
+        print(tr("Chosen chats:", "Вибрані чати:"))
+    for r in rows:
+        print(f"{r['chat_id']:>16}  {line(r['title'])}")
+    if not folders and not rows:
+        print(_nothing_chosen())
+    if not await pool.fetchval("SELECT 1 FROM chosen_only"):
+        print(tr(f"To show agents only what is chosen: {home.NAME} sees chosen", f"Показувати агентам лише вибране: {home.NAME} sees chosen"))
+
+
+async def _only_chosen(pool) -> None:
+    """Said only once it is so: a copy of an older version shows its agent every chat."""
+    from .. import journal, sight
+    from ..lang import tr
+    from . import owner
+    from .login import Stop
+    async with pool.acquire() as con, con.transaction():
+        if await sight.only(con, True):
+            await journal.told(con, tr("agents see only the chosen chats", "агенти бачать лише вибрані чати"), owner=True)
+    if at := await owner.older(pool):
+        raise Stop(tr(f"It is noted, but not so yet: a copy of an older version of the program is running, process {at.get('pid')}, and its agent sees all the chats. "
+                      f"Close all AI clients and {home.NAME} serve, then run {home.NAME} sees chosen again.",
+                      f"Записано, але ще не діє: працює копія старішої версії програми, процес {at.get('pid')}, і її агент бачить усі чати. "
+                      f"Закрий усі AI-клієнти і {home.NAME} serve, потім запусти {home.NAME} sees chosen ще раз."))
+
+
+async def _choose_folders(pool, names: list[str]) -> None:
+    from .. import journal, sight
+    from ..lang import tr
+    for name in names:
+        print(tr(f"Folder {line(name)}:", f"Папка {line(name)}:"))
+        await _named(pool, name)
+    await _agreed(tr("Agents will see these chats, and any that comes to be in the folder later.", "Агенти бачитимуть ці чати й усі, що потраплять у папку пізніше."))
+    async with pool.acquire() as con, con.transaction():
+        for name in names:
+            if await sight.folder(con, name, True):
+                await journal.told(con, tr(f'folder "{name}": chosen for agents to see', f'папка "{name}": вибрано, щоб агенти бачили'), owner=True)
+
+
+async def cmd_sees(args) -> None:
+    from .. import journal, sight
+    from ..lang import tr
+    from .login import ask_sight, person
+
+    async def sees(pool) -> None:
+        if args.what == "all":
+            if await pool.fetchval("SELECT 1 FROM chosen_only"):
+                _person("sees all")
+                await _agreed(tr("Agents will see all your chats but the closed ones, those that come later too.", "Агенти бачитимуть усі твої чати, крім закритих, і ті, що зʼявляться пізніше."))
+                async with pool.acquire() as con, con.transaction():
+                    if await sight.only(con, False):
+                        await journal.told(con, tr("agents see all the chats but the closed ones", "агенти бачать усі чати, крім закритих"), owner=True)
+            print(await _seen(pool))
+            return
+        if not args.what:
+            await _choices(pool)
+            return
+        await _only_chosen(pool)   # to show less needs nobody
+        print(await _seen(pool))
+        if await pool.fetchval("SELECT 1 FROM chosen_chats UNION ALL SELECT 1 FROM chosen_folders"):
+            await _named(pool)
+        elif person() and (names := await ask_sight(pool, every=False)):
+            await _choose_folders(pool, names)
+            print(await _seen(pool))
+        else:
+            print(_nothing_chosen())
+    await _with_db(sees)
+
+
+async def cmd_choose(args) -> None:
+    from .. import journal, sight
+    from ..lang import tr
+    from .login import Stop
+
+    async def folder(pool) -> None:
+        name = args.folder
+        if not args.no:
+            _person("choose")
+            names = json.loads(await pool.fetchval("SELECT value FROM state WHERE key = 'folders'") or "null")
+            if names is None:
+                raise Stop(_not_yet())
+            if not (there := [f for f in names if f.lower() == name.lower()]):
+                raise Stop(tr(f"There is no such folder: {name}. There are: {', '.join(map(line, names)) or '-'}.", f"Такої папки немає: {name}. Є: {', '.join(map(line, names)) or '-'}."))
+            await _choose_folders(pool, there)
+            print(tr(f'The folder "{line(there[0])}" is chosen.', f'Папку "{line(there[0])}" вибрано.'), await _seen(pool))
+            return
+        async with pool.acquire() as con, con.transaction():
+            if was := await sight.folder(con, name, False):
+                await journal.told(con, tr(f'folder "{name}": not chosen any more', f'папка "{name}": більше не вибрана'), owner=True)
+        print(tr(f'The folder "{line(name)}" is not chosen any more.', f'Папку "{line(name)}" більше не вибрано.') if was else
+              tr(f'The folder "{line(name)}" was not chosen.', f'Папку "{line(name)}" і так не було вибрано.'), await _seen(pool))
+
+    async def chat(pool) -> None:
+        if not args.no:   # to take it back needs nobody
+            _person("choose")
+        ids, title = await _find(pool, args.chat, more="chosen_chats")
+        shown = line(title)
+        if not args.no:
+            if await pool.fetchval("SELECT 1 FROM closed_chats WHERE chat_id = ANY($1::bigint[])", ids):
+                raise Stop(tr(f'"{shown}" is closed to the agent: {home.NAME} open opens it.', f'"{shown}" закрито для агента: відкриває {home.NAME} open.'))
+            await _agreed(tr(f'Agents will see "{shown}", what is saved of it and what is in Telegram.', f'Агенти бачитимуть "{shown}": і збережене, і те, що в Telegram.'))
+        async with pool.acquire() as con, con.transaction():
+            if new := await sight.choose(con, ids, title, not args.no):
+                await journal.told(con, tr(f'chat "{title}": not chosen any more', f'чат "{title}": більше не вибраний') if args.no else
+                                   tr(f'chat "{title}": chosen for agents to see', f'чат "{title}": вибрано, щоб агенти бачили'), owner=True)
+        print(tr(f'"{shown}" is chosen.', f'"{shown}" вибрано.') if not args.no else
+              tr(f'"{shown}" is not chosen any more.', f'"{shown}" більше не вибрано.') if new else tr(f'"{shown}" was not chosen.', f'"{shown}" і так не було вибрано.'), await _seen(pool))
+        if args.no and await pool.fetchval("SELECT 1 FROM chosen_now WHERE id = ANY($1::bigint[])", ids):
+            print(tr("It is in a chosen folder too, so agents see it all the same.", "Він є і у вибраній папці, тож агенти бачать його й далі."))
+    await _with_db(folder if args.folder else chat if args.chat else _choices)
+
+
 async def cmd_approve(_args) -> None:
     from .. import confirm
     from ..lang import tr
@@ -356,6 +506,7 @@ async def cmd_status(_args) -> None:
                  f"Chats saved: {n['chats']}, messages {n['messages']}, history still being read: {n['left']}\nClosed to the agent: {n['closed']}",
                  f"Тека: {home.HOME}\nTelegram: {signed}\nВостаннє читалось: {beat}\nПапки, що зберігаються: {', '.join(cfg.folders) or '-'}\n"
                  f"Чатів зберігається: {n['chats']}, повідомлень {n['messages']}, історія ще дочитується: {n['left']}\nЗакрито для агента: {n['closed']}"))
+        print(await _seen(pool))
         print(tr("Writing in Telegram: ", "Запис у Telegram: ") + _level(await permits.level(pool)))
         if waiting := await pool.fetchval(f"SELECT count(*) FROM requests WHERE {confirm.OPEN}"):
             print(tr(f"Waiting for your answer: {waiting}. To answer: {home.NAME} approve", f"Чекає твоєї відповіді: {waiting}. Відповісти: {home.NAME} approve"))
@@ -414,6 +565,13 @@ def parser() -> argparse.ArgumentParser:
     c.add_argument("--delete", action="store_true", help="and delete what is saved of it")
     c = sub.add_parser("open", help="open a closed chat to the agent")
     c.add_argument("chat", help="number, @name or title")
+    c = sub.add_parser("sees", help="which chats agents see; without a word: show it")
+    c.add_argument("what", nargs="?", choices=("all", "chosen"), help="all: every chat but the closed ones; chosen: only the chats and folders you choose")
+    c = sub.add_parser("choose", help="a chat or a folder of Telegram that agents see while they see only the chosen ones; without one: list them")
+    c.add_argument("--no", action="store_true", help="not any more")
+    c = c.add_mutually_exclusive_group()
+    c.add_argument("chat", nargs="?", help="number, @name or title")
+    c.add_argument("--folder", metavar="NAME", help="a folder of Telegram with all that is in it, now and later")
     c = sub.add_parser("writes", help="what agents may do in Telegram; without a level: show it")
     c.add_argument("level", nargs="?", choices=("off", "self", "send"), help="off: only read; self: also what nobody else sees (notes, drafts, folders, archive, sound); "
                    "send: also messages when you ask for them, at once in the chats you allow, in any other each once you have confirmed it")
