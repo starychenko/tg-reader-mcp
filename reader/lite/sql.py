@@ -78,11 +78,11 @@ TOLD = ("""Any SELECT, read-only, for counts and summaries. The database is SQLi
     v_doc_rows, the rows of files (chat_id, chat, msg_id, date, file, sheet_no, sheet, row_num, cells, line, header_row
     (0 if it was not found), hdr), v_chats, v_dialogs, v_directory, v_decisions, v_tool_calls. A column that is not there is answered with
     those that are.
-    A cell is text, cell(cells, 'D') or cell(cells, 4). As a number: num(cell(cells, 'D')), NULL if it is not one; a single comma is the
-    decimal one, so "$1,234" is num(translate(cell(cells, 'D'), '$,', '')). As a date: dt(cell(cells, 'B')). Two sums are the same if
-    round(a - b, 2) = 0. Leave out the header (row_num <= header_row) and the rows of totals: SELECT cell(cells, 'B') AS city,
-    sum(num(cell(cells, 'D'))) FROM v_doc_rows WHERE chat_id = -100123 AND msg_id = 123 AND row_num > header_row
-    AND cell(cells, 'A') LIKE '%watch%' GROUP BY 1. LIKE takes no notice of the case.
+    A cell is text, cell(cells, 'D') or cell(cells, 4): compare and add them as numbers only through num(cell(cells, 'D')), NULL if it is
+    not one; a single comma is the decimal one, so "$1,234" is num(translate(cell(cells, 'D'), '$,', '')). As a date:
+    dt(cell(cells, 'B')). Two sums are the same if round(a - b, 2) = 0. Leave out the header (row_num <= header_row) and the rows
+    of totals: SELECT cell(cells, 'B') AS city, sum(num(cell(cells, 'D'))) FROM v_doc_rows WHERE chat_id = -100123 AND msg_id = 123
+    AND row_num > header_row AND cell(cells, 'A') LIKE '%watch%' GROUP BY 1. LIKE takes no notice of the case.
     Dates are text in the time zone {tz}, "2026-12-17 14:30:00": date >= date(now(), '-7 day'), strftime('%Y-%m', date).
     Up to 500 rows in the answer, 30 s per query.""",
     """Довільний SELECT лише на читання - для підрахунків і зведень. База - SQLite. Views:
@@ -93,11 +93,11 @@ TOLD = ("""Any SELECT, read-only, for counts and summaries. The database is SQLi
     v_doc_rows, рядки файлів (chat_id, chat, msg_id, date, file, sheet_no, sheet, row_num, cells, line, header_row
     (0, якщо не знайдено), hdr), v_chats, v_dialogs, v_directory, v_decisions, v_tool_calls. На колонку, якої немає, відповідь
     перелічить наявні.
-    Клітинка - текст, cell(cells, 'D') або cell(cells, 4). Як число: num(cell(cells, 'D')), NULL, якщо не число; одна кома -
-    десяткова, тож "$1,234" - це num(translate(cell(cells, 'D'), '$,', '')). Як дата: dt(cell(cells, 'B')). Дві суми однакові, якщо
-    round(a - b, 2) = 0. Відсікай заголовок (row_num <= header_row) і рядки "Разом"/"Итого": SELECT cell(cells, 'B') AS city,
-    sum(num(cell(cells, 'D'))) FROM v_doc_rows WHERE chat_id = -100123 AND msg_id = 123 AND row_num > header_row
-    AND cell(cells, 'A') LIKE '%годинник%' GROUP BY 1. LIKE не зважає на регістр.
+    Клітинка - текст, cell(cells, 'D') або cell(cells, 4): порівнюй і додавай їх як числа лише через num(cell(cells, 'D')), NULL, якщо
+    не число; одна кома - десяткова, тож "$1,234" - це num(translate(cell(cells, 'D'), '$,', '')). Як дата: dt(cell(cells, 'B')).
+    Дві суми однакові, якщо round(a - b, 2) = 0. Відсікай заголовок (row_num <= header_row) і рядки "Разом"/"Итого":
+    SELECT cell(cells, 'B') AS city, sum(num(cell(cells, 'D'))) FROM v_doc_rows WHERE chat_id = -100123 AND msg_id = 123
+    AND row_num > header_row AND cell(cells, 'A') LIKE '%годинник%' GROUP BY 1. LIKE не зважає на регістр.
     Дати - текст у часовому поясі {tz}, "2026-12-17 14:30:00": date >= date(now(), '-7 day'), strftime('%Y-%m', date).
     До 500 рядків відповіді, 30 с на запит.""")
 

@@ -1479,33 +1479,38 @@ def parse_cursor(s: str) -> tuple[int, int]:
 
 @tool(READ, "all", title=("Search the archive", "Пошук в архіві"),
       uk="""Пошук у збереженому архіві (обрані чати; строк зберігання задає власник). Найновіші спершу.
-    query - слова в будь-якому порядку, усі мають бути в повідомленні: "подарунки постачальникам"; будь-яке з них - через " | ":
-    "акція | промо | знижка" (вище ті, де збіглось більше слів). Слова знаходяться в усіх формах (подарунки -> подарунок), українські й
-    російські - в обох написаннях (акція -> акции), англійські теж (paid -> pay), але не похідні; "фраза в лапках" - точно.
-    Шукає в тексті, назвах файлів, опитуваннях, посиланнях (адреси і їхні слова) і в розпізнаному з голосових та фото, не в
-    цитатах; усередині файлів (Excel, PDF, Word) - search_files.
-    topic - тема форуму chat (назва або id); sender - частина імені автора або ім'я з "(id ...)" зі списку ("я" - власник);
-    since/until - дати (2026-12-17 або 17.12.2026; until-дата включно) або час "2026-12-17 14:30";
-    to_me - лише де власника згадали чи відповіли йому; with_files - лише з вкладеннями;
-    context=1..5 - кожна знахідка з N сусідніми повідомленнями теми, повідомленням, на яке вона відповідає, і відповідями на неї
-    (тоді не більше 10 знахідок).
-    Без query - останні повідомлення за фільтрами. Гортати далі: older_than / offset з підказки в кінці.""")
+    query - слова в будь-якому порядку, усі мають бути в повідомленні: "подарунки постачальникам";
+    будь-яке зі слів - через " | " або " або ": "акція | промо | знижка" (вище ті, де збіглось більше слів); до 30 слів.
+    Шукає в тексті повідомлень, назвах файлів, опитуваннях, посиланнях (адреси і слова, під якими вони сховані) і в розпізнаному
+    з голосових та фото, не в цитатах; усередині файлів (Excel, PDF, Word) - search_files.
+    Форми слів і укр/рос написання враховуються (подарунки -> подарунок, акція -> акции), англійські теж (company -> companies,
+    paid -> pay), але не похідні слова; "фраза в лапках" - точно.
+    chat - один чат; topic - тема форуму в ньому (назва або id); sender - частина імені автора або ім'я з "(id ...)" зі списку
+    ("я" - власник);
+    since/until - дати (2026-12-17 або 17.12.2026; until-дата включно, until з часом "2026-12-17 14:30" - до цього часу);
+    to_me - лише де власника згадали чи відповіли йому; with_files - лише з вкладеннями.
+    context=1..5 - кожна знахідка з N сусідніми повідомленнями тієї ж теми, повідомленням, на яке вона відповідає, і
+    відповідями на неї (тоді не більше 10 знахідок).
+    Без query - останні повідомлення за фільтрами. Гортати далі: older_than / offset з підказки в кінці відповіді.""")
 async def search_saved(query: str = "", chat: str | int | None = None, topic: str | int | None = None, sender: str | None = None,
                        since: str | None = None, until: str | None = None, to_me: bool = False,
                        with_files: bool = False, context: int = 0, limit: int = 50,
                        older_than: str | None = None, offset: int = 0, account: AccountArg = None) -> str:
     """Search the saved archive (chosen chats; the owner sets how long it is kept). Newest first.
-    query: words in any order, all of them must be in the message: "invoice supplier"; any of them, with " | " between them:
-    "sale | promo | discount" (messages with more of them come first). Words are found in all their forms ("paid" finds "pay"), Ukrainian
-    and Russian ones in the spelling of either language, English ones inside longer words too, but not as other words of the same
-    root: "supply" does not find "supplier", the shared "suppl" finds both. A "phrase in quotes": these words together, in this order.
-    It looks in the text, names of files, polls, links (addresses and their words) and what was recognized in voice messages and
-    photos, not in quotes; inside files (Excel, PDF, Word): search_files.
-    topic: of a forum chat (title or id); sender: a part of the author's name, or a name with "(id ...)" from a list ("me": the owner);
-    since/until: dates (2026-12-17 or 17.12.2026; the until day is included) or a time "2026-12-17 14:30";
-    to_me: only where the owner is mentioned or answered; with_files: only with attachments;
-    context=1..5: each hit with N messages before and after it in its topic, the message it answers and the answers to it
-    (then 10 hits at most).
+    query: words in any order, all of them must be in the message: "invoice supplier";
+    any of the words: with " | " or " or " between them: "sale | promo | discount" (messages with more of them come first); up to 30 words.
+    It looks in the text of messages, names of files, polls, links (the addresses and the words they are under) and what was
+    recognized in voice messages and photos, not in quotes; inside files (Excel, PDF, Word): search_files.
+    English words are found in their other forms ("company" finds "companies", "paid" finds "pay") and inside longer words, but
+    not as other words of the same root: "supply" does not find "supplier", the shared "suppl" finds both. Ukrainian and
+    Russian words are found in all their forms and in the spelling of either language. A "phrase in quotes": these words
+    together, in this order.
+    chat: one chat; topic: a forum topic in it (title or id); sender: a part of the author's name,
+    or a name with "(id ...)" from a list ("me" is the owner);
+    since/until: dates (2026-12-17 or 17.12.2026; the until day is included, until with a time "2026-12-17 14:30": up to it);
+    to_me: only where the owner is mentioned or answered; with_files: only with attachments.
+    context=1..5: each hit with N messages before and after it in the same topic, the message it answers and the
+    answers to it (then 10 hits at most).
     Without query: the latest messages that match the filters. Next page: older_than / offset from the hint at the end."""
     await load_roles()
     pool = await db()
@@ -1760,18 +1765,21 @@ MEDIA = Literal["photo", "video", "file", "link", "voice", "music"]
 
 
 @tool(READ, "all", live=True, title=("Search my chats in Telegram", "Пошук у моїх чатах онлайн"),
-      uk="""Онлайн-пошук прямо в Telegram (уся історія, будь-який чат). Без chat - по всіх чатах акаунта. Найновіші спершу.
+      uk="""Онлайн-пошук прямо в Telegram (уся історія, будь-який чат). Без chat - по всіх чатах акаунта.
     Шукає пошуком Telegram: слово чи фраза, без "|" і форм слів. topic - лише одна тема форуму chat (назва або id).
-    media - лише повідомлення такого виду (voice - і відеокружечки); query тоді можна не давати.
+    media - лише фото, відео, файли, посилання, голосові (з відеокружечками) чи музика; query тоді можна не давати.
     chat - і чужий публічний канал чи група за @username; знайти такий - search_telegram.
-    since/until - дати (until-дата включно) або час "2026-12-17 14:30". Гортати далі (старші) - з підказки в кінці.""")
+    since/until - дати (until-дата включно) або час "2026-12-17 14:30". Найновіші спершу; далі (старші) -
+    з підказки в кінці: before_msg_id у чаті, until з точним часом по всіх чатах.""")
 async def search_live(query: str = "", chat: str | int | None = None, topic: str | int | None = None, since: str | None = None, until: str | None = None,
                       before_msg_id: int | None = None, limit: int = 30, media: MEDIA | None = None, account: AccountArg = None) -> str:
-    """Live search right in Telegram (the whole history, any chat). Without chat: in all chats of the account. Newest first.
+    """Live search right in Telegram (the whole history, any chat). Without chat: in all chats of the account.
     This is the search of Telegram itself: a word or a phrase, without "|" and without forms of words.
-    topic: only one topic of the forum chat (title or id). media: only messages of that kind (voice: round videos too); query may then
-    be left out. chat may be a public channel or group the owner is not in, by its @username; search_telegram finds one.
-    since/until: dates (the until day is included) or a time "2026-12-17 14:30". Older ones: with the hint at the end."""
+    topic: only one topic of the forum chat (title or id).
+    media: only photos, videos, files, links, voice messages (round videos too) or music; query may then be left out.
+    chat may be a public channel or group the owner is not in, by its @username; search_telegram finds one.
+    since/until: dates (the until day is included) or a time "2026-12-17 14:30". Newest first; older ones:
+    with the hint at the end, before_msg_id in a chat, until with an exact time across all chats."""
     await load_roles()
     if not query.strip() and not media:
         raise ValueError(tr("query is empty: what to search for?", "query порожній: що шукати?"))
@@ -2527,9 +2535,9 @@ def named_group(name: str, have: dict[str, tuple[int, str]]) -> tuple[int, str]:
 
 
 @tool(READ, "user", title=("Look up people", "Довідник людей"),
-      uk="""Довідник людей: ім'я, @username, роль, групи, чи з команди власника, чи термінові сповіщення. Групи - людей (відділи,
-    бренди, проєкти), а не чати Telegram; перший рядок перелічує всі. query - частина імені, username, ролі чи назви групи, порожньо -
-    усі; group - лише люди цієї групи (точна назва).""")
+      uk="""Довідник людей: ім'я, @username, роль, групи, чи з команди власника, чи термінові сповіщення. Групи - це групи людей
+    (відділи, бренди, проєкти), а не чати Telegram; перший рядок перелічує їх усі. query - частина імені, username, ролі чи назви
+    групи, порожньо - усі люди; group - лише люди цієї групи (точна назва).""")
 async def who(query: str = "", group: str | None = None) -> str:
     """The directory of people: name, @username, role, groups, whether they are in the owner's team, whether their messages to
     the owner raise urgent alerts. The groups are of people (departments, brands, projects), not Telegram chats; the first line lists
@@ -2630,26 +2638,28 @@ def was_became(was: list[str], now: list[str]) -> str:
 
 @tool(WRITE_RULE, "user", title=("Add or change a person", "Додати або змінити людину"),
       uk="""Додати людину в довідник або змінити. person - @username або Telegram id. Роль і групи можна вписати,
-    коли вони прямо видно з листування (у note - звідки). groups - групи людей, не чати Telegram, лише наявні (who їх перелічує):
-    увесь список замість попереднього, [] прибирає з усіх; додати чи прибрати одну групу - set_people_group. team і alert
-    (термінове сповіщення, коли ця людина пише власнику в особисті або згадує його в групі, а відповіді немає) - лише за прямим
-    проханням власника.""",
+    коли вони прямо видно з листування (у note - звідки). groups - групи людей цього довідника (не чати Telegram), лише наявні
+    (who їх перелічує): увесь список замість попереднього, [] прибирає з усіх, без groups нічого не змінюється; додати чи
+    прибрати одну групу - set_people_group. team і alert (термінове сповіщення, коли ця людина пише власнику в особисті
+    або згадує його в групі, а відповіді немає) - лише за прямим проханням власника.""",
       lite=("""Add a person to the directory or change the entry. person: a @username or a Telegram id. The role and the groups
-    may be filled in when the messages say them plainly (note: where that is from). groups: of people, not Telegram chats, only those
-    there are (who lists them): the whole list in place of the one before, [] takes the person out of all of them; to add or remove one
-    group: set_people_group. team (in the owner's team): only at the owner's own direct request.
-    alert has no effect here: there is nobody to send alerts.""",
+    may be filled in when the messages say them plainly (note: where that is from). groups: groups of people in this directory
+    (not Telegram chats), only those there are (who lists them): the whole list in place of the one before, [] takes the person
+    out of all of them, left out it changes nothing; to add or remove one group: set_people_group. team (in the owner's team):
+    only at the owner's own direct request. alert has no effect here: there is nobody to send alerts.""",
             """Додати людину в довідник або змінити. person - @username або Telegram id. Роль і групи можна вписати,
-    коли вони прямо видно з листування (у note - звідки). groups - групи людей, не чати Telegram, лише наявні (who їх перелічує):
-    увесь список замість попереднього, [] прибирає з усіх; додати чи прибрати одну групу - set_people_group. team (з команди
-    власника) - лише за прямим проханням власника. alert тут ні на що не впливає: сповіщення надсилати нікому."""))
+    коли вони прямо видно з листування (у note - звідки). groups - групи людей цього довідника (не чати Telegram), лише наявні
+    (who їх перелічує): увесь список замість попереднього, [] прибирає з усіх, без groups нічого не змінюється; додати чи
+    прибрати одну групу - set_people_group. team (з команди власника) - лише за прямим проханням власника.
+    alert тут ні на що не впливає: сповіщення надсилати нікому."""))
 async def set_person(person: str, name: str | None = None, role: str | None = None, groups: list[str] | None = None,
                      team: bool | None = None, alert: bool | None = None, note: str | None = None) -> str:
     """Add a person to the directory or change the entry. person: a @username or a Telegram id. The role and the groups
-    may be filled in when the messages say them plainly (note: where that is from). groups: of people, not Telegram chats, only those
-    there are (who lists them): the whole list in place of the one before, [] takes the person out of all of them; to add or remove one
-    group: set_people_group. team and alert (an urgent alert when this person writes to the owner in private or
-    mentions the owner in a group, and there is no answer): only at the owner's own direct request."""
+    may be filled in when the messages say them plainly (note: where that is from). groups: groups of people in this directory
+    (not Telegram chats), only those there are (who lists them): the whole list in place of the one before, [] takes the person
+    out of all of them, left out it changes nothing; to add or remove one group: set_people_group. team and alert (an urgent alert when
+    this person writes to the owner in private or mentions the owner in a group, and there is no answer): only at the owner's own
+    direct request."""
     for k, v, cap in (("name", name, 80), ("role", role, 80), ("note", note, 300)):
         if v and len(v) > cap:
             raise ValueError(tr(f"{k}: up to {cap} characters", f"{k}: до {cap} символів"))
@@ -3324,8 +3334,8 @@ async def note_to_self(text: str, account: AccountArg = None) -> str:
 
 @tool(KEEPS, "chat", strict=True, title=("Leave a draft", "Залишити чернетку"),
       uk="""Залишити в чаті чернетку: власник побачить її в полі вводу, поправить і надішле сам. Іншим нічого не йде.
-    reply_to - msg_id, на яке це відповідь; topic - тема форуму. markdown - як у send_message, лише адреси посилань видно.
-    Чернетку, яку власник уже почав, замінює лише replace=true, за його проханням; порожній text з replace=true прибирає її.""")
+    reply_to - msg_id, на яке це відповідь; topic - тема форуму. markdown - як у send_message, лише адреса посилання стоїть після
+    його слів. Чернетку, яку власник уже почав, замінює лише replace=true, за його проханням; порожній text з replace=true прибирає її.""")
 async def save_draft(chat: str | int, text: str, reply_to: int | None = None, topic: str | int | None = None, replace: bool = False,
                      markdown: bool = False, account: AccountArg = None) -> str:
     """Leave a draft in a chat: the owner sees it in the input field, corrects it and sends it himself. Nothing goes to others.
