@@ -6,6 +6,7 @@ import { api, errorText, type Chat } from "@/lib/api"
 import { failed } from "@/lib/failed"
 import { plural } from "@/lib/format"
 import { tr } from "@/lib/lang"
+import { stillAhead } from "@/lib/scheduled"
 
 export interface ChatActions {
   /** what is being saved now and to what: the switches show it at once */
@@ -13,10 +14,11 @@ export interface ChatActions {
   save: (chat: Chat) => Promise<void>
   /** returns the ids that were changed; all of them went well when `complete` */
   saveMany: (chats: Chat[], save: boolean) => Promise<{ changed: string[]; complete: boolean }>
-  /** closes an open chat to the agent, opens a closed one */
-  close: (chat: Chat) => Promise<void>
+  /** closes an open chat to the agent, opens a closed one. Returns how many messages scheduled there are still to be sent when nothing is
+   *  done before the owner has said whether to `cancel` them, else 0; the next one too */
+  close: (chat: Chat, cancel?: boolean) => Promise<number>
   /** lets the agent write to the chat, or takes that back; `noSend`: see useNoSend() */
-  allow: (chat: Chat, noSend: boolean) => Promise<void>
+  allow: (chat: Chat, noSend: boolean, cancel?: boolean) => Promise<number>
   purge: (chat: Chat) => Promise<void>
 }
 
@@ -74,26 +76,34 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
       unmark(list)
       return { changed, complete: !reason }
     },
-    async close(chat) {
+    async close(chat, cancel) {
       try {
-        await api.closeChat(account!, chat, !chat.closed)
+        await api.closeChat(account!, chat, !chat.closed, cancel)
         if (chat.closed) toast.success(tr(`"${chat.title}": open to the agent again`, `"${chat.title}": знову відкрито для агента`))
         else toast.success(tr(`"${chat.title}": closed, the agent no longer sees it`, `"${chat.title}": закрито, агент його більше не бачить`)
           + (chat.n > 0 ? tr(". What is already saved stays in the database, you can delete it in the menu next to the chat",
             ". Уже збережене лишається в базі, видалити можна в меню біля чату") : ""), { duration: 8_000 })
-      } catch (e) { notDone(e) }
+      } catch (e) {
+        if (stillAhead(e)) return stillAhead(e)
+        notDone(e)
+      }
       await reload()
+      return 0
     },
-    async allow(chat, noSend) {
+    async allow(chat, noSend, cancel) {
       try {
-        await api.allowWriting(account!, chat, !chat.direct)
+        await api.allowWriting(account!, chat, !chat.direct, cancel)
         const now = chat.direct
           ? noSend ? tr("permission to write at once taken back", "дозвіл писати одразу знято") : tr("you now confirm each message here", "тепер кожне повідомлення сюди підтверджуєш ти")
           : noSend ? tr("permission saved. It takes effect once you allow messages in the settings", "дозвіл збережено. Запрацює, коли дозволиш повідомлення в налаштуваннях")
             : tr("the agent will write here at once when you ask", "агент писатиме сюди одразу, коли попросиш")
         toast.success(`"${chat.title}": ${now}`, { duration: 8_000 })
-      } catch (e) { notDone(e) }
+      } catch (e) {
+        if (stillAhead(e)) return stillAhead(e)
+        notDone(e)
+      }
       await reload()
+      return 0
     },
     async purge(chat) {
       try {

@@ -288,6 +288,9 @@ async def whole(way: Way, pool) -> None:
     for bad in (first["refresh_token"], key + "0", key[:-1], "tga_", ""):
         r = await way.call(bad)
         assert r.status_code == 401 and r.json() == {"error": "unauthorized"}, bad
+    # a file is taken from the owner's own key alone: that one is refused here only for want of the level
+    sent = [await way.http.post("/upload", content=b"x", headers={"Authorization": "Bearer " + k}) for k in (key, "itToken")]
+    assert [r.status_code for r in sent] == [401, 403] and await pool.fetchval("SELECT count(*) FROM outgoing") == 0, [r.text for r in sent]
     stored = str([tuple(r) for r in await pool.fetch("SELECT * FROM core.app_tokens")])
     assert not any(x in stored for x in (key, first["refresh_token"], code)), stored
 

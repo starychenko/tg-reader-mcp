@@ -104,6 +104,25 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE INDEX IF NOT EXISTS requests_open ON requests (at) WHERE status IN ('waiting', 'approved');
 CREATE UNIQUE INDEX IF NOT EXISTS requests_same ON requests (account_id, kind, md5(payload)) WHERE status = 'waiting';   -- asked again: the same one
 
+-- files agents are about to send (reader/outgoing.py): the server of the tools has no disk and no Telegram, the collector has both. A
+-- request names one by its hash, so the owner agrees to these very bytes. looks, head: what the bytes are and their first words, for him.
+-- Left out of the daily dumps (docker-compose.yml): a row lives as long as its request, or an hour
+CREATE TABLE IF NOT EXISTS outgoing (
+    sha256 text PRIMARY KEY,
+    at     timestamptz NOT NULL DEFAULT now(),
+    size   int NOT NULL,
+    looks  text NOT NULL,
+    head   text NOT NULL,
+    data   bytea NOT NULL CHECK (octet_length(data) = size AND size BETWEEN 1 AND 10485760)
+);
+-- for the panel: the file of a request that still waits for the owner, and no other
+CREATE OR REPLACE FUNCTION waiting_file(request bigint) RETURNS bytea LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path = {usr}, pg_temp AS $$
+    SELECT o.data FROM requests r JOIN outgoing o ON o.sha256 = r.payload::json ->> 'sha256'
+    WHERE r.id = request AND r.kind = 'send' AND r.status = 'waiting' AND r.at > now() - interval '24 hours'
+$$;
+REVOKE ALL ON FUNCTION waiting_file(bigint) FROM PUBLIC;
+
 -- every tool call of the agent (kept 90 days by the collector): where it struggles, what it looks for
 CREATE TABLE IF NOT EXISTS tool_calls (
     id     bigserial PRIMARY KEY,
@@ -167,6 +186,8 @@ GRANT INSERT ON tool_calls TO mcp_app;
 GRANT USAGE ON SEQUENCE tool_calls_id_seq TO mcp_app;
 GRANT SELECT, INSERT (account_id, kind, payload, chat_id, from_chat) ON requests TO mcp_app;   -- it cannot say yes to itself
 GRANT USAGE ON SEQUENCE requests_id_seq TO mcp_app;
+REVOKE ALL ON outgoing FROM mcp_app;
+GRANT SELECT (sha256, at, size, looks, head), INSERT (sha256, size, looks, head, data), UPDATE (at), DELETE ON outgoing TO mcp_app;   -- it cannot read a file nor put another in its place
 GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO mcp_app;   -- which of them wait for the owner: settings.needs_owner()
 GRANT SELECT (name, status) ON secrets TO mcp_app;
 GRANT SELECT ON recognition_usage TO mcp_app;
@@ -186,6 +207,9 @@ GRANT SELECT (id, person_id, username, name, role, team, alert, note), INSERT, U
 GRANT SELECT, UPDATE ON decisions TO admin_app;
 GRANT SELECT, INSERT, UPDATE (status, decided_at, decided_by, done_at, result) ON requests TO admin_app;   -- INSERT: what he undoes in Telegram
 GRANT USAGE ON SEQUENCE requests_id_seq TO admin_app;
+REVOKE ALL ON outgoing FROM admin_app;
+GRANT SELECT (sha256), UPDATE (at), DELETE ON outgoing TO admin_app;   -- UPDATE: to lock the row before it goes
+GRANT EXECUTE ON FUNCTION waiting_file(bigint) TO admin_app;
 GRANT USAGE ON SEQUENCE directory_id_seq TO admin_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON user_settings TO admin_app;
 REVOKE ALL ON secrets FROM admin_app;

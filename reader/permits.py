@@ -4,6 +4,8 @@ either, in the panel or, in the light edition, in his terminal; an agent cannot 
 moment of every act, never from memory: what he takes back is taken back at once."""
 import re
 import unicodedata
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from . import schema
 from .config import WRITES, cfg
@@ -11,6 +13,10 @@ from .lang import ALLOWING, tr
 
 LEVELS = WRITES   # each may do what the one before it may
 MESSAGE = 3000    # characters: the owner reads the whole of it before he confirms it
+CAPTION = 1024    # as many Telegram takes under a file
+AHEAD_SEC, AHEAD_DAYS = 60, 365   # how far ahead a message is scheduled: at least, at most
+NEAR_SEC = 15     # what comes nearer than ten seconds Telegram sends at once
+ONLINE = datetime.fromtimestamp(0x7FFFFFFE, timezone.utc)   # in the place of a time: when the other side comes online. Only the owner sets it, in Telegram
 # what is not drawn at all (Default_Ignorable_Code_Point of Unicode): words can be hidden in it from him who reads
 UNSEEN = re.compile("[\u00ad\u034f\u061c\u115f\u1160\u17b4\u17b5\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\u3164\ufe00-\ufe0f\ufeff\uffa0\ufff0-\ufff8"
                     "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff]")
@@ -81,6 +87,54 @@ def message(value) -> str:
     if len(text) > MESSAGE:
         raise ValueError(tr(f"the text is over {MESSAGE} characters", f"текст довший за {MESSAGE} символів"))
     return text
+
+
+def caption(value) -> str:
+    """The same under a file, which may go without a word."""
+    text = seen(str(value or "")).strip()
+    if len(text) > CAPTION:
+        raise ValueError(tr(f"the text under a file is over {CAPTION} characters: send the rest as a message", f"текст під файлом довший за {CAPTION} символи: решту надішли повідомленням"))
+    return text
+
+
+def body(p: dict) -> str:
+    """The words of what is sent: of a message or of a file (outgoing.py)."""
+    return (caption if "sha256" in p else message)(p.get("text"))
+
+
+# ---------- the time of a scheduled message ----------
+def when(value: str) -> str:
+    """As an agent gives it, YYYY-MM-DD HH:MM of the owner's time zone; as it goes to the collector and into a request."""
+    try:
+        there = datetime.strptime(str(value).strip(), "%Y-%m-%d %H:%M")
+    except ValueError:
+        raise ValueError(tr(f"at: YYYY-MM-DD HH:MM is needed, {cfg.tz} time", f"at: потрібно РРРР-ММ-ДД ГГ:ХХ, час {cfg.tz}")) from None
+    it = there.replace(tzinfo=ZoneInfo(cfg.tz))   # an hour that comes twice: the first of them
+    if it.astimezone(timezone.utc).astimezone(it.tzinfo).replace(tzinfo=None) != there:
+        raise ValueError(tr(f"at: there is no such time in {cfg.tz}, the clocks are put forward then", f"at: такого часу в {cfg.tz} немає, тоді переводять годинник"))
+    if not timedelta(seconds=AHEAD_SEC) <= it - datetime.now(timezone.utc) <= timedelta(days=AHEAD_DAYS):
+        raise ValueError(tr(f"at: from a minute to {AHEAD_DAYS} days ahead", f"at: від хвилини до {AHEAD_DAYS} днів наперед"))
+    return it.isoformat()
+
+
+def _moment(at: str) -> datetime:
+    it = datetime.fromisoformat(at)
+    if it.tzinfo is None:
+        raise ValueError(f"at: {at}")
+    return it.astimezone(timezone.utc)
+
+
+def still(at: str) -> datetime:
+    """The same right before the request: the owner's yes may have come too late."""
+    if _moment(at) - datetime.now(timezone.utc) < timedelta(seconds=NEAR_SEC):
+        raise ValueError(tr("its time has passed, so it was not done", "його час уже минув, тому не зроблено"))
+    return _moment(at)
+
+
+def clock(at: str) -> str:
+    """The same in words."""
+    it = _moment(at)
+    return tr("when they come online", "коли адресат буде в мережі") if it == ONLINE else f"{it.astimezone(ZoneInfo(cfg.tz)):%d.%m.%Y %H:%M} ({cfg.tz})"
 
 
 async def direct(con, chat_id: int) -> bool:

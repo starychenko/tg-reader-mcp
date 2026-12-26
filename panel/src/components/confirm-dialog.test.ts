@@ -1,0 +1,33 @@
+// Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
+import { createElement, type ReactElement, type ReactNode } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { expect, it, vi } from "vitest"
+import type { Checkbox } from "@/components/ui/checkbox"
+import { ConfirmDialog, type Question } from "./confirm-dialog"
+
+const seen = vi.hoisted(() => ({ yes: () => {}, box: null as Parameters<typeof Checkbox>[0] | null, tick: true }))
+// One mark is all the state there is: it lives outside, and every look at the window is a new drawing.
+vi.mock("react", async (original) => ({ ...await original<typeof import("react")>(), useState: () => [seen.tick, (now: boolean) => { seen.tick = now }] }))
+vi.mock("@/components/ui/checkbox", () => ({ Checkbox: (props: typeof seen.box) => { seen.box = props; return null } }))
+vi.mock("@/components/ui/alert-dialog", () => {
+  const Part = ({ children }: { children?: ReactNode }) => children as ReactElement
+  return {
+    AlertDialog: Part, AlertDialogCancel: Part, AlertDialogContent: Part, AlertDialogDescription: Part, AlertDialogFooter: Part, AlertDialogHeader: Part, AlertDialogTitle: Part,
+    AlertDialogAction: ({ onClick, children }: { onClick: () => void; children: ReactNode }) => { seen.yes = onClick; return children },
+  }
+})
+
+it("tells with the yes whether the mark is still there", () => {
+  const question: Question = { title: "Закрити?", text: "", yes: "Закрити" }, onYes = vi.fn()
+  const draw = (more: Partial<Question>) =>
+    renderToStaticMarkup(createElement(ConfirmDialog, { question: { ...question, ...more }, open: true, onYes, onClose: vi.fn(), onCloseAutoFocus: vi.fn() }))
+  draw({})
+  expect(seen.box).toBeNull()
+  expect(draw({ tick: "Скасувати ці повідомлення" })).toContain("Скасувати ці повідомлення")
+  seen.yes()
+  seen.box!.onCheckedChange!(false)
+  draw({ tick: "Скасувати ці повідомлення" })
+  expect(seen.box!.checked).toBe(false)
+  seen.yes()
+  expect(onYes.mock.calls).toEqual([[true], [false]])
+})

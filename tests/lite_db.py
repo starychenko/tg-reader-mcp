@@ -13,6 +13,7 @@ from pathlib import Path
 
 import asyncpg
 
+from reader import outgoing
 from reader.lite.db import Pool
 from reader.lite.translate import translate
 
@@ -253,6 +254,8 @@ async def upgraded() -> None:
     await four.execute("INSERT INTO recognition (chat_id, msg_id, status, model) VALUES (1, 5, 'done', 'x')")
     await four.execute("SELECT recognizer_report($1)", "{}")
     assert (await four.fetchrow("SELECT tries, at FROM recognition"))["at"].tzinfo and await four.fetchval("SELECT value FROM state WHERE key = 'recognizer'") == "{}"
+    file = await outgoing.keep(four, b"\x00\xff1")   # nor did it send files
+    assert await outgoing.take(four, file) == b"\x00\xff1" and [r["id"] for r in await four.fetch("SELECT id FROM chats ORDER BY id")] == [1, 2]
     await four.execute("DELETE FROM messages")
     assert await four.fetchval("SELECT count(*) FROM recognition") == 0
     await four.close()

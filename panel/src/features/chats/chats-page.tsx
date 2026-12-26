@@ -14,8 +14,10 @@ import { useNoSend } from "@/features/settings/use-settings"
 import { needsLogin } from "@/features/status/health"
 import { StatusCards } from "@/features/status/status-cards"
 import type { StatusQuery } from "@/features/status/use-status"
+import { useShown } from "@/hooks/use-shown"
 import { useWide } from "@/hooks/use-wide"
 import type { Account, Chat } from "@/lib/api"
+import { failedAway } from "@/lib/failed"
 import { count } from "@/lib/format"
 import { inRow, keepFocus } from "@/lib/keep-focus"
 import { tr } from "@/lib/lang"
@@ -26,7 +28,7 @@ import { ChatsEmpty } from "./chats-empty"
 import { ChatsList } from "./chats-list"
 import { ChatsTable } from "./chats-table"
 import { ChatsToolbar } from "./chats-toolbar"
-import { purgeQuestion, writeQuestion } from "./describe"
+import { purgeQuestion, takeQuestion, writeQuestion } from "./describe"
 import { PageAlerts } from "./page-alerts"
 import type { ChatActions } from "./use-chat-actions"
 import { useChats } from "./use-chats"
@@ -44,12 +46,12 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
   const [sort, setSort] = useState<Sort>({ key: "last", down: true })
   const [limit, setLimit] = useState(FIRST)
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set())
-  const [asking, setAsking] = useState<{ what: "purge" | "write"; chat: Chat; row: number; open: boolean } | null>(null)
+  const [asking, setAsking] = useState<{ what: "purge" | "write" | "close" | "take"; chat: Chat; row: number; n: number; open: boolean } | null>(null)
   const list = useRef<HTMLDivElement>(null), search = useRef<HTMLInputElement>(null)
   /** The checkbox of the row in that place. */
   const pickBox = (row: number) => inRow(list.current, row, "[role=checkbox]")
   const focus = useReturnFocus(() => pickBox(asking?.row ?? 0))   // the row may be gone by then
-  const [box, wide] = useWide(920)
+  const [box, wide] = useWide(920), here = useShown()
   useEffect(() => () => setAsking((now) => now && { ...now, open: false }), [])   // the page is hidden, not gone: Back answers no
 
   const counts = useMemo(() => chats && countViews(chats, query), [chats, query])
@@ -78,10 +80,19 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
     // a chat still in the list keeps the focus itself; the switch in the place of one that left would turn off another chat
     keepFocus(() => pickBox(row))
   }
-  const close = async (chat: Chat, row: number) => { await actions.close(chat); keepFocus(() => pickBox(row)) }
-  const allow = async (chat: Chat, row: number) => { await actions.allow(chat, noSend); keepFocus(() => pickBox(row)) }
+  const ask = (what: "purge" | "write" | "close" | "take", chat: Chat, row: number, n = 0) => { focus.remember(); setAsking({ what, chat, row, n, open: true }) }
   const purge = async (chat: Chat, row: number) => { await actions.purge(chat); keepFocus(() => pickBox(row)) }
-  const ask = (what: "purge" | "write", chat: Chat, row: number) => { focus.remember(); setAsking({ what, chat, row, open: true }) }
+  /** Closes or opens the chat, allows writing at once there or takes that back. */
+  const change = async (what: "close" | "take", chat: Chat, row: number, cancel?: boolean) => {
+    const n = await (what === "close" ? actions.close(chat, cancel) : actions.allow(chat, noSend, cancel))
+    if (!n) keepFocus(() => pickBox(row))
+    else if (here.current) ask(what, chat, row, n)
+    else failedAway(`"${chat.title}"`, tr("changed", "змінено"), tr(`messages scheduled there and not sent yet: ${n}`, `там є відкладені й ще не надіслані повідомлення: ${n}`), true)
+  }
+  const agree = (tick: boolean) => {
+    const { what, chat, row, n } = asking!
+    void (what === "purge" ? purge(chat, row) : change(what === "write" ? "take" : what, chat, row, n ? tick : undefined))
+  }
   const more = () => {
     flushSync(() => setLimit(limit + MORE))
     pickBox(limit)?.focus({ preventScroll: true })   // the first of the new ones: they stand before the button
@@ -89,8 +100,8 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
 
   const items = shown.map((chat, row): ChatItemProps => ({
     chat, picked: picked.has(chat.id), target: actions.busy.get(chat.id), noLogin, noSend,
-    onPick: (on) => pick([chat.id], on), onSave: () => void save(chat, row), onClose: () => void close(chat, row),
-    onWrite: () => { if (chat.direct) void allow(chat, row); else ask("write", chat, row) },   // taking it back is no risk
+    onPick: (on) => pick([chat.id], on), onSave: () => void save(chat, row), onClose: () => void change("close", chat, row),
+    onWrite: () => { if (chat.direct) void change("take", chat, row); else ask("write", chat, row) },   // taking it back is no risk
     onPurge: () => ask("purge", chat, row),
   }))
 
@@ -126,9 +137,10 @@ export function ChatsPage({ accounts, status, actions, onSignIn }: Props) {
           <BulkBar n={pickedChats.length} busy={actions.busy.size > 0} onSave={(save) => void saveMany(save)} onClear={clear} />
         </>
       )}
-      <ConfirmDialog question={asking && (asking.what === "purge" ? purgeQuestion(asking.chat) : writeQuestion(asking.chat, noSend))}
+      <ConfirmDialog question={asking && (asking.what === "purge" ? purgeQuestion(asking.chat) : asking.what === "write" ? writeQuestion(asking.chat, noSend)
+        : takeQuestion(asking.what, asking.chat, asking.n))}
         open={!!asking?.open} onClose={() => setAsking((now) => now && { ...now, open: false })} onCloseAutoFocus={focus.onCloseAutoFocus}
-        onYes={() => void (asking!.what === "purge" ? purge : allow)(asking!.chat, asking!.row)} />
+        onYes={agree} />
     </Page>
   )
 }

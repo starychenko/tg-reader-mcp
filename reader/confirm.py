@@ -9,10 +9,10 @@ import asyncio
 import json
 import time
 
-from . import chats, journal, settings
+from . import chats, journal, markup, outgoing, settings
 from .config import cfg
 from .lang import tr
-from .permits import message, plain
+from .permits import body, clock, message, plain
 
 WAITING = 10          # at once: a looping agent cannot bury the owner in questions
 HOURS = 24            # to answer: a yes to something forgotten is no yes
@@ -26,6 +26,7 @@ BROKEN = tr("the request is broken, it cannot be done", "запит зіпсов
 WRONG = (KeyError, TypeError, AttributeError, ValueError, OverflowError, RecursionError)   # what a payload that is none of ours brings about
 UNSURE = tr("Telegram broke off in the middle, and whether it was done is not known: look in the chat first, then ask again",
             "Telegram обірвав відповідь посередині, і чи зроблено, невідомо: спершу подивись у чаті, потім проси ще раз")
+PATIENT = '"scheduled": true'   # in the payload of an undo(): it waits for a connection as long as it takes
 CHANGED = tr("it is not what the owner was shown any more: ask once more", "це вже не те, що показали власнику: попроси ще раз")
 
 
@@ -35,13 +36,15 @@ def quoted(kind: str) -> int:
 
 # ---------- what a request is made of ----------
 CHAT = {"chat_id": int, "title": str, "which": str, "account": str}
-ONE = {"msg_id": int, "said": str, "mark": str}   # the message it is about, writes.py
+SHOWN = {"said": str, "mark": str}   # the message it is about, writes.py
+ONE = {"msg_id": int, **SHOWN}
+EITHER = {"msg_id": int, "later": int}   # one of them. later: the number among those that wait for their time, which has its own numbers
 # all that is needed, and what may be there. Nothing else: what is not in the words must not be in the act either
 PARTS: dict[str, tuple[dict, dict]] = {
-    "send": ({**CHAT, "text": str}, {"reply_to": int, "said": str, "mark": str, "topic": int, "topic_title": str}),
-    "edit": ({**CHAT, **ONE, "text": str}, {}), "delete": ({**CHAT, **ONE}, {}), "react": ({**CHAT, **ONE, "emoji": str}, {}),
+    "send": ({**CHAT, "text": str}, {"markdown": bool, "reply_to": int, "said": str, "mark": str, "topic": int, "topic_title": str, **outgoing.FILE, "path": str, "at": str}),
+    "edit": ({**CHAT, **SHOWN}, {**EITHER, "text": str, "markdown": bool, "at": str}), "delete": ({**CHAT, **SHOWN}, EITHER), "react": ({**CHAT, **ONE, "emoji": str}, {}),
     "forward": ({**CHAT, **ONE, "from_chat": int, "from_title": str, "from_which": str}, {}),
-    "purge": ({**CHAT, "n": int}, {}), "setting": ({"set": dict, "account": str}, {}), "undo": ({"change": int, "text": str}, {})}
+    "purge": ({**CHAT, "n": int}, {}), "setting": ({"set": dict, "account": str}, {}), "undo": ({"change": int, "text": str}, {"scheduled": bool})}
 
 
 def _fits(kind: str, p: dict) -> None:
@@ -52,6 +55,15 @@ def _fits(kind: str, p: dict) -> None:
         if type(v) is not (needed | more)[key] or type(v) is int and abs(v) >= 2 ** 63:
             raise TypeError
     if ("topic" in p) != ("topic_title" in p) or kind == "send" and len({"reply_to", "said", "mark"} & p.keys()) not in (0, 3):
+        raise ValueError
+    if kind in ("edit", "delete") and len(EITHER.keys() & p.keys()) != 1 or \
+            kind == "edit" and not ({"text", "at"} & p.keys() if "later" in p else "text" in p and "at" not in p):   # a time only what waits for it has
+        raise ValueError
+    if there := outgoing.FILE.keys() & p.keys():
+        if len(there) < len(outgoing.FILE):
+            raise ValueError
+        outgoing.fits(p)
+    if "path" in p and not (there and cfg.lite):   # there is no such folder on a server
         raise ValueError
 
 
@@ -92,21 +104,57 @@ def _chat(p: dict) -> str:
     return _named(p["title"], p["which"]) + _of(p["account"])
 
 
+def _marked(p: dict) -> str:
+    """The text is shown as the agent has written it: these say whether its marks are characters or formatting."""
+    return tr(" (with formatting)", " (з форматуванням)") if p.get("markdown") else ""
+
+
+def _links(p: dict) -> str:
+    """Where the words of the text lead. Above it, for a long text not to push them out of sight, and the address first: a client that
+    draws the marks would show the words alone."""
+    text, found = markup.of(p)
+    there = [f"\n{url} <- {name(markup.words(text, start, n))}" for kind, start, n, url in found if kind == "link"]
+    return tr(f"\nLinks: {len(there)}", f"\nПосилань: {len(there)}") + "".join(there) if there else ""
+
+
+def _file(p: dict) -> str:
+    """What goes with the words, told by its bytes and not by its name alone. path: where the owner can open it, in the light edition."""
+    what, about = tr("Picture", "Зображення") if p["picture"] else tr("File", "Файл"), f"{name(p['file_name'])}, {outgoing.weight(p['size'])}, {p['mime']}"
+    lines = [f"{what}: {about}", tr(f"From: {plain(p['path'])}", f"Звідки: {plain(p['path'])}") if p.get("path") else ""]
+    if outgoing.unlike(p):
+        looks = outgoing.LOOKS[p["looks"]]
+        lines.append(tr(f"Attention, by its contents it is {looks}", f"Увага, за вмістом це {looks}"))
+    if p["looks"] == "text":
+        lines.append(tr(f"It begins: {name(p['head'])}", f"Початок: {name(p['head'])}"))
+    return "".join(f"\n{line}" for line in lines if line)
+
+
 def _send(p: dict) -> str:
     about = tr(f"Write to {_chat(p)}", f"Написати в {_chat(p)}")
+    if "at" in p:
+        about += tr(f" on {clock(p['at'])}", f" {clock(p['at'])}")
     if p.get("topic"):
         about += tr(f", topic {name(p['topic_title'])}", f", тема {name(p['topic_title'])}")
+    about += _marked(p) + (_file(p) if "sha256" in p else "") + _links(p)
     if p.get("reply_to"):
         about += tr(f"\nin reply to {plain(p['said'])}", f"\nу відповідь на {plain(p['said'])}")
-    return f"{about}\n\n{message(p['text'])}"
+    return f"{about}\n\n{body(p)}".rstrip()
 
 
 def _edit(p: dict) -> str:
-    text = message(p["text"])
-    return tr(f"Edit in {_chat(p)} message {plain(p['said'])}\n\nNew text:\n{text}", f"Змінити в {_chat(p)} повідомлення {plain(p['said'])}\n\nНовий текст:\n{text}")
+    about = tr(f"Edit in {_chat(p)} message {plain(p['said'])}", f"Змінити в {_chat(p)} повідомлення {plain(p['said'])}") if "msg_id" in p else \
+        tr(f"Edit in {_chat(p)} the scheduled message {plain(p['said'])}", f"Змінити в {_chat(p)} відкладене повідомлення {plain(p['said'])}")
+    if "at" in p:
+        about += tr(f"\nNew time: {clock(p['at'])}", f"\nНовий час: {clock(p['at'])}")
+    if "text" in p:
+        text, marked = message(p["text"]), _marked(p)
+        about += _links(p) + tr(f"\n\nNew text{marked}:\n{text}", f"\n\nНовий текст{marked}:\n{text}")
+    return about
 
 
 def _delete(p: dict) -> str:
+    if "later" in p:
+        return tr(f"Cancel in {_chat(p)} the scheduled message {plain(p['said'])}", f"Скасувати в {_chat(p)} відкладене повідомлення {plain(p['said'])}")
     return tr(f"Delete for everybody in {_chat(p)} message {plain(p['said'])}", f"Видалити у всіх у {_chat(p)} повідомлення {plain(p['said'])}")
 
 
@@ -180,24 +228,37 @@ async def ask(con, kind: str, payload: dict, *, account_id: int, chat_id: int | 
         raise ValueError(tr(f"too long to be confirmed: over {TEXT} characters", f"задовге для підтвердження: понад {TEXT} символів"))
     if cfg.lite:   # nobody else does it there while the program is not signed in; on a server the notifier does
         await tidy(con)
-    body = json.dumps(payload, ensure_ascii=False, sort_keys=True)
+    if "sha256" in payload:
+        await outgoing.known(con, payload["sha256"])
+    asked = json.dumps(payload, ensure_ascii=False, sort_keys=True)
     same = "SELECT id FROM requests WHERE account_id = $1 AND kind = $2 AND payload = $3 AND status = 'waiting'"
-    if n := await con.fetchval(same, account_id, kind, body):
+    if n := await con.fetchval(same, account_id, kind, asked):
         return n
     if await con.fetchval(f"SELECT count(*) FROM requests WHERE {OPEN}") >= WAITING:
         raise ValueError(tr(f"{WAITING} requests are waiting for the owner already: ask them to answer those first",
                          f"власник ще не відповів на {WAITING} запитів: попроси спершу відповісти на них"))
     n = await con.fetchval("INSERT INTO requests (account_id, kind, payload, chat_id, from_chat) VALUES ($1, $2, $3, $4, $5) "
-                           "ON CONFLICT DO NOTHING RETURNING id", account_id, kind, body, chat_id, payload.get("from_chat"))
-    return n or await con.fetchval(same, account_id, kind, body)   # two calls at once
+                           "ON CONFLICT DO NOTHING RETURNING id", account_id, kind, asked, chat_id, payload.get("from_chat"))
+    return n or await con.fetchval(same, account_id, kind, asked)   # two calls at once
+
+
+async def undo(con, r, by: str) -> None:
+    """The owner takes back what was done in Telegram, r: the entry of the journal. The collector has the session, so it is a request which
+    this very click has confirmed. What is still to be sent must not go because there was no connection for a while."""
+    more = {"scheduled": True} if json.loads(r["ref"])["what"] == "scheduled" and r["was"] == "null" else {}
+    payload = json.dumps({"change": r["id"], "text": r["text"], **more}, ensure_ascii=False)
+    if not await con.fetchval("SELECT 1 FROM requests WHERE account_id = $1 AND kind = 'undo' AND payload = $2 AND status = 'approved'", r["account_id"], payload):
+        await con.execute("INSERT INTO requests (account_id, kind, payload, chat_id, status, decided_at, decided_by) VALUES ($1, 'undo', $2, $3, 'approved', now(), $4)",
+                          r["account_id"], payload, r["chat_id"], by)
 
 
 async def tidy(con) -> None:
     """Questions nobody answered in time, what nobody could do, and what is old. Of the user, whichever account."""
     await con.execute("UPDATE requests SET status = 'expired', decided_at = now() WHERE status = 'waiting' AND at <= now() - make_interval(hours => $1)", HOURS)
     await con.execute("UPDATE requests SET status = 'failed', result = CASE WHEN tried_at IS NULL THEN $2 ELSE $3 END, done_at = now() "
-                      "WHERE status = 'approved' AND decided_at < now() - make_interval(mins => $1)", STUCK_MIN, tr("there was no connection to Telegram, so it was not done: ask again", "не було звʼязку з Telegram, тому не виконано: попроси ще раз"), UNSURE)
+                      f"WHERE status = 'approved' AND decided_at < now() - make_interval(mins => $1) AND payload NOT LIKE '%{PATIENT}%'", STUCK_MIN, tr("there was no connection to Telegram, so it was not done: ask again", "не було звʼязку з Telegram, тому не виконано: попроси ще раз"), UNSURE)
     await con.execute("DELETE FROM requests WHERE at < now() - make_interval(days => $1)", KEEP_DAYS)
+    await outgoing.tidy(con)
 
 
 async def _settings(con, r, payload: dict) -> None:
@@ -246,6 +307,8 @@ async def decide(con, request_id: int, yes: bool, by: str) -> str:
             status, result = "failed", BROKEN
     await con.execute("UPDATE requests SET status = $2, result = $3, decided_at = now(), decided_by = $4, "
                       "done_at = CASE WHEN $2 IN ('done', 'failed') THEN now() END WHERE id = $1", request_id, status, result, by)
+    if status != "approved":
+        await outgoing.drop(con, r["payload"])
     return status
 
 

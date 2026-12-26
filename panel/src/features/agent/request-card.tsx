@@ -1,12 +1,31 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
+import { DownloadIcon, PaperclipIcon } from "lucide-react"
 import { BusyButton } from "@/components/busy-button"
-import type { AgentRequest } from "@/lib/api"
+import { api, type AgentRequest } from "@/lib/api"
 import { moment } from "@/lib/format"
 import { tr } from "@/lib/lang"
 import { AccountBadge, StateBadge } from "./agent-parts"
 import { isOpen, kindOf } from "./requests"
 
 export const cardId = (id: number) => `request-${id}`
+
+/** What would go with the message, for the owner to open it first. The server gives it only while the request waits, so then the line
+    stays where it was without a link. */
+function FileLine({ request: r, file }: { request: AgentRequest; file: NonNullable<AgentRequest["file"]> }) {
+  const words = <span className="min-w-0 wrap-anywhere">{file.name}, <span className="whitespace-nowrap">{file.size}</span></span>
+  return (
+    <p className="flex px-4 pb-4 text-sm @xl:px-5">
+      {isOpen(r) ? (
+        <a href={api.fileOf(r)} download={file.name} aria-label={tr(`Download the file: ${file.name}, ${file.size}`, `Завантажити файл: ${file.name}, ${file.size}`)}
+          className="touch-target inline-flex min-w-0 items-start gap-2 rounded-sm font-medium text-brand underline-offset-4 outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring">
+          <DownloadIcon aria-hidden className="mt-0.5 size-4 shrink-0" />{words}
+        </a>
+      ) : (
+        <span className="inline-flex min-w-0 items-start gap-2 font-medium text-muted-foreground"><PaperclipIcon aria-hidden className="mt-0.5 size-4 shrink-0" />{words}</span>
+      )}
+    </p>
+  )
+}
 
 /** A request with its whole text: the owner says yes to all of it, so nothing is folded. The lower edge is as high with the buttons
     as with what has become of the request, for the cards below to stay where they are. */
@@ -25,6 +44,7 @@ export function RequestCard({ request: r, busy, onAnswer }: {
         <AccountBadge title={r.account} />
       </div>
       <p className="max-w-[90ch] px-4 pt-2 pb-4 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap @xl:px-5">{r.text}</p>
+      {r.file && <FileLine request={r} file={r.file} />}
       <div className="flex min-h-15 items-center gap-3 border-t px-4 py-2.5 @xl:px-5">
         {isOpen(r) && (
           <>

@@ -307,8 +307,40 @@ def line(text: str) -> str:
     return plain(" ".join(text.split()))
 
 
+def nobody() -> bool:
+    """No copy of the program is connected, so there is no one to do in Telegram what is asked here."""
+    from . import owner
+    if (lock := owner.take(home.LOCK)) is None:
+        return False
+    os.close(lock)
+    return True
+
+
+async def _taken(pool, take):
+    """take(con) takes something from agents and returns how that ended with what they have scheduled there and is still to be sent (ahead.py).
+    That is cancelled with it; a person is asked first."""
+    from .. import ahead
+    from ..lang import tr
+    from .login import person, yes
+    cancel = None if person() else True
+    while True:
+        try:
+            async with pool.acquire() as con, con.transaction():
+                done, left = await take(con)
+                n = await ahead.settle(con, left, cancel, "terminal")
+            break
+        except ahead.Ahead as e:
+            print(tr(f"Messages there that agents have scheduled and that are still to be sent: {e.n}.", f"Повідомлень, які агенти там відклали і які ще не надіслано: {e.n}."))
+            cancel = await yes(tr("Cancel them? Enter or y - yes, n - no, let them go: ", "Скасувати їх? Enter або т - так, н - ні, хай ідуть: ")) is not False
+    if n:
+        print(tr(f"Scheduled messages being cancelled: {n}.", f"Скасовуються відкладені повідомлення: {n}.") + (tr(
+            f" No copy of the program is connected to Telegram: open the AI client or run {home.RUN} serve before their time, or Telegram will send them.",
+            f" Жодна копія програми зараз не підключена до Telegram: відкрий AI-клієнт або запусти {home.RUN} serve, поки не настав їхній час, інакше Telegram їх надішле.") if nobody() else ""))
+    return done
+
+
 async def cmd_close(args) -> None:
-    from .. import journal
+    from .. import ahead, journal
     from ..lang import tr
 
     async def close(pool) -> None:
@@ -325,7 +357,8 @@ async def cmd_close(args) -> None:
         if args.delete:
             await _agreed(tr(f"{shown} will be closed to the agent, and what is saved of it deleted for good.",
                              f"{shown} буде закрито для агента, а збережене з нього видалено назавжди."))
-        async with pool.acquire() as con, con.transaction():
+
+        async def take(con) -> tuple:
             for i in ids:
                 await con.execute("INSERT INTO closed_chats (chat_id, title) VALUES ($1, $2) ON CONFLICT DO NOTHING", i, title)
                 if args.delete:
@@ -333,6 +366,8 @@ async def cmd_close(args) -> None:
             await con.execute("SELECT request_rules_refresh()")
             await journal.told(con, tr(f"chat {shown}: closed to the agent", f"чат {shown}: закрито для агента")
                                + (tr(", what was saved is deleted", ", збережене видалено") if args.delete else ""), owner=True)
+            return None, [r for r in await ahead.found(con) if r["chat_id"] in ids]
+        await _taken(pool, take)
         print(tr(f"{shown} is closed: the agent does not see it any more, neither saved nor live.",
                  f"{shown} закрито: агент його більше не бачить, ні збереженого, ні онлайн.") if title else
               tr(f"{ids[0]} is closed to the agent. It is not in the list of chats, so check the number: that of a group begins with -, of a "
@@ -398,7 +433,7 @@ async def _agreed(question: str) -> None:
 
 
 async def cmd_writes(args) -> None:
-    from .. import journal, permits
+    from .. import ahead, journal, permits
     from ..lang import tr
 
     async def writes(pool) -> None:
@@ -406,10 +441,13 @@ async def cmd_writes(args) -> None:
             if args.level != "off":   # to take it back needs nobody
                 _person("writes")
                 await _agreed(_level(args.level))
-            async with pool.acquire() as con, con.transaction():
+
+            async def take(con) -> tuple:
                 was = await permits.set_level(con, args.level)
                 if was != args.level:
                     await journal.told(con, tr(f"writing in Telegram: {was} -> {args.level}", f"запис у Telegram: {was} -> {args.level}"), owner=True)
+                return None, await ahead.found(con) if args.level != "send" else []
+            await _taken(pool, take)
         now = await permits.level(pool)
         print(tr(f"Writing in Telegram: {_level(now)}", f"Запис у Telegram: {_level(now)}"))
         if args.level and args.level != "off":
@@ -421,7 +459,7 @@ async def cmd_writes(args) -> None:
 
 
 async def cmd_allow(args) -> None:
-    from .. import journal, permits, sight
+    from .. import ahead, journal, permits, sight
     from ..lang import tr
     from .login import Stop
 
@@ -436,10 +474,12 @@ async def cmd_allow(args) -> None:
         ids, title = await _find(pool, args.chat, more="direct_chats")
         shown = line(title)
         if args.no:
-            async with pool.acquire() as con, con.transaction():
+            async def take(con) -> tuple:
                 was = [i for i in ids if await permits.allow(con, i, title, False)]
                 if was:
                     await journal.told(con, tr(f'chat "{title}": agents write there only what you have confirmed', f'чат "{title}": агенти пишуть туди лише те, що ти підтвердив'), owner=True)
+                return was, [r for r in await ahead.found(con) if r["chat_id"] in ids] if was else []
+            was = await _taken(pool, take)
             print(tr(f'Agents do not write in "{shown}" at once any more: you confirm each message.', f'Агенти більше не пишуть у "{shown}" одразу: кожне повідомлення підтверджуєш ти.') if was else
                   tr(f'"{shown}" was not allowed.', f'У "{shown}" і так не було дозволено писати одразу.'))
             return
@@ -521,14 +561,17 @@ async def _choices(pool) -> None:
 
 async def _only_chosen(pool) -> None:
     """Said only once it is so: a copy of an older version shows its agent every chat."""
-    from .. import journal, sight
+    from .. import ahead, journal, sight
     from ..lang import tr
     from . import owner
     from .login import Stop
-    async with pool.acquire() as con, con.transaction():
+
+    async def take(con) -> tuple:
+        before = await ahead.found(con)
         if (off := await sight.only(con, True)) is not None:
             await journal.told(con, tr("agents see only the chosen chats", "агенти бачать лише вибрані чати"), owner=True)
-    _direct_off(off)
+        return off, await ahead.hidden(con, before)
+    _direct_off(await _taken(pool, take))
     if (at := await owner.older(pool)) is not None:
         why = tr(f"but not so yet: a copy of an older version of the program is running, process {at.get('pid')}, and its agent sees all the chats.",
                  f"але ще не діє: працює копія старішої версії програми, процес {at.get('pid')}, і її агент бачить усі чати.") if at else \
@@ -603,7 +646,7 @@ async def cmd_sees(args) -> None:
 
 
 async def cmd_choose(args) -> None:
-    from .. import journal, sight
+    from .. import ahead, journal, sight
     from ..lang import tr
     from .login import Stop
 
@@ -619,9 +662,13 @@ async def cmd_choose(args) -> None:
             await _choose_folders(pool, there)
             print(tr(f'The folder "{line(there[0])}" is chosen.', f'Папку "{line(there[0])}" вибрано.'), await _seen(pool))
             return
-        async with pool.acquire() as con, con.transaction():
+
+        async def take(con) -> tuple:
+            before = await ahead.found(con)
             if (off := await sight.folder(con, name, False)) is not None:
                 await journal.told(con, tr(f'folder "{name}": not chosen any more', f'папка "{name}": більше не вибрана'), owner=True)
+            return off, await ahead.hidden(con, before)
+        off = await _taken(pool, take)
         print(tr(f'The folder "{line(name)}" is not chosen any more.', f'Папку "{line(name)}" більше не вибрано.') if off is not None else
               tr(f'The folder "{line(name)}" was not chosen.', f'Папку "{line(name)}" і так не було вибрано.'), await _seen(pool))
         _direct_off(off)
@@ -635,10 +682,14 @@ async def cmd_choose(args) -> None:
             if await pool.fetchval("SELECT 1 FROM closed_chats WHERE chat_id = ANY($1::bigint[])", ids):
                 raise Stop(tr(f'"{shown}" is closed to the agent: {home.RUN} open opens it.', f'"{shown}" закрито для агента: відкриває {home.RUN} open.'))
             await _agreed(tr(f'Agents will see "{shown}", what is saved of it and what is in Telegram.', f'Агенти бачитимуть "{shown}": і збережене, і те, що в Telegram.'))
-        async with pool.acquire() as con, con.transaction():
+
+        async def take(con) -> tuple:
+            before = await ahead.found(con)
             if (off := await sight.choose(con, ids, title, not args.no)) is not None:
                 await journal.told(con, tr(f'chat "{title}": not chosen any more', f'чат "{title}": більше не вибраний') if args.no else
                                    tr(f'chat "{title}": chosen for agents to see', f'чат "{title}": вибрано, щоб агенти бачили'), owner=True)
+            return off, await ahead.hidden(con, before)
+        off = await _taken(pool, take)
         print(tr(f'"{shown}" is chosen.', f'"{shown}" вибрано.') if not args.no else
               tr(f'"{shown}" is not chosen any more.', f'"{shown}" більше не вибрано.') if off is not None else tr(f'"{shown}" was not chosen.', f'"{shown}" і так не було вибрано.'), await _seen(pool))
         _direct_off(off)
@@ -650,14 +701,7 @@ async def cmd_choose(args) -> None:
 async def cmd_approve(_args) -> None:
     from .. import confirm
     from ..lang import tr
-    from . import login, owner
-
-    def nobody() -> bool:
-        """No copy of the program is connected, so there is no one to do it."""
-        if (lock := owner.take(home.LOCK)) is None:
-            return False
-        os.close(lock)
-        return True
+    from . import login
 
     async def approve(pool) -> None:
         _person("approve")

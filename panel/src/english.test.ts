@@ -13,12 +13,12 @@ import { NoAccount } from "./features/accounts/no-account"
 import { Question } from "./features/apps/connect-page"
 import { revokeQuestion } from "./features/apps/apps-section"
 import { undoQuestion } from "./features/agent/journal-section"
-import { factsOf, originOf, purgeText, writeQuestion } from "./features/chats/describe"
+import { factsOf, originOf, purgeText, takeQuestion, writeQuestion } from "./features/chats/describe"
 import { useChatActions, type ChatActions } from "./features/chats/use-chat-actions"
 import { sortChats } from "./features/chats/views"
 import { deleteQuestion, mergeQuestion } from "./features/people/groups"
 import { leaveQuestion, usageLines } from "./features/settings/draft"
-import { withLevel } from "./features/settings/level"
+import { lessQuestion, withLevel } from "./features/settings/level"
 import { PAGES, titleOf, type Page } from "./features/shell/use-page"
 import { connectedText, Done } from "./features/signin/done"
 import { Progress } from "./features/signin/progress"
@@ -64,7 +64,7 @@ const DECISION: Decision = {
 }
 const KINDS: AgentRequest["kind"][] = ["setting", "purge", "send", "edit", "delete", "react", "forward", "undo"]
 const REQUEST: AgentRequest = {
-  id: 1, kind: "send", status: "waiting", result: "", change: null, late: false, decided_by: null, text: 'Write to "Team"\n\nOn my way', at: ago(1), decided_at: null, account: "Work",
+  id: 1, kind: "send", status: "waiting", result: "", change: null, late: false, decided_by: null, text: 'Write to "Team"\n\nOn my way', file: { name: "prices.csv", size: "48 KB" }, at: ago(1), decided_at: null, account: "Work",
 }
 const AGENT: AgentWork = {
   requests: [
@@ -244,6 +244,16 @@ it("tells of a chat in whole sentences", () => {
   expect(purgeText({ ...chat, n: 1, files: 0, gone: true }))
     .toBe(`"Chat 1": 1 message. This is deleted from the database for good and cannot be downloaded again: the chat is no longer in Telegram.${backups}`)
   expect(writeQuestion(chat, true).text).toMatch(/^"Chat 1": when you ask, .* at once\. For now this changes nothing: messages are turned off, you can allow them on the Settings page\.$/)
+})
+
+it("asks what to do with scheduled messages before it takes something from the agent", () => {
+  const then = " Unless they are cancelled, Telegram will send them at their time."
+  expect((["close", "take"] as const).map((what) => takeQuestion(what, CHAT, 3))).toMatchObject([
+    { title: "Close the chat to the agent?", yes: "Close", no: "Leave as is", tick: "Cancel these messages",
+      text: `Agents have scheduled messages in "Team" that are not sent yet: 3.${then}` },
+    { title: "Take back writing at once?", yes: "Take back" },
+  ])
+  expect(lessQuestion(1)).toMatchObject({ title: "Stop the agent from writing messages?", yes: "Save", text: `Agents have scheduled messages that are not sent yet: 1.${then}` })
 })
 
 it("sorts names as the English do, Latin before Cyrillic", () => {

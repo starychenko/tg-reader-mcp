@@ -63,6 +63,7 @@ ALLOWED = {
     "messages.GetPeerDialogsRequest", "messages.GetDialogFiltersRequest", "messages.GetChatsRequest",
     "messages.GetForumTopicsRequest",   # names of forum topics, read only
     "messages.GetRepliesRequest",       # the messages of one topic
+    "messages.GetScheduledHistoryRequest",   # what waits for its time in a chat
     "channels.GetChannelsRequest", "users.GetUsersRequest", "contacts.ResolveUsernameRequest",
     # what there is in Telegram besides the owner's chats: by name, by the words of posts (while that is free), like a given channel
     "contacts.SearchRequest", "channels.SearchPostsRequest", "channels.CheckSearchPostsFloodRequest",
@@ -79,7 +80,7 @@ QUIET = {"messages.SaveDraftRequest", "messages.UpdateDialogFilterRequest", "fol
 WRITES = QUIET | {
     "messages.SendMessageRequest", "messages.ForwardMessagesRequest", "messages.EditMessageRequest", "messages.DeleteMessagesRequest",
     "channels.DeleteMessagesRequest", "messages.SendReactionRequest", "messages.ReadHistoryRequest", "channels.ReadHistoryRequest",
-    "messages.ReadDiscussionRequest"}
+    "messages.ReadDiscussionRequest", "messages.SendMediaRequest", "upload.SaveFilePartRequest", "messages.DeleteScheduledMessagesRequest"}
 # Telegram turns a voice message into text (lite/reading.py). It changes nothing in a chat, yet it is no mere read: Telegram works on
 # the sound and may count it as one of the few free ones. So it is in neither list, and the level of writing does not decide it
 HEAR = "messages.TranscribeAudioRequest"
@@ -718,6 +719,9 @@ class Collector:
                                         "AND status <> 'approved'", self.account_id, chat_id)   # one he is still asked about goes too, one being done is soon over
                 await self.pool.execute("UPDATE audit SET kind = NULL, was = NULL, became = NULL WHERE account_id = $1 AND chat_id = $2 "
                                         "AND kind = 'telegram' AND (ref LIKE '%\"what\": \"draft\"%' OR ref LIKE '%\"what\": \"text\"%')", self.account_id, chat_id)
+                # of a scheduled one the words are only in what it was before an edit. The rest tells what is still to be sent (ahead.py)
+                await self.pool.execute("UPDATE audit SET kind = NULL, was = NULL WHERE account_id = $1 AND chat_id = $2 "
+                                        "AND kind = 'telegram' AND ref LIKE '%\"what\": \"scheduled\"%' AND was <> 'null'", self.account_id, chat_id)
                 for a in await self.pool.fetch("SELECT id, text FROM audit WHERE account_id = $1 AND chat_id = $2 AND text LIKE 'Telegram, %'", self.account_id, chat_id):
                     if (said := a["text"].split("\n")[0]) != a["text"]:   # writes._quoted()
                         await self.pool.execute("UPDATE audit SET text = $2 WHERE id = $1", a["id"], said)
