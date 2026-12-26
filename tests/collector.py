@@ -2535,6 +2535,25 @@ async def live_reads() -> None:
             assert await got("/search", chat=ME, query="дачі") == [(ME, 1, "пароль від дачі", None)]
             assert await got("/message", chat=ME, msg_id=1) == [(ME, 1, "пароль від дачі", None)]
             assert (await ask("/media", chat=ME, msg_id=2)).content == b"x" * 9
+            # by his own @name it is the same chat, and in both every filter and page is of it
+            tg.entities[ME].username = "my_name"
+            tg.contacts_ResolveUsernameRequest = lambda r: T.contacts.ResolvedPeer(peer=T.PeerUser(ME), users=[tg.entities[ME]], chats=[])
+            tg.chats[ME] = [message(ME, i, f"пароль {i}", days=4 - i, media=doc(9) if i == 2 else None) for i in (1, 2, 3)]
+            tg.unread[ME] = {"unread_count": 1, "read_inbox_max_id": 2}   # a reminder that has come
+            word, second = {"query": "пароль"}, {"since": (NOW - timedelta(days=2.5)).isoformat(), "until": (NOW - timedelta(days=1.5)).isoformat()}
+            for chat in (ME, "@my_name"):
+                for path, body, ids in (("/history", {}, [3, 2, 1]), ("/history", {"limit": 1, "before_msg_id": 3}, [2]), ("/history", second, [2]),
+                                        ("/history", {"topic": 1}, [3, 2, 1]), ("/search", word, [3, 2, 1]), ("/search", word | second, [2]),
+                                        ("/search", word | {"limit": 1, "before_msg_id": 3}, [2]), ("/search", {"query": "", "media": "file"}, [2]),
+                                        ("/search", word | {"topic": 1}, [3, 2, 1]), ("/search", word | second | {"topic": 1, "media": "file"}, [2]),
+                                        ("/message", {"msg_id": 2, "quote": 9}, [2])):
+                    assert [x[:2] for x in await got(path, chat=chat, **body)] == [(ME, i) for i in ids], (chat, path, body)
+                r = await ask("/topics", chat=chat)
+                assert (r.status_code, r.json()) == (200, {"topics": []}), r.text
+                [one] = (await ask("/unread", chat=chat)).json()["chats"]
+                assert (one["chat_id"], [m["msg_id"] for m in one["messages"]]) == (ME, [3]), one
+                r = await ask("/media", chat=chat, msg_id=2)
+                assert r.content == b"x" * 9 and r.headers["X-Chat-Id"] == str(ME), r.headers
             # login codes stay closed on every way in
             for path in ("/history", "/search", "/message", "/media"):
                 r = await ask(path, chat=777000, query="код", msg_id=9)
