@@ -5,11 +5,15 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+## [1.2.1] - 2026-12-26
+
+The program itself is the same as in 1.2.0. What is new is where you get it from.
+
 ### Changed
 - The light edition is installed from [PyPI](https://pypi.org/project/tg-reader-mcp/), without Git: `uvx tg-reader-mcp setup`. After that
   `uv tool upgrade tg-reader-mcp` updates it. What you installed from Git or the archive moves to PyPI once, with
   `uv tool install --force tg-reader-mcp`.
-- Releases are listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `io.github.starychenko/tg-reader-mcp`, beginning with the next one.
+- Releases are listed in the [MCP registry](https://registry.modelcontextprotocol.io) as `io.github.starychenko/tg-reader-mcp`.
 
 ## [1.2.0] - 2026-12-26
 
@@ -330,6 +334,7 @@ light edition, OAuth and events have passed tests with stand-ins, but have not b
 - Щоденні резервні копії, `deploy.sh` з тестами і перевіркою, обмеження памʼяті процесів Postgres, CI з чотирма
   наборами тестів.
 
-[Unreleased]: https://github.com/starychenko/tg-reader-mcp/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/starychenko/tg-reader-mcp/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/starychenko/tg-reader-mcp/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/starychenko/tg-reader-mcp/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/starychenko/tg-reader-mcp/releases/tag/v1.1.0
