@@ -119,6 +119,12 @@ async def main() -> None:
                 raise AssertionError("started without " + gone)
             if folder == WEB:
                 (WEB / "gone").rename(WEB / gone)
+        # the page is told the language of the server, here Ukrainian (tests/english.py has the other one)
+        page = (WEB / "index.html").read_bytes()
+        for lang in (b"uk", b"en"):
+            (WEB / "index.html").write_bytes(b'<!doctype html>\n<html lang="%s">\n' % lang + page)
+            assert admin.load_pages(WEB)["/"][0] == b'<!doctype html>\n<html lang="uk">\n' + page, lang
+        (WEB / "index.html").write_bytes(page)
         got = (await c.get("/api/status", headers=ME)).json()
         assert got["messages"] == 3 and got["problems"] == []
         await common.set_state(pool, "media:skipped", '["-1001", "-1002"]')

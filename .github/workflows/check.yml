@@ -173,5 +173,9 @@ jobs:
             [ "$(id -u)" = 10002 ]
             [ -z "$(command -v node)" ]
             [ -z "$(find / -xdev \( -name node_modules -o -name "*.tsx" \) 2>/dev/null)" ]'
+      - name: The page of the panel names the language of AGENT_LANG
+        run: |
+          docker run --rm --network none --read-only -e AGENT_LANG=en tg-reader-ci \
+            python -c "from reader import admin; assert b'<html lang=\"en\">' in admin.load_pages(admin.WEB)['/'][0]"
       - name: The gateway lets nobody in without the key
         run: bash tests/gateway.sh
