@@ -734,6 +734,12 @@ async def answers_in_a_terminal() -> None:
             assert not await permits.direct(pool, -5) and "any more" in said[-1]
             await allow("Family", no=True)
             assert "was not allowed" in said[-1]
+            await permits.set_level(pool, "self")   # it does nothing alone, and the agent would be refused
+            words.append("y")
+            await allow("Family")
+            assert "at once" not in said[-1] and "writes send" in said[-1] and await permits.direct(pool, -5)
+            await permits.set_level(pool, "send")
+            await permits.allow(pool, -5, "Family", False)
             # the owner has left the chat since, or it has another number: what was allowed is taken back all the same
             await permits.allow(pool, -77, "Old one", True)
             await allow("Old one", no=True)
@@ -780,8 +786,8 @@ async def answers_in_a_terminal() -> None:
             await pool.execute("DELETE FROM requests")
             await approve()
             assert "Nothing" in said[-1], (second, third)
-    # each of them is told in the journal as his own: writes, allow twice, allow --no; close, open, close
-    assert await pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'") == 9
+    # each of them is told in the journal as his own: writes, allow, allow --no; close, open, close
+    assert await pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'") == 10
     await pool.close()
 
 

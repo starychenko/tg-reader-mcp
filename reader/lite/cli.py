@@ -494,7 +494,9 @@ async def cmd_allow(args) -> None:
         async with pool.acquire() as con, con.transaction():
             if await permits.allow(con, chat_id, title, True):
                 await journal.told(con, tr(f'chat "{title}": agents write there at once', f'чат "{title}": агенти пишуть туди одразу'), owner=True)
-        print(tr(f'Agents write in "{shown}" at once.', f'Агенти пишуть у "{shown}" одразу.'))
+        print(tr(f'Agents write in "{shown}" at once.', f'Агенти пишуть у "{shown}" одразу.') if await permits.level(pool) == "send" else
+              tr(f'"{shown}" is allowed, but agents do not write to others at all so far. To let them: {home.RUN} writes send',
+                 f'"{shown}" дозволено, але агенти поки взагалі не пишуть іншим. Дозволити: {home.RUN} writes send'))
     await _with_db(allow)
 
 
