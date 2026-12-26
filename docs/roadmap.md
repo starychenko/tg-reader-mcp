@@ -20,7 +20,7 @@ Telegram and the other services; what has not been tried on the real ones is sai
 | 8 | Formatting, files, scheduled messages | Bold, code, a quote, links under words; a file in a message; sending later, and seeing, changing or cancelling what is scheduled | done 2026-12-26 |
 | 9 | Voice messages in the light edition | Voice messages and round videos become text: by Telegram itself or by a service with the owner's key | done 2026-12-26 |
 | 10 | Two languages | The tools, the panel, the bot, the digest and the documents in English or Ukrainian; the search knows the forms of English words | done 2026-12-26 |
-| 11 | ChatGPT and Claude | Connecting [through OAuth](operations.md#connect-chatgpt-or-claude-through-oauth), each app can be disconnected separately; [a new message wakes the app](operations.md#a-new-message-wakes-an-app) in chats the owner has chosen | done 2026-12-26 |
+| 11 | ChatGPT and Claude | Connecting [by OAuth](operations.md#connect-chatgpt-or-claude-by-oauth), each app can be disconnected separately; [a new message wakes the app](operations.md#a-new-message-wakes-an-app) in chats the owner has chosen | done 2026-12-26 |
 
 What will not be done: mass mailing, administrator rights, blocking people, changes of the profile, payments, stories, deleting history.
 
@@ -38,7 +38,7 @@ Not checked:
 - [ ] On the real Telegram: formatting; a file and an image, the biggest ones of 10 MB too; scheduling, changing the time and the text, cancelling.
 - [ ] Only chosen chats with the folders of a real account: a chat added to a folder or taken out of it in Telegram.
 - [ ] The buttons of the bot (`BOT_BUTTONS`) with a bot of its own.
-- [ ] Connecting the real ChatGPT and Claude through OAuth, with the refresh of the keys after an hour and signing in through the proxy of the panel.
+- [ ] Connecting the real ChatGPT and Claude by OAuth, with the refresh of the keys after an hour and signing in through the proxy of the panel.
 - [ ] Events for the real ChatGPT: whether it sees them, whether it confirms the address, whether it wakes.
 - [ ] `tg-reader-mcp setup` on a clean Windows and on a Mac; whether the real Claude Code, Claude Desktop, Cursor and Codex see the server after it.
 - [ ] Confirming in the window of a real AI client (light edition): checked only by the MCP protocol.
