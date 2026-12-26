@@ -7,6 +7,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card"
 import { Spinner } from "@/components/ui/spinner"
 import { useAnswer } from "@/hooks/use-answer"
+import { useReturns } from "@/hooks/use-returns"
 import { useSettled } from "@/hooks/use-settled"
 import { api, errorText, type AppQuestion } from "@/lib/api"
 import { tr } from "@/lib/lang"
@@ -52,7 +53,7 @@ export function ConnectPage() {
 }
 
 export function Question({ question: q, answering, onAnswer }: { question: AppQuestion; answering: "yes" | "no" | null; onAnswer: (yes: boolean) => void }) {
-  const busy = !useSettled(q.id) || answering != null
+  const busy = !useSettled(`${q.id} ${useReturns()}`) || answering != null
   return (
     <Card className="gap-5 py-5 shadow-none">
       <CardHeader className="gap-3 px-5">

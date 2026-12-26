@@ -9,7 +9,7 @@ import { ConnectPage } from "./connect-page"
 
 // As in load-errors.test.ts: the state lives outside, and every look at the page is a new drawing.
 const page = vi.hoisted(() => ({
-  state: [] as unknown[], at: 0, ask: undefined as unknown, settled: true, notice: undefined as unknown,
+  state: [] as unknown[], at: 0, ask: undefined as unknown, settled: true, returns: 0, whats: [] as string[], notice: undefined as unknown,
   buttons: {} as Record<string, ComponentProps<"button"> & { busy: boolean }>,
 }))
 vi.mock("react", async (original) => ({
@@ -21,7 +21,8 @@ vi.mock("react", async (original) => ({
   },
 }))
 vi.mock(import("@tanstack/react-query"), async (original) => ({ ...await original(), useQuery: ((options: unknown) => (page.ask as (o: unknown) => unknown)(options)) as never }))
-vi.mock("@/hooks/use-settled", () => ({ useSettled: () => page.settled }))
+vi.mock("@/hooks/use-returns", () => ({ useReturns: () => page.returns }))
+vi.mock("@/hooks/use-settled", () => ({ useSettled: (what: string) => { page.whats.push(what); return page.settled } }))
 vi.mock("@/components/busy-button", () => ({
   BusyButton: (props: never) => { page.buttons[String((props as { children: unknown[] }).children.at(-1))] = props; return null },
 }))
@@ -81,6 +82,11 @@ it("takes no press in the first moment: the click before it was meant for the pa
   answers = [() => Response.json(question)]
   page.settled = false
   expect(Object.values((await settled()).buttons).map((b) => b.busy)).toEqual([true, true])
+  // nor in the first one after another window was closed over it: a site can do that between the two presses of a double one
+  const before = page.whats.at(-1)
+  page.returns++
+  draw()
+  expect(page.whats.at(-1)).not.toBe(before)
 })
 
 it("says what is wrong with the question and goes nowhere", async () => {
