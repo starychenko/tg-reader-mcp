@@ -1399,7 +1399,11 @@ async def files_sent(pool) -> None:
         assert payload == {"chat_id": CHAT, "title": "Команда", "which": "", "account": "", "text": "**Ціни**", "markdown": True, **of(csv.encode()), "file_name": "ціни.csv",
                            "mime": "text/csv", "picture": False, "looks": "text", "head": "назва;ціна кава;90"}, payload
         assert text == 'Написати в "Команда" (з форматуванням)\nФайл: "ціни.csv", 32 байт, text/csv\nПочаток: "назва;ціна кава;90"\n\n**Ціни**', text
-        await M.send_message(CHAT, file=M.File(name="звіт.xlsx", base64=base64.b64encode(pdf).decode()))
+        r = await M.send_message(CHAT, file=M.File(name="звіт.xlsx", base64=base64.b64encode(pdf).decode()))
+        assert "Ще не зроблено" in r and r.endswith("\nУвага, за вмістом це PDF"), r   # the agent can still correct itself
+        # a table written out under the name of a book would not open at the other end
+        for name in ("звіт.xlsx", "звіт.DOCX", "a.pdf", "a.png"):
+            assert ".csv" in await failure(M.send_message(CHAT, file=M.File(name=name, text=csv))), name
         payload, text = await request()
         assert (payload["text"], payload["head"]) == ("", "") and text == 'Написати в "Команда"\nФайл: "звіт.xlsx", 1 КБ, application/octet-stream\nУвага, за вмістом це PDF', text
         for name, brand in (("a.heic", b"heic"), ("a.mp4", b"isom")):   # a photo of a phone and a video begin alike
@@ -1424,9 +1428,12 @@ async def files_sent(pool) -> None:
         # and where he lets agents write at once the collector is told the same, without the bytes
         await permits.allow(pool, CHAT, "", True)
         asked.clear()
+        r = await M.send_message(CHAT, file=M.File(name="a.png", base64=base64.b64encode(pdf).decode()))
+        assert "зроблено" in r and "undo_change" in r and "Увага, за вмістом це PDF" in r, r
+        asked.clear()
         r = await M.send_message(CHAT, "так", file=M.File(name="a.pdf", base64=base64.b64encode(pdf).decode()))
         assert asked == [("/act", {"action": "send", "chat": CHAT, "text": "так", **of(pdf), "looks": "pdf", "head": "", "file_name": "a.pdf", "mime": "application/pdf",
-                                   "picture": False, "reply_to": None, "topic": None})] and "зроблено" in r, asked
+                                   "picture": False, "reply_to": None, "topic": None})] and "зроблено" in r and "Увага" not in r, asked
     await asyncio.gather(*M._LOG_TASKS)
     log = "\n".join(str(tuple(r)) for r in await pool.fetch("SELECT tool, args, head, tail, error FROM tool_calls"))
     assert "send_message" in log and not [w for w in ("таємниця", "кава", base64.b64encode(pdf).decode()[:20], "ціни.csv") if w in log], log

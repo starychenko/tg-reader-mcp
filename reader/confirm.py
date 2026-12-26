@@ -123,9 +123,7 @@ def _file(p: dict) -> str:
     """What goes with the words, told by its bytes and not by its name alone. path: where the owner can open it, in the light edition."""
     what, about = tr("Picture", "Зображення") if p["picture"] else tr("File", "Файл"), f"{name(p['file_name'])}, {outgoing.weight(p['size'])}, {p['mime']}"
     lines = [f"{what}: {about}", tr(f"From: {plain(p['path'])}", f"Звідки: {plain(p['path'])}") if p.get("path") else ""]
-    if outgoing.unlike(p):
-        looks = outgoing.LOOKS[p["looks"]]
-        lines.append(tr(f"Attention, by its contents it is {looks}", f"Увага, за вмістом це {looks}"))
+    lines.append(outgoing.unlike(p))
     if p["looks"] == "text":
         lines.append(tr(f"It begins: {name(p['head'])}", f"Початок: {name(p['head'])}"))
     return "".join(f"\n{line}" for line in lines if line)

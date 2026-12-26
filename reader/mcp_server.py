@@ -3362,6 +3362,9 @@ async def attached(file: File) -> dict:
         held = await outgoing.known(pool, file.upload)
     else:
         if file.text:
+            if outgoing.said(name) not in (None, "text"):   # it would come as a broken one
+                raise ValueError(tr("file: text makes a file of text, and by its name this is another one: call it .csv, .txt or .md, or give the bytes of a real one",
+                                    "file: text робить текстовий файл, а за назвою цей інший: назви його .csv, .txt чи .md або дай байти справжнього"))
             data = file.text.encode()
         elif file.base64:
             try:
@@ -3447,18 +3450,21 @@ async def send_message(chat: str | int, text: str = "", reply_to: int | None = N
     before a mark keeps it a mark.
     at: to be sent not now but then, YYYY-MM-DD HH:MM, {tz} time, up to a year ahead; it can be changed with change_scheduled. {files}"""
     chat_id, title = await to_change(chat, "send")
-    payload, there = written(text, markdown, file is not None), await live_topic(chat_id, topic) if topic else None
+    payload, there, odd = written(text, markdown, file is not None), await live_topic(chat_id, topic) if topic else None, ""
     if at.strip():
         payload["at"] = permits.when(at)
     if file:
         payload |= await attached(file)
+        odd = outgoing.unlike(payload)
     if await at_once(chat_id):
-        return await act("send", where(title), chat=chat_id, **payload, reply_to=reply_to, topic=there[0] if there else None)
-    if there:
-        payload["topic"], payload["topic_title"] = there
-    if reply_to:
-        payload |= {"reply_to": reply_to, **await which_one("send", chat_id, reply_to)}
-    return await request("send", chat_id, title, **payload)
+        r = await act("send", where(title), chat=chat_id, **payload, reply_to=reply_to, topic=there[0] if there else None)
+    else:
+        if there:
+            payload["topic"], payload["topic_title"] = there
+        if reply_to:
+            payload |= {"reply_to": reply_to, **await which_one("send", chat_id, reply_to)}
+        r = await request("send", chat_id, title, **payload)
+    return "\n".join(x for x in (r, odd) if x)
 
 
 CHANGE = Literal["edit", "delete", "react"]

@@ -85,10 +85,17 @@ def fits(p: dict) -> None:
         raise ValueError
 
 
-def unlike(p: dict) -> bool:
-    """Whether the bytes are not what the name says; one that says nothing of itself is unlike everything but a text, which is shown."""
-    said = SAID.get(p["file_name"].rpartition(".")[2].lower()) if "." in p["file_name"] else None
-    return p["looks"] != said and (said is not None or p["looks"] not in ("", "text"))
+def said(name: str) -> str | None:
+    """One of LOOKS, by the name alone."""
+    return SAID.get(name.rpartition(".")[2].lower()) if "." in name else None
+
+
+def unlike(p: dict) -> str:
+    """Said when the bytes are not what the name says; one that says nothing of itself is unlike everything but a text, which is shown."""
+    named = said(p["file_name"])
+    if p["looks"] == named or named is None and p["looks"] in ("", "text"):
+        return ""
+    return tr(f"Attention, by its contents it is {LOOKS[p['looks']]}", f"Увага, за вмістом це {LOOKS[p['looks']]}")
 
 
 # ---------- the table ----------
