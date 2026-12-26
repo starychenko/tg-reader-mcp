@@ -20,7 +20,8 @@ CODE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
 RUN, APART = re.compile(r"\*+|_+|~+"), re.compile(r"\n[ \t]*\n")
 ESCAPED = re.compile(r"\\([\\*_~`\[\]()>])")
 ADDRESS = re.compile(r"https?://[a-z0-9_-]+(\.[a-z0-9_-]+)*\.?(:\d{1,5})?([/?#].*)?", re.I | re.A)
-ZONE = re.compile(r"\.[^\W\d_]|://")   # what makes an address of a word, for Telegram too
+IP = r"(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.]*\d)"   # four numbers: not a date, a time or a sum
+ZONE = re.compile(r"\.[^\W\d_]|://|" + IP)   # what makes an address of a word, for Telegram too
 AROUND = ".,;:!?()[]<>\"'\u00ab\u00bb*_~`"   # and what is no part of it
 WIDTHS = {("*", 1): ("*",), ("*", 2): ("**",), ("*", 3): ("**", "*"), ("_", 1): ("_",), ("~", 2): ("~~",)}   # any other run of them is no mark
 MARKS = {"**": "bold", "*": "italic", "_": "italic", "~~": "strike"}
@@ -172,9 +173,20 @@ def of(p: dict, links: bool = True) -> tuple[str, list[tuple]]:
 
 
 def broken(p: dict) -> list[str]:
-    """The addresses that are whole only in what is sent: where the owner reads the source, marks stand inside them."""
-    source, sent = ({x.strip(AROUND): None for x in s.split()} for s in (ESCAPED.sub(r"\1", permits.body(p)), of(p)[0]))
-    return [x for x in sent if ZONE.search(x) and x not in source] if p.get("markdown") else []
+    """The addresses that are whole only in what is sent: where the owner reads the source, marks stand inside them. Not the words of
+    a link: they lead where the link does."""
+    if not p.get("markdown"):
+        return []
+    text, found = of(p)
+    source, links = {x.strip(AROUND) for x in ESCAPED.sub(r"\1", permits.body(p)).split()}, [(at, at + n) for kind, at, n, _ in found if kind == "link"]
+    out: dict[str, None] = {}
+    for m in re.finditer(r"\S+", text):
+        x = m[0].strip(AROUND)
+        if ZONE.search(x) and x not in source:
+            at = _units(text[:m.start() + m[0].index(x)])
+            if not any(a <= at and at + _units(x) <= b for a, b in links):
+                out[x] = None
+    return list(out)
 
 
 def words(text: str, offset: int, length: int) -> str:

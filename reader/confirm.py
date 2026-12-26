@@ -115,7 +115,7 @@ def _links(p: dict) -> str:
     draws the marks would show the words alone."""
     text, found = markup.of(p)
     there = [f"\n{url} <- {name(markup.words(text, start, n))}" for kind, start, n, url in found if kind == "link"]
-    there += [f"\n{x}" for x in markup.broken(p) if not any(x in line for line in there)]
+    there += [f"\n{x}" for x in markup.broken(p) if x not in {url for kind, _, _, url in found if kind == "link"}]
     return tr(f"\nLinks: {len(there)}", f"\nПосилань: {len(there)}") + "".join(there) if there else ""
 
 

@@ -1140,11 +1140,11 @@ async def writing(pool) -> None:
         assert "Ще не зроблено" in r and "підтвердження власника" in r and "Доброго" not in r, r
         # the marks are shown as they are written, and where words lead stands above them, the address first, and one that marks break
         await pool.execute("DELETE FROM requests")
-        source = "**Ціни**: [наш \"сайт\"](https://shop.example/a) чи [bank.example](https://bank.example), https://bank.example.**shop.example**/a"
+        source = "**Ціни**: [наш \"сайт\"](https://shop.example/a) чи [bank.example](https://bank.example), https://bank.example.**shop.example**/a, bank.**example**, https:**//shop.example/a**"
         await M.send_message(CHAT, source, markdown=True)
         await M.change_message(CHAT, 6, "edit", source, markdown=True)
         await M.send_message(CHAT, source)
-        where = "\nПосилань: 3\nhttps://shop.example/a <- \"наш 'сайт'\"\nhttps://bank.example <- \"bank.example\"\nhttps://bank.example.shop.example/a\n\n"
+        where = "\nПосилань: 4\nhttps://shop.example/a <- \"наш 'сайт'\"\nhttps://bank.example <- \"bank.example\"\nhttps://bank.example.shop.example/a\nbank.example\n\n"
         (_, sent, first, *_), (_, edited, second, *_), (_, as_is, third, *_) = await requests()
         assert sent == {**named, "text": source, "markdown": True} and as_is == {**named, "text": source} and edited["markdown"] is True, (sent, edited)
         assert first == f'Написати в "Команда" (з форматуванням){where}{source}' and third == f'Написати в "Команда"\n\n{source}', (first, third)

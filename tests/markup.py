@@ -65,7 +65,10 @@ assert of({"text": " **a** "}) == ("**a**", []) and of({"text": " **a** ", "mark
 for source, want in {"https://bank.example.**shop.example**/a": ["https://bank.example.shop.example/a"], "bank.example._shop.example_, `bank`.example": ["bank.example.shop.example", "bank.example"],
                      "https:**//shop.example**": ["https://shop.example"], f"bank.example.[shop.example]({A})": ["bank.example.shop.example"],
                      "mybank.example чи **bank**.example": ["bank.example"], f"**{A}**, (*{A}*). `{A}`! \u00ab_{A}/x\\_y_\u00bb": [],
-                     "**1.** Ціни\n2**.**5, a**b**c": [], "**2 * 3.**": []}.items():
+                     "**1.** Ціни\n2**.**5, a**b**c": [], "**2 * 3.**": [],
+                     "http 203.0.113.**7**/login, 1.2.**3**, 1.2.3.4.**5**": ["203.0.113.7/login"],
+                     # the words of a link lead where it does, the same words beside it do not
+                     f"\U0001f600 [bank.**example**]({A}), [**bank**.example, x]({A})": [], f"\U0001f600 [bank.example]({A}) bank.**example**": ["bank.example"]}.items():
     assert broken({"text": source, "markdown": True}) == want and not broken({"text": source}), (source, broken({"text": source, "markdown": True}))
 
 # to be compared: in other pieces, in another order, an address written otherwise
