@@ -13,8 +13,8 @@ export async function changeSight(send: () => Promise<SightChanged>) {
 
 /** The end of a message about such a change. */
 export const lostWriting = (n: number) => !n ? ""
-  : tr(`. Permission to write at once taken back in ${n} ${plural(n, "chat", "chats")}. Showing a chat again does not bring it back, you have to give it anew`,
-    `. Дозвіл писати одразу знято, чатів: ${n}. Коли покажеш чат знову, дозвіл сам не повернеться, його треба дати ще раз`)
+  : tr(`. Permission to write at once taken back in ${n} ${plural(n, "chat", "chats")}. It does not come back by itself with the chat, you have to give it anew`,
+    `. Дозвіл писати одразу знято, чатів: ${n}. Разом з чатом дозвіл сам не повернеться, його треба дати ще раз`)
 
 /** Says what has changed. With a permission lost by it the message stays longer: nothing else on the page tells of that. */
 export const sightChanged = (text: string, off: number) => { toast.success(text + lostWriting(off), { duration: off ? 15_000 : 8_000 }) }

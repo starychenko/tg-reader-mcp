@@ -105,16 +105,17 @@ it("shows a chat to the agent and hides it, and says that a hidden one is still 
 
 it("tells how many chats have lost the permission to write at once, and that it does not return, long enough to be read", async () => {
   const LOST = /Дозвіл писати одразу знято, чатів: (\d+)\. .*сам не повернеться/, actions = actionsOf("1"), shown = { ...chat("7", false), chosen: true }
+  await actions.close({ ...shown, direct: true }, true)   // the server gives no number for a closed chat
   off = 1
-  await actions.show(shown); await actions.close(shown, true); await actions.showMany([shown, { ...shown, id: "8" }], false)
+  await actions.show(shown); await actions.showMany([shown, { ...shown, id: "8" }], false)
   refuse = ["8"]
   await actions.showMany([shown, { ...shown, id: "8" }], false)
   const said = [...vi.mocked(toast.success).mock.calls, ...vi.mocked(toast.error).mock.calls]
   expect(said.map(([text]) => LOST.exec(String(text))?.[1])).toEqual(["1", "1", "2", "1"])
   expect(said.every(([, o]) => Number(o?.duration ?? 0) >= 12_000)).toBe(true)
   vi.mocked(toast.success).mockClear(); off = 0
-  await actions.show(shown)
-  expect(vi.mocked(toast.success).mock.calls[0]?.[0]).not.toMatch(LOST)
+  await actions.show(shown); await actions.close(shown, true); await actions.close({ ...shown, closed: true, sees: false }, true)
+  expect(vi.mocked(toast.success).mock.calls.filter(([text]) => LOST.test(String(text)))).toEqual([])
 })
 
 it("shows and hides the picked chats together, passes over those it cannot change and says why", async () => {

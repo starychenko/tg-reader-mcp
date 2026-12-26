@@ -93,7 +93,7 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
       const stored = chat.n > 0 ? tr(". What is already saved stays in the database, you can delete it in the menu next to the chat",
         ". Уже збережене лишається в базі, видалити можна в меню біля чату") : ""
       try {
-        const off = await changeSight(() => api.closeChat(account!, chat, !chat.closed))
+        const off = await changeSight(() => api.closeChat(account!, chat, !chat.closed)) || Number(!chat.closed && chat.direct)   // not counted by the server
         sightChanged(!chat.closed ? (chat.sees ? tr(`"${chat.title}": closed, the agent no longer sees it`, `"${chat.title}": закрито, агент його більше не бачить`)
           : tr(`"${chat.title}": closed, the agent will not see it through a folder either`, `"${chat.title}": закрито, агент не побачить його й через папку`)) + stored
           : !only || chat.chosen || chat.by_folder != null ? tr(`"${chat.title}": open to the agent again`, `"${chat.title}": знову відкрито для агента`)
