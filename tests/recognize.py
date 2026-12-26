@@ -153,6 +153,20 @@ async def service_away(pool, rp) -> None:
     await hours(2)
     assert await left() == 0
 
+    # or after the service has answered: what is paid for waits for the database, and the file is neither sent nor counted twice
+    await pool.execute("DELETE FROM messages; DELETE FROM recognition_usage")
+    await add(1)
+    asked = len(seen)
+    await pool.execute("REVOKE INSERT ON recognition FROM recognizer_app")
+    with patch.object(recognizer, "PAUSE_DB", 0.02), unittest.TestCase().assertLogs("recognize", "ERROR"):
+        task = asyncio.create_task(q.step(await settings.values(rp)))
+        await until(lambda: asyncio.sleep(0, "база" in q.note), "the queue says nothing")
+        await asyncio.sleep(0.2)
+        assert not task.done() and len(seen) == asked + 1
+        await pool.execute("GRANT INSERT ON recognition TO recognizer_app")
+        await asyncio.wait_for(task, 5)
+    assert len(seen) == asked + 1 and await left() == 0 and await pool.fetchval("SELECT sum(n) FROM recognition_usage") == 1
+
     # nothing but old files, removed again before their turn: one is asked for after each pause, all of them when the service is back
     await pool.execute("DELETE FROM messages; INSERT INTO user_settings (key, value) VALUES ('stt_old', 'true')")
     for i in range(1, 41):

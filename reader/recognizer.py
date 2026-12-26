@@ -33,6 +33,7 @@ log = logging.getLogger("recognize")
 VOICE, PHOTO = ("voice", "round"), ("photo",)
 TEXT_MAX = 20000
 PAUSE_MIN = 30
+PAUSE_DB = 30   # seconds, for a busy database or a full disk
 QUIET = 250   # bytes a second: less than the quietest recording takes
 KINDS = ("voice",) if cfg.lite else ("voice", "photo")   # photos need anthropic, which the light edition does not install
 Ear = Callable[[int, int], Awaitable[str]]   # chat, message -> its words, by Telegram itself, which has the sound
@@ -338,7 +339,16 @@ class Queue:
             status = "done" if text else "empty"
         except Bad as e:
             status, error, refused = "error", str(e), isinstance(e, Refused)
-        await self.record(c, r, status, text, error, seconds, usd, not refused or self.service == "works")
+        while True:
+            try:
+                await self.record(c, r, status, text, error, seconds, usd, not refused or self.service == "works")
+                break
+            except Exception:   # noqa: BLE001 - it is paid for: sent anew, it would be paid for again, unknown to the limit
+                if status == "error" or self.stop.is_set():
+                    raise
+                log.exception("%s: what was recognized is not written yet", self.kind)
+                self.note = tr("the database does not take what was recognized, trying again", "база не приймає розпізнане, пробую ще")
+                await asyncio.sleep(PAUSE_DB)
         self.refused += refused
         if refused and (self.refused >= 5 or self.service == "away"):
             self.service = "away"
@@ -352,12 +362,12 @@ class Queue:
         model = self.model(c)
         if not counts:
             self.failed[r["chat_id"], r["msg_id"]] += 1
-        if status != "error":   # paid for, whatever happens to the message
-            await self.pool.execute(
-                "INSERT INTO recognition_usage AS u (month, kind, model, n, seconds, usd) VALUES ($1, $2, $3, 1, $4, $5) "
-                "ON CONFLICT (month, kind, model) DO UPDATE SET n = u.n + 1, seconds = u.seconds + EXCLUDED.seconds, "
-                "usd = u.usd + EXCLUDED.usd", month(), self.kind, model, seconds, usd)
         async with self.pool.acquire() as con, con.transaction():
+            if status != "error":   # paid for, whatever happens to the message
+                await con.execute(
+                    "INSERT INTO recognition_usage AS u (month, kind, model, n, seconds, usd) VALUES ($1, $2, $3, 1, $4, $5) "
+                    "ON CONFLICT (month, kind, model) DO UPDATE SET n = u.n + 1, seconds = u.seconds + EXCLUDED.seconds, "
+                    "usd = u.usd + EXCLUDED.usd", month(), self.kind, model, seconds, usd)
             if not await con.fetchval(
                     "SELECT true FROM messages WHERE chat_id = $1 AND msg_id = $2 AND NOT deleted AND media_id IS NOT DISTINCT FROM $3 "
                     "AND media_status IN ('stored', 'evicted', 'expired') FOR UPDATE", r["chat_id"], r["msg_id"], r["media_id"]):

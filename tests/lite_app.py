@@ -1100,6 +1100,23 @@ async def voice_by_key() -> None:
     await voices(pool, 2)
     q, n = recognizer.Queue(pool, None, "voice", home.MEDIA / "acc_1"), len(got)
     assert await q.step(await settings.values(pool)) == 60 and "limit of the month" in q.note and len(got) == n, q.note
+    # another program holds the archive when the answer comes: what is paid for waits, and is not sent anew
+    await pool.execute("UPDATE recognition_usage SET seconds = 0")
+    await pool.change(lambda con: con.execute("PRAGMA busy_timeout = 50"))
+    other = sqlite3.connect(home.DATABASE, isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    async with real(transport=httpx.MockTransport(answer)) as http:
+        q.http = http
+        with patch.object(recognizer, "PAUSE_DB", 0.05):
+            task = asyncio.create_task(q.step(await settings.values(pool)))
+            async with asyncio.timeout(10):
+                while "does not take" not in q.note:
+                    await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+            other.execute("ROLLBACK")
+            assert await asyncio.wait_for(task, 10) == 0.2 and len(got) == n + 1, got
+    other.close()
+    assert await pool.fetchval("SELECT recognized FROM messages WHERE msg_id = 2") == "the price is 7" and await pool.fetchval("SELECT n FROM recognition_usage") == 2
     await pool.close()
 
 
