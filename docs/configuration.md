@@ -97,7 +97,7 @@ The chats where the agent writes at once are chosen only in the panel. After a c
 
 The agent sees these settings (`get_settings`) and may change them (`change_settings`), but what deletes data, costs money or silences
 alerts needs the [confirmation of the owner](tools.md#confirmation-by-the-owner). So does a new folder while
-recognition is set to "only the work folders" and no work folders are chosen. With "all the saved chats", as voice messages are set at first, a new folder goes
+recognition is on, set to "only the work folders", and no work folders are chosen. With "all the saved chats", as voice messages are set at first, a new folder goes
 to recognition [without a question](security.md#known-limits).
 
 A shorter storage time or less space deletes data, so the panel asks twice. After a raise:

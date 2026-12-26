@@ -153,8 +153,8 @@ Telegram folders you have chosen. The mode is shared by all accounts (`u_<id>.ch
   that opens, up to 20 names and the total: first those that got there through the agent (by the journal, that is, for the last 90 days);
 - taking a chat or a folder off the chosen works at once, and a change of the folder itself in Telegram within a minute;
 - by hiding a chat you also take back the permissions to write in it at once and to wake apps. You are told in how many chats the agent could write at once, but
-  not in how many it was only the waking. The exception is a chat that has left a chosen folder in Telegram by itself: while it is out, the permissions do not work, and when it comes back, they work again, because only you or
-  Telegram itself can put it back there, not the agent.
+  not in how many it was only the waking. The exception is a chat that has left a chosen folder in Telegram by itself: while it is out, the permissions do not
+  work, and when it comes back, they work again, because only you or Telegram itself can put it back there, not the agent.
 
 This is about what agents see. Saving, recognition, urgent alerts, the digest and the bot work as they did.
 
@@ -253,8 +253,8 @@ a proxy that signs people in, by the list `ADMIN_EMAILS`, and it checks `Origin`
 the network `EDGE_NETWORK` must have no containers you do not trust.
 
 The file system of the containers is read-only (except `db`), with `cap_drop: ALL` (`db` and `gateway` get back the few rights they need to start),
-`no-new-privileges` and limits of memory and processes (the one-time `login` has no such limits). `mcp`, `indexer`, `db` and `backup` have no way out to the internet. `collector`, `connector`,
-`notifier`, `recognizer`, `courier` and `digest` have one, because that is what they are for.
+`no-new-privileges` and limits of memory and processes (the one-time `login` has no such limits). `mcp`, `indexer`, `db` and `backup` have no way out to the
+internet. `collector`, `connector`, `notifier`, `recognizer`, `courier` and `digest` have one, because that is what they are for.
 
 `deploy.sh` generates the passwords of the roles; weak ones and examples are refused. The examples of `POSTGRES_PASSWORD`, `INTERNAL_TOKEN` and
 `CONNECTOR_TOKEN` are not: if you install [by hand](configuration.md#env-secrets-and-access), put in your own. Logs mask tokens and keys, in tracebacks too.
@@ -315,8 +315,8 @@ The list of requests allowed to Telegram, the levels of writing, the requests to
   server does not know this mode and shows agents everything but the closed chats** ([going back](operations.md#going-back-to-110)).
 - **Changes by the agent in the data of the service** (the directory, groups, rules, decisions, harmless settings) take effect at once: they are written down,
   sent to you and can be undone, but they do not wait for permission. The agent can also add a folder to those that are saved, or take one off, by itself. It
-  asks only if recognition is set to "only the work folders" and no work folders are chosen, because then every saved folder counts as one. With "all the saved
-  chats", as voice messages are set at first, nobody asks: what the agent starts to save goes to recognition too, within the month's limit. A shorter storage
+  asks only if recognition is on and set to "only the work folders" and no work folders are chosen, because then every saved folder counts as one. With "all the saved
+  chats", as voice messages are set at first, nobody asks: what the agent starts to save goes to it too, within the month's limit. A shorter storage
   time always needs a confirmation.
 
 **Writing**
