@@ -9,7 +9,8 @@ export type Page = (typeof PAGES)[number]
 export const pageOf = (hash: string): Page => PAGES.find((p) => hash === `#${p}`) ?? "chats"
 
 export const PAGE_NAME: Record<Page, string> = {
-  chats: "Чати", agent: "Агент", people: "Люди", decisions: "Домовленості", accounts: "Акаунти", settings: "Налаштування",
+  chats: tr("Chats", "Чати"), agent: tr("Agent", "Агент"), people: tr("People", "Люди"), decisions: tr("Decisions", "Домовленості"),
+  accounts: tr("Accounts", "Акаунти"), settings: tr("Settings", "Налаштування"),
 }
 
 /** What the browser shows on the tab, in the history and in bookmarks. */

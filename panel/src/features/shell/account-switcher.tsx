@@ -11,6 +11,7 @@ import { STATE_TEXT, STATE_TONE, stateOf } from "@/features/status/health"
 import { ToneDot } from "@/components/tone"
 import type { Account } from "@/lib/api"
 import { openAccount } from "@/lib/account-url"
+import { tr } from "@/lib/lang"
 
 function Name({ account }: { account: Account }) {
   const state = stateOf(account)
@@ -33,19 +34,20 @@ export function AccountSwitcher({ accounts, disabled, onConnect }: { accounts: A
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild disabled={disabled}>
-            <SidebarMenuButton size="lg" aria-label={own ? `Акаунт Telegram: ${own.title}, ${STATE_TEXT[stateOf(own)]}` : "Акаунт Telegram"}
+            <SidebarMenuButton size="lg" aria-label={tr("Telegram account", "Акаунт Telegram") + (own ? `: ${own.title}, ${STATE_TEXT[stateOf(own)]}` : "")}
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground">
               <AccountAvatar title={own?.title ?? ""} current />
               {own ? <Name account={own} />
-                : list ? <span className="flex-1 truncate font-medium">{list.length ? "Вибери акаунт" : "Акаунтів ще немає"}</span>
-                  : accounts.error ? <span className="flex-1 truncate">Акаунти недоступні</span>
-                    : <span className="flex-1 space-y-1.5"><Skeleton className="h-3.5 w-28" /><Skeleton className="h-3 w-16" /></span>}
+                : list ? (
+                  <span className="flex-1 truncate font-medium">{list.length ? tr("Choose an account", "Вибери акаунт") : tr("No accounts yet", "Акаунтів ще немає")}</span>
+                ) : accounts.error ? <span className="flex-1 truncate">{tr("Accounts are not available", "Акаунти недоступні")}</span>
+                  : <span className="flex-1 space-y-1.5"><Skeleton className="h-3.5 w-28" /><Skeleton className="h-3 w-16" /></span>}
               <ChevronsUpDownIcon className="ml-auto text-muted-foreground" />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent side={isMobile ? "bottom" : "right"} align="start" sideOffset={isMobile ? 4 : 12}
             className="w-(--radix-dropdown-menu-trigger-width) min-w-64">
-            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">Акаунти Telegram</DropdownMenuLabel>
+            <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{tr("Telegram accounts", "Акаунти Telegram")}</DropdownMenuLabel>
             {list?.map((a) => (
               <DropdownMenuItem key={a.id} className="gap-2.5" aria-current={a === own ? "true" : undefined} onSelect={() => { if (a !== own) openAccount(a.id) }}>
                 <AccountAvatar title={a.title} current={a === own} />
@@ -56,7 +58,7 @@ export function AccountSwitcher({ accounts, disabled, onConnect }: { accounts: A
             <DropdownMenuSeparator />
             <DropdownMenuItem className="gap-2.5" onSelect={onConnect}>
               <span className="flex size-8 items-center justify-center rounded-md border"><PlusIcon /></span>
-              Підключити акаунт
+              {tr("Connect an account", "Підключити акаунт")}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
