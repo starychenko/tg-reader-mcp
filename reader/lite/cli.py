@@ -51,10 +51,11 @@ def command() -> list[str]:
     return [str(Path(here).absolute()) if os.path.exists(here) else here]
 
 
-def snippets(cmd: str, *args: str) -> str:
+def snippets(cmd: str, *args: str, name: str = "") -> str:
     from ..lang import tr
     from . import clients
-    name, server = clients.entry(cmd, *args)
+    usually, server = clients.entry(cmd, *args)
+    name = name or usually
     line, toml = clients.claude_line(name, server), clients.toml(name, server | clients.WAITS)
     usual, copilot = (json.dumps({"mcpServers": {name: x}}, indent=2, ensure_ascii=False) for x in (server, {"type": "stdio", **server, "tools": ["*"]}))
     return tr(f"""Claude Code:
@@ -180,7 +181,7 @@ async def _connect() -> None:
     from . import clients
     from .login import yes
     name, server = clients.entry(*command())
-    there, by_hand, done = clients.found(), False, False
+    there, by_hand, done, other = clients.found(), False, False, ""
     for c in there:
         print()
         try:
@@ -204,10 +205,13 @@ async def _connect() -> None:
         except (clients.Unfit, OSError, subprocess.SubprocessError) as e:
             _not_changed(c, e)
             by_hand = True
+            if isinstance(e, clients.Taken):   # pasted under the same name, ours would take the place of that server
+                other = f"{name}-reader"
     if not there:
         print(tr("No AI client that can be connected by itself is found here.", "Тут не знайдено AI-клієнтів, які можна підключити автоматично."))
     if by_hand or not there:
-        print(tr(f"To connect one by hand:\n\n{snippets(*command())}", f"Підключити вручну:\n\n{snippets(*command())}"))
+        lines, why = snippets(*command(), name=other), tr(f" (as {other}, because {name} is another server)", f" (під назвою {other}, бо {name} - інший сервер)") if other else ""
+        print(tr(f"To connect one by hand{why}:\n\n{lines}", f"Підключити вручну{why}:\n\n{lines}"))
     if done:
         print(tr("\nRestart the clients that are open; in Claude Code begin a new session. Then ask, for example: what in Telegram is waiting for my answer?",
                  "\nПерезапусти відкриті клієнти; у Claude Code почни нову сесію. Потім спитай, наприклад: що в Telegram чекає моєї відповіді?"))

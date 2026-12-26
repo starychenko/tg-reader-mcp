@@ -2379,6 +2379,11 @@ async def setup_command() -> None:
         (pc / ".cursor/mcp.json").write_text("{ // mine\n}")
         r = await run()
         assert "comment" in r and "claude mcp add" in r and str(pc / ".cursor/mcp.json") in r and (pc / ".cursor/mcp.json").read_text() == "{ // mine\n}", r
+        # our name is of another server there: pasted by hand under it, the lines would take its place
+        (pc / ".cursor/mcp.json").write_text(json.dumps({"mcpServers": {name: {"command": "other"}}}))
+        r = await run()
+        assert f'another server is called "{name}"' in r and f'"{name}-reader": ' in r and f"[mcp_servers.{name}-reader]" in r and f'"{name}": ' not in r, r
+        (pc / ".cursor/mcp.json").write_text("{ // mine\n}")
         # and out again: what stays is named
         r = await run("n", remove=True)
         assert "comment" in r and name in (pc / ".codex/config.toml").read_text() and "Devices" in r and "uv tool uninstall" in r and str(home.HOME) in r, r
