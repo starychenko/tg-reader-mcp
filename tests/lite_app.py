@@ -1305,7 +1305,8 @@ async def files_of_the_program() -> None:
 
 def client(folder: str, kind: str, before: str | None, extra: dict | None = None):
     """A client with these settings, alone in a folder of its own."""
-    path = Path(tempfile.mkdtemp(dir=home.HOME, prefix=folder)) / ("config.toml" if kind == "toml" else "config.json")
+    # resolved: the temporary folder is behind a link on a Mac and has a short name on GitHub's Windows
+    path = Path(tempfile.mkdtemp(dir=home.HOME, prefix=folder)).resolve() / ("config.toml" if kind == "toml" else "config.json")
     if before is not None:
         path.write_bytes(before.encode())
     return clients.Client("Some client", path, kind, extra or {})
