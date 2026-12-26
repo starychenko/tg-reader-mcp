@@ -3029,8 +3029,9 @@ async def recognition(pool: asyncpg.Pool, c: Config) -> list[str]:
         left, is_on = queue.get(kind) or {}, tr("on", "увімкнено") if on else tr("off", "вимкнено")
         if cfg.lite:   # the settings, where the model is, do not tell of it here
             if not on:
-                out.append(tr(f"Recognition, {name}: {is_on}; the owner turns it on in a terminal: tg-reader-mcp voice",
-                              f"Розпізнавання, {name}: {is_on}; вмикає власник у терміналі: tg-reader-mcp voice"))
+                by = ", ".join(dict.fromkeys(m.split("/")[0] for m in settings.STT if not m.startswith("telegram/")))
+                out.append(tr(f"Recognition, {name}: {is_on}; the owner turns it on in a terminal: {RUN} voice telegram (or {by})",
+                              f"Розпізнавання, {name}: {is_on}; вмикає власник у терміналі: {RUN} voice telegram (або {by})"))
                 continue
             is_on += f", {settings.STT[c.stt_model][0]}"
             if c.stt_model.startswith("telegram/"):

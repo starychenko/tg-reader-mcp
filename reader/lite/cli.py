@@ -816,8 +816,8 @@ async def cmd_voice(args) -> None:
         if source == "off":
             print(tr("What is text already stays.", "Те, що вже стало текстом, лишається."))
         elif source:
-            print(tr("It works while an AI client or tg-reader-mcp serve is running.",
-                     "Працює, поки відкрито AI-клієнт або tg-reader-mcp serve."))
+            print(tr(f"It works while an AI client or {home.RUN} serve is running.",
+                     f"Працює, поки відкрито AI-клієнт або {home.RUN} serve."))
     await _with_db(voice)
 
 

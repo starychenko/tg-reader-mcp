@@ -1523,7 +1523,7 @@ async def state_of_service(pool) -> None:
         await pool.execute("DELETE FROM recognition_usage")
         return
     # an agent sees whether voice becomes text, and who turns it on; photos are not looked at here
-    assert "Розпізнавання, голосові: вимкнено; вмикає власник у терміналі: tg-reader-mcp voice" in r and "фото:" not in r, r
+    assert f"Розпізнавання, голосові: вимкнено; вмикає власник у терміналі: {lang.RUN} voice telegram (або elevenlabs, openai, groq)" in r and "фото:" not in r, r
     await pool.execute("INSERT INTO user_settings (key, value) VALUES ('stt_on', 'true'), ('stt_model', '\"telegram/premium\"')")
     await pool.execute("INSERT INTO recognition_usage (month, kind, model, n, seconds, usd) VALUES ($1, 'voice', 'telegram/premium', 42, 0, 0)", common.month())
     await pool.execute("SELECT recognizer_report($1)", json.dumps({"voice": {"waiting": 3, "note": "Telegram просить зачекати"}}))
