@@ -123,7 +123,7 @@ it("says before a chat may wake apps who starts the agent there, and nothing tha
   const texts = [ask({}), ask({ kind: "bot" }), ask({ kind: "group" }), ask({ kind: "supergroup", username: "sklad" }), ask({ kind: "channel", username: "news" })]
   for (const text of texts) expect(text).toMatch(/^"Склад": кожне нове повідомлення .* запускатиме агента .*прочитає чат, .*спробувати ним керувати.*витрачає ліміти.*одразу не пише, навіть туди, де ти це дозволив/)
   expect(texts.map((text) => /повідомлення (цієї людини|цього бота|тут від будь-кого, крім тебе,) саме/.exec(text)?.[1])).toEqual(["цієї людини", "цього бота", ...Array(3).fill("тут від будь-кого, крім тебе,")])
-  expect(texts.map((text) => [text.includes("запусків буде багато"), text.includes("Група відкрита")])).toEqual([[false, false], [false, false], [true, false], [false, true], [true, false]])
+  expect(texts.map((text) => [text.includes("запусків буде багато"), text.includes("Група публічна")])).toEqual([[false, false], [false, false], [true, false], [false, true], [true, false]])
   expect(ask({ username: "ivan" })).not.toContain("відкрита")   // of a person it is a name, not a door
   expect(ask({ direct: true })).toContain("навіть сюди, хоч ти це й дозволив: кожне")
   expect(ask({ direct: true }, true)).toMatch(/витрачає ліміти застосунку\.$/)   // there it writes nothing, at once or not

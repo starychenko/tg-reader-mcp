@@ -79,7 +79,7 @@ export const writeQuestion = (c: Chat, noSend: boolean): Question => ({
 export function wakeQuestion(c: Chat, noSend: boolean): Question {
   const alone = c.kind === "user" || c.kind === "bot", open = c.username != null && (c.kind === "group" || c.kind === "supergroup")
   const from = c.kind === "user" ? tr("from this person", "цієї людини") : c.kind === "bot" ? tr("from this bot", "цього бота") : tr("here from anybody but you", "тут від будь-кого, крім тебе,")
-  const often = alone ? "" : open ? tr(". The group is public: anybody can write here, and there may be many starts", ". Група відкрита, писати сюди може будь-хто, тож запусків може бути багато")
+  const often = alone ? "" : open ? tr(". The group is public: anybody can write here, and there may be many starts", ". Група публічна: писати сюди може будь-хто, тож запусків може бути багато")
     : tr(", and if much is written here, there will be many starts", ", а якщо тут багато пишуть, запусків буде багато")
   const where = c.direct ? tr("here, though you have allowed it", "сюди, хоч ти це й дозволив") : tr("where you have allowed it", "туди, де ти це дозволив")
   return {
