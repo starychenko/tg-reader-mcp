@@ -4,6 +4,7 @@ them by their hash, so the owner agrees to these very bytes and to no others. Wh
 agent gives, and is looked at twice: when they come, for the owner to read, and before they go, for what he has read to be true."""
 import asyncio
 import hashlib
+import os
 import re
 from mimetypes import MimeTypes
 from pathlib import Path
@@ -129,12 +130,14 @@ def whole(data: bytes | None, p: dict) -> bytes:
 
 
 def replaced(p: dict) -> bool:
-    """In the light edition the owner looks at the file where it lies: whether another one lies there by now. Taken away it misleads nobody."""
+    """In the light edition the owner looks at the file where it lies: whether anything else lies there by now, a link to another file or
+    one that cannot be read too. Taken away it misleads nobody."""
     from .lite import home
     try:
-        return hashlib.sha256(home.outgoing(Path(p["path"]).name, MOST)[0]).hexdigest() != p["sha256"]
+        data, path = home.outgoing(Path(p["path"]).name, MOST)
     except ValueError:
-        return False
+        return os.path.lexists(p["path"])
+    return path != p["path"] or hashlib.sha256(data).hexdigest() != p["sha256"]
 
 
 async def take(con, p: dict) -> bytes:

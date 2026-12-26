@@ -573,15 +573,21 @@ async def files_from_the_folder() -> None:
     # he looks at the file where it lies: when he says yes it is the one that goes, or none is there
     csv, title = box / "price.csv", await pool.fetchval("SELECT title FROM dialogs WHERE id = $1", TEAM)
     was = csv.read_bytes()
-    for now, want in ((b"name;price\nA;2\n", ("failed", confirm.CHANGED)), (was, ("approved", "")), (None, ("approved", ""))):
+    innocent = box / "innocent.csv"
+    innocent.write_bytes(b"name;price\n")
+    changed = ("failed", confirm.CHANGED)
+    for now, want in ((b"name;price\nA;2\n", changed), (was, ("approved", "")), (None, ("approved", "")), (csv.mkdir, changed),
+                      *((lambda to=to: csv.symlink_to(to), changed) for to in (innocent, box / "none") if links)):
         csv.write_bytes(was)
         data, path = home.outgoing(csv.name, outgoing.MOST)
         async with pool.acquire() as con, con.transaction():
             n = await confirm.ask(con, "send", {"chat_id": TEAM, "title": title, "account": "", "text": str(now), **outgoing.about(csv.name, await outgoing.keep(con, data), False), "path": path},
                                   account_id=1, chat_id=TEAM)
-            csv.write_bytes(now) if now else csv.unlink()
+            csv.unlink()
+            now() if callable(now) else csv.write_bytes(now) if now else None
             await confirm.decide(con, n, True, "terminal")
         assert tuple(await pool.fetchrow("SELECT status, result FROM requests WHERE id = $1", n)) == want, now
+        csv.rmdir() if csv.is_dir() else csv.unlink(missing_ok=True)
     # a link that takes the place of a file after the look at it
     if links:
         def swapped(path, *mode):
