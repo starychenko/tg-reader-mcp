@@ -173,19 +173,23 @@ async def challenges(pool) -> None:
 # a subscription that is alive, of an app that still has access: $2 is the address of the server today
 LIVE = "core.app_events e JOIN core.app_grants g ON g.id = e.grant_id AND g.resource = $2 AND e.verified_at IS NOT NULL AND e.expires_at > now()"
 # There is no mark of what has been looked at: the last hour is read again and again, by the index of the time, and a stop shorter than that
-# loses nothing. History that is read in, and an edit, are no news. NOT EXISTS: many times cheaper than to have each row refused
+# loses nothing. History that is read in, and an edit, are no news. NOT EXISTS: many times cheaper than to have each row refused. OFFSET 0: each
+# is looked up by the index. As a join it goes by the statistics, which know nothing of the last hour, and compares every row with every other one
 NEW = f"""INSERT INTO core.app_deliveries (sub_id, account_id, chat_id, msg_id, at)
 SELECT e.id, $1::int, m.chat_id, m.msg_id, m.date FROM {LIVE} JOIN {{acc}}.wake_messages m ON e.chat_id IS NULL OR e.chat_id = m.chat_id
 WHERE m.date > e.created_at AND m.date > now() - interval '1 hour' AND NOT EXISTS (
-    SELECT 1 FROM core.app_deliveries d WHERE d.sub_id = e.id AND d.account_id = $1 AND d.chat_id = m.chat_id AND d.msg_id = m.msg_id)
+    SELECT 1 FROM core.app_deliveries d WHERE d.sub_id = e.id AND d.account_id = $1 AND d.chat_id = m.chat_id AND d.msg_id = m.msg_id OFFSET 0)
 ON CONFLICT DO NOTHING"""
+# One of each subscription first, the oldest message of it, and so on: an address that is out of order does not hold up the others. Which of them
+# first is left to chance: with more of them than go at once, the same ones would come first every time.
 # wake_messages once more: the owner may have closed the chat since. Two hours: the last try is long over by then, and it bounds what is read.
-# One of each subscription first, and so on: an address that is out of order does not hold up the others. Which of them first is left to chance:
-# with more of them than go at once, the same ones would come first every time
-DUE = f"""SELECT d.*, e.url, e.secret FROM core.app_deliveries d JOIN {LIVE} ON e.id = d.sub_id
-JOIN {{acc}}.wake_messages m ON m.chat_id = d.chat_id AND m.msg_id = d.msg_id AND m.date > now() - interval '2 hours'
-WHERE d.account_id = $1 AND d.done_at IS NULL AND d.next_at <= now()
-ORDER BY row_number() OVER (PARTITION BY d.sub_id ORDER BY d.tries, d.next_at), random() LIMIT {AT_ONCE}"""
+# LATERAL with a LIMIT: as OFFSET 0 above. With thousands waiting a plain join took longer than a statement may
+DUE = f"""SELECT q.* FROM (
+    SELECT d.*, e.url, e.secret, row_number() OVER (PARTITION BY d.sub_id ORDER BY d.tries, d.next_at, d.at, d.msg_id) AS turn, random() AS luck
+    FROM core.app_deliveries d JOIN {LIVE} ON e.id = d.sub_id WHERE d.account_id = $1 AND d.done_at IS NULL AND d.next_at <= now()) q
+CROSS JOIN LATERAL (
+    SELECT FROM {{acc}}.wake_messages m WHERE m.chat_id = q.chat_id AND m.msg_id = q.msg_id AND m.date > now() - interval '2 hours' LIMIT 1) still
+ORDER BY q.turn, q.luck LIMIT {AT_ONCE}"""
 
 
 async def deliver(pool, r) -> bool:

@@ -556,6 +556,23 @@ async def quiet(pool) -> None:
         for q in (courier.NEW, courier.DUE):
             plan = "\n".join(r[0] for r in await con.fetch("EXPLAIN " + q.format(acc="acc_1").replace("$1", "1").replace("$2", "'x'")))
             assert "Seq Scan on messages" not in plan and "Index" in plan, plan
+        # nor by how much waits, of which the statistics know nothing yet: thousands together, as after a stop. The oldest goes first
+        together = con.transaction()
+        await together.start()
+        await con.execute("DELETE FROM core.app_events WHERE id <> (SELECT min(id) FROM core.app_events); DELETE FROM core.app_deliveries; "
+                          "UPDATE core.app_events SET chat_id = NULL, created_at = now() - interval '1 hour', "
+                          "expires_at = now() + interval '1 hour', verified_at = now(); "
+                          "UPDATE acc_1.wake_chats SET at = now() - interval '1 hour'; SET LOCAL statement_timeout = '2s'")
+        await con.execute("INSERT INTO messages (chat_id, msg_id, date) SELECT $1, 100000 + n, now() - interval '30 minutes' "
+                          "+ n * interval '0.1 second' FROM generate_series(1, 3000) n", IVAN)
+        for left in (3000, 2990):
+            await con.execute(courier.NEW.format(acc="acc_1"), 1, oauth.RESOURCE)
+            assert await con.fetchval("SELECT count(*) FROM core.app_deliveries WHERE done_at IS NULL AND chat_id = $1 AND msg_id > 100000", IVAN) == left
+            await con.execute("UPDATE core.app_deliveries SET done_at = now() WHERE msg_id < 100000")   # those of the other chat
+            due = [r["msg_id"] for r in await con.fetch(courier.DUE.format(acc="acc_1"), 1, oauth.RESOURCE)]
+            assert due == [100001 + 3000 - left + n for n in range(10)], due
+            await con.execute("UPDATE core.app_deliveries SET done_at = now() WHERE msg_id = ANY($1::bigint[])", due)
+        await together.rollback()
 
 
 async def main() -> None:
