@@ -58,7 +58,7 @@ DAY_TIME = DAY + " %H:%M"
 OWNER = tr("Me", "Я")                     # the author of the owner's own messages
 OWNER_NAMES = ("me", "я", "власник")   # for the filter sender, whatever the language
 HIDDEN, KEY_HIDDEN = tr("[hidden]", "[приховано]"), tr("[private key hidden]", "[приватний ключ приховано]")
-NOT_CLOSED = f"({{0}} NOT IN ({schema.SERVICE}) AND {{0}} <> ALL (ARRAY(SELECT chat_id FROM closed_chats)))"   # as in schema/account.sql
+VISIBLE = schema.visible("{0}")
 READ = ToolAnnotations(readOnlyHint=True, openWorldHint=True)
 WRITE_RULE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 DELETES = ToolAnnotations(readOnlyHint=False, destructiveHint=True, idempotentHint=True, openWorldHint=False)
@@ -2346,7 +2346,7 @@ async def chat_rules(account: AccountArg = None) -> str:
     c = await settings.values(pool)
     folders = await pool.fetchval("SELECT value FROM state WHERE key = 'folders'")
     rules = await pool.fetch("SELECT r.*, d.title FROM chat_rules r LEFT JOIN dialogs d ON d.id = r.chat_id "
-                             f"WHERE {NOT_CLOSED.format('r.chat_id')} ORDER BY r.mode, d.title")
+                             f"WHERE {VISIBLE.format('r.chat_id')} ORDER BY r.mode, d.title")
     closed = await pool.fetchval("SELECT count(*) FROM closed_chats")
     saved = await pool.fetchval("SELECT count(*) FROM open_chats")
     out = [tr(f"Folders being saved: {', '.join(c.folders) or '-'}", f"Папки, що зберігаються: {', '.join(c.folders) or '-'}"),
@@ -2537,7 +2537,7 @@ async def find_people(where: str, *args) -> list[asyncpg.Record]:
     for a in await mine():
         # the id of a private chat is that of the person, and its title the name: one that is closed names nobody
         for r in await (await scope.pools.get(a)).fetch(
-                f"SELECT id, name, username FROM people WHERE {where} AND {NOT_CLOSED.format('id')}", *args):
+                f"SELECT id, name, username FROM people WHERE {where} AND {VISIBLE.format('id')}", *args):
             met.setdefault(r["id"], r)
     return list(met.values())
 
@@ -2847,7 +2847,7 @@ async def find_decisions(query: str = "", topic: str | None = None, include_old:
                          limit: int = 30) -> str:
     """Decisions and agreements that were written down, newest first. query: words (as in search_saved), topic: the topic,
     include_old: replaced and cancelled ones too."""
-    where, args = [f"(chat_id IS NULL OR {NOT_CLOSED.format('chat_id')})"], []
+    where, args = [f"(chat_id IS NULL OR {VISIBLE.format('chat_id')})"], []
 
     def arg(v) -> str:
         args.append(v)
@@ -2898,7 +2898,7 @@ async def update_decision(decision_id: int, status: str, note: str = "") -> str:
         raise ValueError(tr("status: active, replaced or cancelled.", "status: active, replaced або cancelled."))
     why = f" ({note.strip()})" if note.strip() else ""
     async with (await user_db()).acquire() as con, con.transaction():
-        row = await con.fetchrow(f"SELECT chat_id FROM decisions WHERE id = $1 AND (chat_id IS NULL OR {NOT_CLOSED.format('chat_id')})", decision_id)
+        row = await con.fetchrow(f"SELECT chat_id FROM decisions WHERE id = $1 AND (chat_id IS NULL OR {VISIBLE.format('chat_id')})", decision_id)
         if row is None:
             raise ValueError(tr(f"There is no decision #{decision_id}.", f"Рішення #{decision_id} немає."))
         was = await journal.state(con, "decision", decision_id)
@@ -3115,12 +3115,12 @@ async def changes(limit: int = 20) -> str:
     with its number. To put one back: undo_change with that number, but not one marked "record only". First come the requests that wait for the owner or were answered in the last week."""
     asked = await (await user_db()).fetch(
         f"SELECT id, at, kind, payload, status, result, NOT ({confirm.OPEN}) AS late FROM requests WHERE at > now() - interval '7 days' "
-        f"AND (chat_id IS NULL OR {NOT_CLOSED.format('chat_id')}) AND (from_chat IS NULL OR {NOT_CLOSED.format('from_chat')}) ORDER BY id DESC LIMIT 20")
+        f"AND (chat_id IS NULL OR {VISIBLE.format('chat_id')}) AND (from_chat IS NULL OR {VISIBLE.format('from_chat')}) ORDER BY id DESC LIMIT 20")
     out = [mask(tr(f"request #{r['id']}", f"запит #{r['id']}") + f" {local(r['at'])} | {short(one_line(confirm.text(r)), 300)} | "
                 + one_line(confirm.shown(r["status"], r["late"], r["result"]))) for r in asked]
     rows = await (await user_db()).fetch(
         "SELECT id, at, text, kind, undone_at FROM audit WHERE made_by = 'agent' AND (kind IS NOT NULL OR chat_id IS NOT NULL AND ref IS NULL AND text LIKE 'Telegram, %') "
-        f"AND (chat_id IS NULL OR {NOT_CLOSED.format('chat_id')}) ORDER BY id DESC LIMIT $1", clamp(limit, 200))
+        f"AND (chat_id IS NULL OR {VISIBLE.format('chat_id')}) ORDER BY id DESC LIMIT $1", clamp(limit, 200))
     if not rows and not out:
         return tr("Nothing has been changed yet.", "Ще нічого не змінювали.")
     undone, final = tr(" [undone]", " [скасовано]"), tr(" [record only]", " [лише запис]")

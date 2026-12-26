@@ -15,6 +15,7 @@ _LIT = "\x01(\\d+)\x02"      # a quoted text while the rest is changed
 _RULES = [(re.compile(pattern), new) for pattern, new in (
     (r"\$(\d+)", r"?\1"),
     (r"= ANY ?\((\?\d+)(?:::\w+(?:\[\])?)?\)", r"IN (SELECT value FROM json_each(\1))"),
+    (r"= ANY ?\(ARRAY(\(SELECT [^()]*\))\)", r"IN \1"),
     (r"<> ALL ?\(ARRAY(\(SELECT [^()]*\))\)", r"NOT IN \1"),
     (r"\bunnest\((\?\d+)(?:::\w+\[\])?\) AS (\w+)", r"(SELECT value AS \2 FROM json_each(\1))"),
     *((rf"\bmake_interval\({unit} => ([^()]+)\)", rf"((\1) * {sec * 1_000_000})")

@@ -9,9 +9,10 @@ from pathlib import Path
 from .. import groups, schema
 from ..accounts import Account
 from .db import Connection, Pool
+from .translate import translate
 
 log = logging.getLogger("lite.store")
-VERSION = 4          # of schema.sql: PRAGMA user_version
+VERSION = 5          # of schema.sql: PRAGMA user_version
 # what a file of an earlier version needs before schema.sql, which makes only the tables that are missing. A new file gets none of it
 CHANGES = {2: """
 ALTER TABLE messages ADD COLUMN quote TEXT;
@@ -32,6 +33,12 @@ ALTER TABLE audit ADD COLUMN by_collector INTEGER NOT NULL DEFAULT 0;
 """, 4: """
 DROP TABLE IF EXISTS writable_chats;
 """}   # 4: there the owner confirmed each message, and direct_chats asks for a yes of its own
+# chosen_now of schema/account.sql. {at}: where the tables are, for the agent's sql (sql.py), whose guard would take a WITH for a view of its own
+_OWN = """(SELECT chat_id AS id FROM {at}chosen_chats UNION SELECT d.id FROM {at}dialogs d
+    WHERE EXISTS (SELECT 1 FROM json_each(d.folders) f JOIN {at}chosen_folders c ON lower(c.name) = lower(f.value))) o"""
+CHOSEN = f"""SELECT 1 AS acc, o.id FROM {_OWN} UNION
+    SELECT 1, CAST(s.value AS INTEGER) FROM {{at}}state s JOIN {_OWN} ON s.key = 'migrated:' || o.id UNION
+    SELECT 1, CAST(substr(s.key, 10) AS INTEGER) FROM {{at}}state s JOIN {_OWN} ON s.key LIKE 'migrated:%' AND s.value = CAST(o.id AS TEXT)"""
 _AT = "INSERT INTO state (key, value, updated_at) VALUES ($1, $2, now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()"
 
 
@@ -99,7 +106,8 @@ def _upgrade(con: sqlite3.Connection) -> int:
         version = con.execute("PRAGMA user_version").fetchone()[0]
         if version < VERSION:
             script = [sql for v, sql in sorted(CHANGES.items()) if 0 < version < v]
-            script.append(Path(__file__).with_name("schema.sql").read_text(encoding="utf-8").replace("{service}", schema.SERVICE))
+            tables = Path(__file__).with_name("schema.sql").read_text(encoding="utf-8").replace("{chosen_now}", CHOSEN.replace("{at}", ""))
+            script.append(schema.placed(tables, lambda q: translate(q).sql))
             statement = ""   # not executescript(): it ends the transaction first
             for line in "\n".join(script).splitlines(keepends=True):
                 statement += line

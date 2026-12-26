@@ -25,6 +25,8 @@ from ..docs import col_index
 from ..lang import tr
 from .db import EPOCH
 from .functions import like, register
+from .store import CHOSEN
+from .translate import translate
 
 SECONDS = 30.0
 ROWS, COLUMNS = 500, 60
@@ -36,8 +38,8 @@ _QUOTED = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|--[^\n]*|/\*.*?(?:\*/|
 _SKIP = re.compile(r"(?:\s+|--[^\n]*(?:\n|$)|/\*.*?(?:\*/|$))*", re.S)
 
 # FILE stands for the name the database is attached under
-_OPEN = f"c.enabled AND c.id NOT IN ({schema.SERVICE}) AND c.id NOT IN (SELECT chat_id FROM FILE.closed_chats)"
-_NOT_CLOSED = f"NOT IN ({schema.SERVICE}) AND {{0}} NOT IN (SELECT chat_id FROM FILE.closed_chats)"
+_OPEN = "c.enabled AND " + translate(schema.visible("c.id", at="FILE.")).sql
+_ANY = "NOT EXISTS (SELECT 1 FROM FILE.chosen_only)"   # as in reader/schema.py
 VIEWS = {
     "v_messages": f"""SELECT m.chat_id, c.title AS chat, m.msg_id, local(m.date) AS date, m.sender_id, m.sender_name, m.mentioned, m.text, m.media,
         m.reply_to, m.topic_id, t.title AS topic, m.fwd_from, CASE WHEN NOT m.edit_hide THEN local(m.edited_at) END AS edited_at, m.out, m.media_kind, m.media_size,
@@ -47,7 +49,7 @@ VIEWS = {
     "v_chats": f"SELECT c.id, c.title, c.kind FROM FILE.chats c WHERE {_OPEN}",
     "v_dialogs": f"""SELECT d.id, d.title, d.kind, d.username, d.folders, local(d.last_date) AS last_date, d.unread, d.archived,
         coalesce(c.enabled, 0) AS saved, r.mode AS rule FROM FILE.dialogs d LEFT JOIN FILE.chats c ON c.id = d.id
-        LEFT JOIN FILE.chat_rules r ON r.chat_id = d.id WHERE d.id {_NOT_CLOSED.format('d.id')}""",
+        LEFT JOIN FILE.chat_rules r ON r.chat_id = d.id WHERE {translate(schema.visible("d.id", at="FILE.")).sql}""",
     "v_directory": """SELECT d.id, coalesce(d.person_id, p.id) AS person_id, d.username, d.name, d.role,
         (SELECT json_group_array(x.name) FROM (SELECT g.name FROM FILE.people_group_members m JOIN FILE.people_groups g ON g.id = m.group_id
             WHERE m.directory_id = d.id ORDER BY g.key) x) AS groups, d.team, d.alert, d.note
@@ -55,7 +57,7 @@ VIEWS = {
             ON lower(k.username) = lower(e.username) GROUP BY e.id HAVING count(*) = 1) p
         ON p.entry = d.id AND NOT EXISTS (SELECT 1 FROM FILE.directory o WHERE o.person_id = p.id)""",
     "v_decisions": f"""SELECT d.id, d.decided_on, d.topic, d.text, d.who, d.chat_id, d.msg_id, d.status, d.note, local(d.created_at) AS created_at
-        FROM FILE.decisions d WHERE d.chat_id IS NULL OR d.chat_id {_NOT_CLOSED.format('d.chat_id')}""",
+        FROM FILE.decisions d WHERE d.chat_id IS NULL OR {translate(schema.visible("d.chat_id", "d.account_id", "FILE.")).sql}""",
     "v_files": f"""SELECT f.chat_id, c.title AS chat, f.msg_id, local(m.date) AS date, m.sender_name, f.name, f.kind, f.sheets, f.rows, f.cut, f.notes, f.error
         FROM FILE.doc_files f JOIN FILE.messages m ON m.chat_id = f.chat_id AND m.msg_id = f.msg_id JOIN FILE.chats c ON c.id = f.chat_id AND {_OPEN}
         WHERE NOT m.deleted""",
@@ -66,7 +68,8 @@ VIEWS = {
         FROM FILE.doc_rows r JOIN FILE.doc_files f ON f.chat_id = r.chat_id AND f.msg_id = r.msg_id
         JOIN FILE.messages m ON m.chat_id = r.chat_id AND m.msg_id = r.msg_id JOIN FILE.chats c ON c.id = r.chat_id AND {_OPEN}
         WHERE NOT m.deleted""",
-    "v_tool_calls": "SELECT id, local(at) AS at, tool, args, ms, chars, head, tail, error FROM FILE.tool_calls"}
+    "v_tool_calls": f"""SELECT id, local(at) AS at, tool, CASE WHEN {_ANY} THEN args END AS args, ms, chars, CASE WHEN {_ANY} THEN head END AS head,
+        CASE WHEN {_ANY} THEN tail END AS tail, CASE WHEN {_ANY} THEN error END AS error FROM FILE.tool_calls"""}
 TOLD = ("""Any SELECT, read-only, for counts and summaries. The database is SQLite. Views:
     v_messages (chat_id, chat, msg_id, date, sender_id, sender_name, mentioned, text, media, reply_to, topic_id,
     topic: the title of the forum topic, fwd_from, edited_at, out, media_kind, media_size, media_status, media_name,
@@ -242,10 +245,15 @@ def _open(path: Path) -> sqlite3.Connection:
     con.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, BIGGEST)
     secret = "x" + secrets.token_hex(12) + "_"
     con.execute(f"ATTACH ? AS {secret}file", (path.absolute().as_uri() + "?mode=ro",))
+
+    def there(query: str) -> str:
+        return query.replace("FILE.chosen_now", f"temp.{secret}chosen_now").replace("FILE.", secret + "file.")
+    # made here once more: in the view of the file the guard would let nothing be read
+    con.execute(f"CREATE TEMP VIEW {secret}chosen_now AS {there(CHOSEN.replace('{at}', 'FILE.'))}")
     for name, query in VIEWS.items():
         # LIMIT -1: SQLite does not look into a view that has a limit. Without one it would try the conditions of the agent
         # on the rows of the table before ours, and an error in them quotes a closed chat
-        con.execute(f"CREATE TEMP VIEW {secret}{name} AS {query.replace('FILE.', secret + 'file.')} LIMIT -1")
+        con.execute(f"CREATE TEMP VIEW {secret}{name} AS {there(query)} LIMIT -1")
         con.execute(f"CREATE TEMP VIEW {name} AS SELECT * FROM temp.{secret}{name}")
     real = {str(r[0]).lower() for r in con.execute(f"SELECT name FROM {secret}file.sqlite_master")} - VIEWS.keys()
     con.execute("PRAGMA query_only = ON")

@@ -209,6 +209,17 @@ CREATE TABLE IF NOT EXISTS direct_chats (
     title   text NOT NULL DEFAULT '',
     at      timestamptz NOT NULL DEFAULT now()
 );
+-- what agents see while u_<id>.chosen_only has a row: these chats and those that are in these folders of Telegram now. Only the
+-- owner writes here. A private chat has the same id in two accounts, so each has a list of its own
+CREATE TABLE IF NOT EXISTS chosen_chats (
+    chat_id bigint PRIMARY KEY,
+    title   text NOT NULL DEFAULT '',
+    at      timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS chosen_folders (
+    name text PRIMARY KEY,
+    at   timestamptz NOT NULL DEFAULT now()
+);
 -- voice messages and photos already handled; the words themselves are in messages.recognized
 CREATE TABLE IF NOT EXISTS recognition (
     chat_id bigint NOT NULL,
@@ -229,12 +240,21 @@ DELETE FROM doc_files WHERE error IS NULL AND kind IN ('excel', 'csv') AND jsonb
 DELETE FROM doc_files WHERE error LIKE 'старий Excel (.xls) не читається: Can''t find workbook%'
     OR error LIKE 'не вдалося розібрати (%). Схоже, файл захищений паролем.';
 
+-- the chosen chats of now, for schema.visible(). A group and the supergroup it became are one chat
+CREATE OR REPLACE VIEW chosen_now AS
+    WITH own AS (
+        SELECT chat_id AS id FROM chosen_chats UNION
+        SELECT d.id FROM dialogs d WHERE EXISTS (SELECT 1 FROM unnest(d.folders) AS f JOIN chosen_folders c ON lower(c.name) = lower(f)))
+    SELECT id FROM own UNION
+    SELECT s.value::bigint FROM state s JOIN own ON s.key = 'migrated:' || own.id UNION
+    SELECT substr(s.key, 10)::bigint FROM state s JOIN own ON s.key LIKE 'migrated:%' AND s.value = own.id::text;
+
 -- the saved chats an agent may read. A chat closed to it is out at once, before the collector hears of it.
 -- An array, not a join: closed_chats is too short to be ever analyzed, and by its guess of the size of it the planner takes
 -- the open chats for one and reads the whole archive for every search
 CREATE OR REPLACE VIEW open_chats AS
     SELECT id, title, kind FROM chats
-    WHERE enabled AND id NOT IN ({service}) AND id <> ALL (ARRAY(SELECT chat_id FROM closed_chats));
+    WHERE enabled AND {visible:id};
 
 -- what an MCP reader may see: only open chats, no deleted messages
 CREATE OR REPLACE VIEW v_messages WITH (security_barrier) AS
@@ -256,7 +276,7 @@ CREATE OR REPLACE VIEW v_dialogs WITH (security_barrier) AS
     SELECT d.id, d.title, d.kind, d.username, d.folders, d.last_date, d.unread, d.archived,
            coalesce(c.enabled, false) AS saved, r.mode AS rule
     FROM dialogs d LEFT JOIN chats c ON c.id = d.id LEFT JOIN chat_rules r ON r.chat_id = d.id
-    WHERE d.id NOT IN ({service}) AND d.id <> ALL (ARRAY(SELECT chat_id FROM closed_chats));
+    WHERE {visible:d.id};
 -- directory and decisions are the user's ({usr}); people are this account's. An entry with a @username only is a person
 -- while one alone was met with it and has no entry of their own: a username can pass to somebody else (the same in
 -- u_<id>, reader/schema.py). Dropped first: CREATE OR REPLACE cannot take a column away (dept, before the groups)
@@ -270,7 +290,7 @@ CREATE VIEW v_directory WITH (security_barrier) AS
         HAVING count(*) = 1) p ON NOT EXISTS (SELECT 1 FROM directory o WHERE o.person_id = p.id);
 CREATE OR REPLACE VIEW v_decisions WITH (security_barrier) AS
     SELECT id, decided_on, topic, text, who, chat_id, msg_id, status, note, created_at FROM decisions
-    WHERE chat_id IS NULL OR chat_id NOT IN ({service}) AND chat_id <> ALL (ARRAY(SELECT chat_id FROM closed_chats));
+    WHERE chat_id IS NULL OR {visible:chat_id};
 CREATE OR REPLACE VIEW v_files WITH (security_barrier) AS
     SELECT f.chat_id, c.title AS chat, f.msg_id, m.date, m.sender_name, f.name, f.kind, f.sheets, f.rows, f.cut,
            f.notes, f.error
@@ -332,7 +352,7 @@ REVOKE INSERT, UPDATE, DELETE ON state FROM mcp_app;
 GRANT EXECUTE ON FUNCTION request_rules_refresh() TO mcp_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON settings TO mcp_app;
 GRANT SELECT ON v_admin_state TO mcp_app;
-GRANT SELECT ON owner_settings, direct_chats TO mcp_app;   -- an agent never lets itself write
+GRANT SELECT ON owner_settings, direct_chats, chosen_now TO mcp_app;   -- an agent never lets itself write, nor see more
 
 -- indexer_app
 GRANT USAGE ON SCHEMA {acc} TO indexer_app;
@@ -350,6 +370,8 @@ GRANT SELECT (chat_id, date, deleted, media_status, media_size) ON messages TO a
 GRANT SELECT ON chats, dialogs, chat_rules, activity TO admin_app;
 GRANT INSERT, UPDATE, DELETE ON chat_rules TO admin_app;
 GRANT SELECT, INSERT, UPDATE, DELETE ON owner_settings, direct_chats TO admin_app;
+GRANT SELECT, INSERT, DELETE ON chosen_chats, chosen_folders TO admin_app;
+GRANT SELECT ON chosen_now TO admin_app;
 GRANT SELECT ON v_admin_state TO admin_app;
 GRANT EXECUTE ON FUNCTION request_rules_refresh() TO admin_app;
 GRANT SELECT, INSERT, DELETE ON purge_requests TO admin_app;

@@ -206,7 +206,7 @@ async def schemas() -> None:
 
     # a database of the previous release gets everything new on the next start, its data stays
     await pool.execute("DROP VIEW core.account_titles CASCADE; ALTER TABLE core.accounts DROP COLUMN label; "
-                       "DROP INDEX core.accounts_tg_id; DROP VIEW u_1.v_decisions; DROP TABLE core.logins; "
+                       "DROP INDEX core.accounts_tg_id; DROP VIEW IF EXISTS u_1.v_decisions; DROP TABLE core.logins; "
                        "ALTER TABLE u_1.decisions DROP COLUMN account_id; "
                        "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector; "
                        "INSERT INTO u_1.audit (text) VALUES ('адмінка, чат: зберігати'), ('чат: зберігати'); "
@@ -230,7 +230,7 @@ async def schemas() -> None:
     await pool.execute("INSERT INTO core.users (id) VALUES (2)")
     await (await common.connect_db()).close()
     assert {r[0] for r in await pool.fetch("SELECT viewname FROM pg_views WHERE schemaname = 'u_2'")} \
-        == {"v_directory", "v_decisions", "v_tool_calls"}
+        == {"v_directory", "v_decisions", "v_tool_calls", "chosen_now"}
     await pool.close()
 
 
