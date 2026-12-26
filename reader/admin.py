@@ -405,12 +405,13 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         if on and (d["closed"] or d["gone"]):
             return web.json_response({"error": "чат закритий для агента: спершу відкрий його" if d["closed"] else "чату вже немає в Telegram"}, status=409)
         async with request["db"].acquire() as con, con.transaction():
-            if await sight.choose(con, await chat_actions.ids(con, chat_id), d["title"], on):
+            if (off := await sight.choose(con, await chat_actions.ids(con, chat_id), d["title"], on)) is not None:
                 await audit(con, request["account"] + f'чат "{d["title"][:200] or chat_id}": {"додано до вибраних" if on else "прибрано з вибраних"} для агентів')
-        return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "direct_off": off or 0})
 
     async def put_sight(request: web.Request):
-        """All the chats but the closed ones, or only the chosen: for every agent and every account."""
+        """All the chats but the closed ones, or only the chosen: for every agent and every account. direct_off, here and in the two others that
+        change what agents see: in how many chats they wrote at once and do so no more, because he has hidden those."""
         try:
             on = (await request.json())["only"]
             if not isinstance(on, bool):
@@ -418,9 +419,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
         async with request["db"].acquire() as con, con.transaction():
-            if await sight.only(con, on):
+            if (off := await sight.only(con, on)) is not None:
                 await audit(con, "агенти бачать " + ("лише вибрані чати" if on else "усі чати, крім закритих"))
-        return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "direct_off": off or 0})
 
     async def put_sight_folder(request: web.Request):
         """A folder of Telegram with all that is in it, now and later. One that is not there any more can still be taken off."""
@@ -436,9 +437,9 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
             name = next((f for f in every if f.lower() == name.lower()), None if on else name)
             if name is None:
                 return web.json_response({"error": "такої папки в Telegram немає, онови сторінку"}, status=409)
-            if await sight.folder(con, name, on):
+            if (off := await sight.folder(con, name, on)) is not None:
                 await audit(con, request["account"] + f'папка "{name[:200]}": {"додано до вибраних" if on else "прибрано з вибраних"} для агентів')
-        return web.json_response({"ok": True})
+        return web.json_response({"ok": True, "direct_off": off or 0})
 
     async def opens(request: web.Request):
         """What the owner is about to show to agents, for him to look at before he says yes: by ?folder=<name>, or by turning the mode on."""

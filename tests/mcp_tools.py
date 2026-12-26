@@ -1547,7 +1547,7 @@ async def chosen_chats(pool) -> None:
         await told(1)
         await refused(None, 1)
         assert f"{word} Склад" in await M.read_saved("склад") and "Записано" in await M.remember_decision("ще", topic="t", chat="@sklad", msg_id=1)
-        assert not await permits.direct(pool, safe) and await permits.direct(pool, store)   # the owner's word stays, and sleeps meanwhile
+        assert not await permits.direct(pool, safe) and await permits.direct(pool, store)   # allowed or not, only where agents see
         # what was written down of such a chat has no number for an agent
         assert "немає" in await failure(M.update_decision(ids["рішення Сейф"], "cancelled"))
         for n in changed:

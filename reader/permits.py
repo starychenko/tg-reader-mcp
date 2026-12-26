@@ -84,8 +84,8 @@ def message(value) -> str:
 
 
 async def direct(con, chat_id: int) -> bool:
-    """Whether agents write there at once. A chat hidden since it was allowed is none of them. Closed and opened again, it is off the list
-    (chats.reopen); chosen again, it is not."""
+    """Whether agents write there at once. A chat hidden since it was allowed is none of them. Whatever the owner himself has hidden or shows
+    again is off the list (chats.reopen, sight.py); one that has left a chosen folder in Telegram is on it again when it is back."""
     return bool(await con.fetchval(f"SELECT 1 FROM direct_chats WHERE chat_id = $1 AND {schema.visible('chat_id')}", chat_id))
 
 

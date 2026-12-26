@@ -829,6 +829,51 @@ async def what_agents_see() -> None:
     await pool.close()
 
 
+async def hidden_and_shown() -> None:
+    """To write at once is for as long as the owner lets agents see the chat: hidden by him and shown again, it is only to be read."""
+    pool, said = await fresh(), []
+    await pool.execute("INSERT INTO dialogs (id, title, kind, folders) VALUES (-5, 'Old team', 'group', '[]'), (-1007, 'Team', 'supergroup', '[]'), "
+                       "(6, 'Ann', 'user', '[\"Home\"]'), (7, 'Bob', 'user', '[]')")
+    await pool.execute("INSERT INTO state (key, value) VALUES ('folders', '[\"Home\"]'), ('migrated:-5', '-1007')")
+
+    async def run(*args) -> str:
+        said.clear()
+        await getattr(cli, "cmd_" + args[0])(cli.parser().parse_args(args))
+        return "\n".join(said)
+
+    async def direct(*chats: int) -> bool:
+        return {i for i in (-5, -1007, 6, 7) if await permits.direct(pool, i)} == set(chats) == {r[0] for r in await pool.fetch("SELECT chat_id FROM direct_chats")}
+    with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), \
+            patch.multiple(login, person=lambda: True, typed=lambda *_a, **_k: asyncio.sleep(0, "y")):
+        for chat in ("-1007", "Ann", "Bob"):
+            await run("allow", chat)
+        await pool.execute("INSERT INTO direct_chats (chat_id) VALUES (-5)")   # from before it grew
+        assert "at once" not in await run("choose", "Bob") and await direct(-5, -1007, 6, 7)
+        r = await run("sees", "chosen")
+        assert "write at once any more: 2." in r and "tg-reader-mcp allow" in r and await direct(7), r   # the group is one chat
+        assert "at once" not in await run("sees", "chosen") + await run("sees", "all") and await direct(7)
+        await run("sees", "chosen")
+        assert "write at once any more: 1." in await run("choose", "Bob", "--no") and await direct()
+        assert "at once" not in await run("choose", "Bob") + await run("choose", "--folder", "Home") + await run("choose", "Team") and await direct()
+        for chat in ("Bob", "Ann", "-1007"):
+            await run("allow", chat)
+        assert await direct(6, 7, -1007)
+        assert "write at once any more: 1." in await run("choose", "--folder", "home", "--no")
+        assert "write at once any more: 1." in await run("choose", "-5", "--no")
+        await run("choose", "--folder", "Home")
+        await run("choose", "Team")
+        assert await direct(7)
+        # out of the folder in Telegram and back again: the owner has moved it, and it is as it was. Shown by another word of his, it is not
+        await run("allow", "Ann")
+        await pool.execute("UPDATE dialogs SET folders = '[]' WHERE id = 6")
+        assert not await permits.direct(pool, 6)
+        await pool.execute("UPDATE dialogs SET folders = '[\"Home\"]' WHERE id = 6")
+        assert await direct(6, 7)
+        await pool.execute("UPDATE dialogs SET folders = '[]' WHERE id = 6")
+        assert "write at once any more: 1." in await run("sees", "all") and await direct(7)
+    await pool.close()
+
+
 async def only_the_chosen() -> None:
     """A copy that runs takes it from the next question on, live and saved."""
     pool = await fresh()
@@ -1475,7 +1520,7 @@ async def files_of_the_program() -> None:
 
 
 CHECKS = [one_owner, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
-          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, what_agents_see, only_the_chosen, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
+          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, what_agents_see, hidden_and_shown, only_the_chosen, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
           begun_anew, of_another_version, missed_while_closed]
 
 

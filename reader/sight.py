@@ -6,7 +6,7 @@ the owner changes it, in the panel or with a command in his terminal: there is n
 import json
 from dataclasses import dataclass
 
-from . import schema
+from . import chats, schema
 from .config import SERVICE_CHATS
 from .scope import NOT_CHOSEN, OWNER_CLOSED, SERVICE_CLOSED
 
@@ -40,29 +40,48 @@ async def now(con) -> Sight:
     return Sight(of["closed"] | SERVICE_CHATS, of["chosen"] if of["only"] else None)
 
 
-async def only(con, on: bool) -> bool:
-    """Agents see only what the owner has chosen, or all but the closed ones, in every account. False: it was so before."""
-    return bool(await con.fetchval("INSERT INTO chosen_only (one) VALUES (true) ON CONFLICT DO NOTHING RETURNING 1" if on else "DELETE FROM chosen_only RETURNING 1"))
+async def _not_at_once(con, which: str, *args, acc: str = "") -> int:
+    """Agents write there at once no more (permits.direct): the owner has just hidden these chats from them or shows them again, and what he
+    shows is to be read. acc: of which account. Returns in how many chats: a group and the supergroup it became are one."""
+    gone = await con.fetch(f"DELETE FROM {acc}direct_chats WHERE {which} AND chat_id NOT IN (SELECT chat_id FROM closed_chats) RETURNING chat_id", *args)
+    return len({tuple(await chats.ids(con, r["chat_id"])) for r in gone})
 
 
-async def choose(con, chat_ids: list[int], title: str, on: bool) -> bool:
-    """Of one account. chat_ids: every id the chat has had (chats.ids). False: it was so before."""
+async def only(con, on: bool) -> int | None:
+    """Agents see only what the owner has chosen, or all but the closed ones, in every account. As choose() and folder(), inside the caller's
+    transaction, it returns None when it was so before, else in how many chats agents do not write at once any more."""
+    if not await con.fetchval("INSERT INTO chosen_only (one) VALUES (true) ON CONFLICT DO NOTHING RETURNING 1" if on else "DELETE FROM chosen_only RETURNING 1"):
+        return None
+    return sum([await _not_at_once(con, f"chat_id NOT IN (SELECT id FROM {acc}chosen_now)", acc=acc) for acc in await chats.accounts(con)])
+
+
+async def _changed(con, before: set[int]) -> int:
+    """before: the chosen chats of this account as they were. While all are seen, it neither hides nor shows any."""
+    await con.execute("SELECT request_rules_refresh()")
+    s = await now(con)
+    return 0 if s.chosen is None else await _not_at_once(con, "chat_id = ANY($1::bigint[])", list(before ^ s.chosen))
+
+
+async def _chosen(con) -> set[int]:
+    return {r["id"] for r in await con.fetch("SELECT id FROM chosen_now")}
+
+
+async def choose(con, chat_ids: list[int], title: str, on: bool) -> int | None:
+    """Of one account. chat_ids: every id the chat has had (chats.ids)."""
+    before = await _chosen(con)
     new = await con.fetch("INSERT INTO chosen_chats (chat_id, title) SELECT id, $2 FROM unnest($1::bigint[]) AS id WHERE true "
                           "ON CONFLICT DO NOTHING RETURNING chat_id", chat_ids, title) if on else \
         await con.fetch("DELETE FROM chosen_chats WHERE chat_id = ANY($1::bigint[]) RETURNING chat_id", chat_ids)
-    if new:
-        await con.execute("SELECT request_rules_refresh()")
-    return bool(new)
+    return await _changed(con, before) if new else None
 
 
-async def folder(con, name: str, on: bool) -> bool:
-    """A folder of Telegram with all that is in it, now and later; of one account. By its name, in whatever letters. False: it was so before."""
+async def folder(con, name: str, on: bool) -> int | None:
+    """A folder of Telegram with all that is in it, now and later; of one account. By its name, in whatever letters."""
+    before = await _chosen(con)
     new = await con.fetch("INSERT INTO chosen_folders (name) SELECT CAST($1 AS text) WHERE NOT EXISTS "
                           "(SELECT 1 FROM chosen_folders WHERE lower(name) = lower($1)) ON CONFLICT DO NOTHING RETURNING name" if on else
                           "DELETE FROM chosen_folders WHERE lower(name) = lower($1) RETURNING name", name)
-    if new:
-        await con.execute("SELECT request_rules_refresh()")
-    return bool(new)
+    return await _changed(con, before) if new else None
 
 
 def _brings(ref: dict, was: dict, became: dict, picked: set[str]) -> bool:

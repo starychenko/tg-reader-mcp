@@ -331,6 +331,14 @@ async def _named(pool, folder: str | None = None) -> None:
                  f"Переміщено агентом: {there['by_agent']}, перші в списку. Глянь, чи мають вони там бути."))
 
 
+def _direct_off(n: int | None) -> None:
+    """n: what sight.only(), choose() and folder() return."""
+    from ..lang import tr
+    if n:
+        print(tr(f"Chats where agents do not write at once any more: {n}. Showing such a chat does not give that back, {home.NAME} allow <chat> does.",
+                 f"Чатів, куди агенти більше не пишуть одразу: {n}. Показ чату цього не повертає, повертає {home.NAME} allow <чат>."))
+
+
 def _nothing_chosen() -> str:
     from ..lang import tr
     return tr(f"Nothing is chosen. To choose: {home.NAME} choose <chat> or {home.NAME} choose --folder <name>",
@@ -364,8 +372,9 @@ async def _only_chosen(pool) -> None:
     from . import owner
     from .login import Stop
     async with pool.acquire() as con, con.transaction():
-        if await sight.only(con, True):
+        if (off := await sight.only(con, True)) is not None:
             await journal.told(con, tr("agents see only the chosen chats", "агенти бачать лише вибрані чати"), owner=True)
+    _direct_off(off)
     if (at := await owner.older(pool)) is not None:
         why = tr(f"but not so yet: a copy of an older version of the program is running, process {at.get('pid')}, and its agent sees all the chats.",
                  f"але ще не діє: працює копія старішої версії програми, процес {at.get('pid')}, і її агент бачить усі чати.") if at else \
@@ -384,10 +393,13 @@ async def _choose_folders(pool, names: list[str]) -> None:
         print(tr(f"Folder {line(name)}:", f"Папка {line(name)}:"))
         await _named(pool, name)
     await _agreed(tr("Agents will see these chats, and any that comes to be in the folder later.", "Агенти бачитимуть ці чати й усі, що потраплять у папку пізніше."))
+    done = []
     async with pool.acquire() as con, con.transaction():
         for name in names:
-            if await sight.folder(con, name, True):
+            if (off := await sight.folder(con, name, True)) is not None:
+                done.append(off)
                 await journal.told(con, tr(f'folder "{name}": chosen for agents to see', f'папка "{name}": вибрано, щоб агенти бачили'), owner=True)
+    _direct_off(sum(done))
 
 
 async def cmd_sees(args) -> None:
@@ -401,8 +413,9 @@ async def cmd_sees(args) -> None:
                 _person("sees all")
                 await _agreed(tr("Agents will see all your chats but the closed ones, those that come later too.", "Агенти бачитимуть усі твої чати, крім закритих, і ті, що зʼявляться пізніше."))
                 async with pool.acquire() as con, con.transaction():
-                    if await sight.only(con, False):
+                    if (off := await sight.only(con, False)) is not None:
                         await journal.told(con, tr("agents see all the chats but the closed ones", "агенти бачать усі чати, крім закритих"), owner=True)
+                _direct_off(off)
             print(await _seen(pool))
             return
         if not args.what:
@@ -438,10 +451,11 @@ async def cmd_choose(args) -> None:
             print(tr(f'The folder "{line(there[0])}" is chosen.', f'Папку "{line(there[0])}" вибрано.'), await _seen(pool))
             return
         async with pool.acquire() as con, con.transaction():
-            if was := await sight.folder(con, name, False):
+            if (off := await sight.folder(con, name, False)) is not None:
                 await journal.told(con, tr(f'folder "{name}": not chosen any more', f'папка "{name}": більше не вибрана'), owner=True)
-        print(tr(f'The folder "{line(name)}" is not chosen any more.', f'Папку "{line(name)}" більше не вибрано.') if was else
+        print(tr(f'The folder "{line(name)}" is not chosen any more.', f'Папку "{line(name)}" більше не вибрано.') if off is not None else
               tr(f'The folder "{line(name)}" was not chosen.', f'Папку "{line(name)}" і так не було вибрано.'), await _seen(pool))
+        _direct_off(off)
 
     async def chat(pool) -> None:
         if not args.no:   # to take it back needs nobody
@@ -453,11 +467,12 @@ async def cmd_choose(args) -> None:
                 raise Stop(tr(f'"{shown}" is closed to the agent: {home.NAME} open opens it.', f'"{shown}" закрито для агента: відкриває {home.NAME} open.'))
             await _agreed(tr(f'Agents will see "{shown}", what is saved of it and what is in Telegram.', f'Агенти бачитимуть "{shown}": і збережене, і те, що в Telegram.'))
         async with pool.acquire() as con, con.transaction():
-            if new := await sight.choose(con, ids, title, not args.no):
+            if (off := await sight.choose(con, ids, title, not args.no)) is not None:
                 await journal.told(con, tr(f'chat "{title}": not chosen any more', f'чат "{title}": більше не вибраний') if args.no else
                                    tr(f'chat "{title}": chosen for agents to see', f'чат "{title}": вибрано, щоб агенти бачили'), owner=True)
         print(tr(f'"{shown}" is chosen.', f'"{shown}" вибрано.') if not args.no else
-              tr(f'"{shown}" is not chosen any more.', f'"{shown}" більше не вибрано.') if new else tr(f'"{shown}" was not chosen.', f'"{shown}" і так не було вибрано.'), await _seen(pool))
+              tr(f'"{shown}" is not chosen any more.', f'"{shown}" більше не вибрано.') if off is not None else tr(f'"{shown}" was not chosen.', f'"{shown}" і так не було вибрано.'), await _seen(pool))
+        _direct_off(off)
         if args.no and await pool.fetchval("SELECT 1 FROM chosen_now WHERE id = ANY($1::bigint[])", ids):
             print(tr("It is in a chosen folder too, so agents see it all the same.", "Він є і у вибраній папці, тож агенти бачать його й далі."))
     await _with_db(folder if args.folder else chat if args.chat else _choices)
