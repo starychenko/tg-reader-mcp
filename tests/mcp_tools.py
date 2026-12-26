@@ -618,6 +618,18 @@ async def album(pool) -> None:
             r = await call(**by, limit=limit)
             n = int(re.search(r"\.\.\. ще (?:щонайменше )?(\d+) повідомлень не показано", r)[1])
             assert ("ще щонайменше" in r) is least and n + len(re.findall(r"(?m)^\[[-\d/]+\] ", r)) == (100 if least else 120 + 12 * ("after_msg_id" not in by and "query" not in by)), (by, limit, n)
+    # the same live, and in the list of files
+    await pool.execute("UPDATE messages SET media = $1, media_kind = 'doc', media_status = 'pending' WHERE msg_id >= 1000", f"файл: {'довга ' * 60}.csv")
+
+    async def live(_path, _payload):
+        rows = await pool.fetch("SELECT chat_id, msg_id, date, text, sender_id, sender_name AS sender FROM messages WHERE msg_id >= 1000 ORDER BY msg_id LIMIT $1", came)
+        return {"messages": [{**dict(r), "date": r["date"].isoformat(), "chat": "Файли"} for r in rows]}
+    with patch.object(M, "internal", live):
+        for came, call, by in ((100, M.read_live, {}), (90, M.read_live, {}), (100, M.search_live, {"query": "довге"}), (90, M.search_live, {"query": "довге"}),
+                               (100, M.search_files, {})):
+            r = await call(chat=FILES, limit=100, **by)
+            assert re.search(rf"ще {'щонайменше ' * (came == 100)}\d+ (повідомлень|файлів) не показано", r), (call.__name__, came, r[-300:])
+    assert "Ще не завантажено або не розібрано файлів: 120 " in r, r[:300]
     await pool.execute("DELETE FROM messages WHERE msg_id >= 1000")
 
 
