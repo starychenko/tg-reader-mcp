@@ -3633,6 +3633,10 @@ class BearerAuth(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+upload_slots = asyncio.Semaphore(2)   # a text of 10 MB takes 80 while it is looked at; the rest wait with their bodies unread
+UPLOAD_SEC = 300                      # for a slow one not to keep a place for ever
+
+
 async def upload(request) -> JSONResponse:
     """POST /upload: the bytes of a file for send_message, which a call of a tool could not carry. Only for him who may send something."""
     refused, data = tr("no Telegram accounts are connected", "немає підключених акаунтів Telegram"), bytearray()
@@ -3644,14 +3648,18 @@ async def upload(request) -> JSONResponse:
             refused = str(e)
     else:
         return JSONResponse({"error": refused}, status_code=403)
-    async for part in request.stream():
-        data += part
-        if len(data) > outgoing.MOST:
-            break
-    try:
-        held = await outgoing.keep(await user_db(), bytes(data))
-    except ValueError as e:
-        return JSONResponse({"error": str(e)}, status_code=413 if len(data) > outgoing.MOST else 409 if isinstance(e, outgoing.Full) else 400)
+    async with upload_slots:
+        try:
+            async with asyncio.timeout(UPLOAD_SEC):
+                async for part in request.stream():
+                    data += part
+                    if len(data) > outgoing.MOST:
+                        break
+            held = await outgoing.keep(await user_db(), bytes(data))
+        except TimeoutError:
+            return JSONResponse({"error": tr("the file was coming for too long", "файл передавався надто довго")}, status_code=408)
+        except ValueError as e:
+            return JSONResponse({"error": str(e)}, status_code=413 if len(data) > outgoing.MOST else 409 if isinstance(e, outgoing.Full) else 400)
     return JSONResponse({"upload": held["sha256"], "size": held["size"]})
 
 

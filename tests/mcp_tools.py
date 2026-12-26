@@ -1400,6 +1400,22 @@ async def uploaded(pool) -> None:
             assert status == 413 and "10 МБ" in r["error"], (status, r)
             with patch.object(outgoing, "ROWS", 1):
                 assert (await send(b"one more"))[0] == 409
+            # two at a time: the memory is not for as many as somebody sends. A slow one does not keep its place for ever
+            begun, go = [], asyncio.Event()
+
+            async def slow(n: int):
+                begun.append(n)
+                yield b"file "
+                await go.wait()
+                yield str(n).encode()
+            many = [asyncio.create_task(send(slow(n))) for n in range(4)]
+            await asyncio.sleep(0.5)
+            assert len(begun) == 2, begun
+            go.set()
+            assert [status for status, _ in await asyncio.gather(*many)] == [200] * 4 and len(begun) == 4
+            go.clear()
+            with patch.object(M, "UPLOAD_SEC", 0.1):
+                assert [status for status, _ in await asyncio.gather(*(send(slow(n)) for n in range(3)))] == [408] * 3
             await permits.set_level(pool, "self")
             status, r = await send(b"one more")
             assert status == 403 and "вимкнено" in r["error"] and not await pool.fetchval("SELECT count(*) FROM outgoing WHERE size = 8"), (status, r)
