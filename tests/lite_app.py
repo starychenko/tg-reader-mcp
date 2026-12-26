@@ -853,7 +853,8 @@ async def left_to_be_sent() -> None:
         await pool.execute("INSERT INTO state (key, value) VALUES ('folders', '[\"Home\", \"Team\"]')")
         words += ["2", "y", ""]
         said.clear()
-        with patch.object(login, "person", lambda: True), patch.object(cli, "_me", AsyncMock(return_value="Somebody")), patch.object(cli, "_connect", AsyncMock()):
+        with patch.object(login, "person", lambda: True), patch.object(cli, "_me", AsyncMock(return_value="Somebody")), patch.object(cli, "_connect", AsyncMock()), \
+                patch.object(cli, "_apart", lambda: False):   # wherever these checks are run
             await run("setup")
         assert not words and [s for s in said if "still to be sent" in s][0].endswith(": 2.") and any("write at once any more: 1." in s for s in said), said
         assert await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo' AND status = 'approved'") == 2 and await pool.fetchval("SELECT count(*) FROM chosen_only") == 1
