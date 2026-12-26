@@ -24,7 +24,7 @@ There are two editions of the same code:
 | | Light | Server |
 |---|---|---|
 | Runs on | your computer: Windows, macOS, Linux | a Linux server with Docker Compose |
-| Consists of | one program and a SQLite file | ten containers with Postgres |
+| Consists of | one program and a SQLite file | eleven containers with Postgres |
 | Reads new messages | while an agent (or `serve`) is running, and catches up after a break | all the time |
 | The agent's 36 tools, 29 of them while writing is off | the same | the same |
 | You confirm what the agent asks for | in the AI client itself, if it can ask you, or in a terminal | in the web panel, or by a button of the bot |
@@ -240,8 +240,9 @@ What it does not protect from is written down too: [docs/security.md](docs/secur
 ## Limits
 
 - One owner. Users separated from each other are planned, not done.
-- The server is ten containers on Linux with Docker Compose 2.21+, whose memory limits add up to about 7 GB, plus your own
-  reverse proxy with TLS. Agents connect to it with one bearer token; there is no OAuth yet.
+- The server is eleven containers on Linux with Docker Compose 2.21+, whose memory limits add up to about 7 GB, plus your own
+  reverse proxy with TLS. Agents connect to it with one bearer token, or by OAuth after you allow them in the panel:
+  that is built to the published pages of OpenAI and Anthropic and not tried with ChatGPT and Claude yet.
 - The light edition reads Telegram only while it runs. It is for one computer: do not put its folder in a synced one.
 - Stickers, videos and GIFs are only marked, not read. Reactions and votes in the archive are as of the last time a message was read; `read_live` has the present ones.
 - Telegram sees one more device in your account. You use your own API id from [my.telegram.org](https://my.telegram.org)

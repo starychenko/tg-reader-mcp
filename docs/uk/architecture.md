@@ -10,7 +10,8 @@ Docker Compose на одному сервері. Кожен сервіс отр�
 | `collector` | Процес на кожен акаунт: читає обрані чати Telegram у Postgres, качає вкладення в `media/acc_<id>/`, дає внутрішній API для онлайн-читання, змін, які бачить лише власник, і відправки в чати, де агент пише одразу, виконує в Telegram те, що власник підтвердив, прибирає старе. Приймає нові входи, ставить паролі ролей БД | запечатана сесія (`core.sessions`) і закритий ключ `secrets/master.key`, `data/` лише читання, `media/` | internal, egress |
 | `connector` | Вхід у Telegram з панелі (QR або номер і код, пароль 2FA): запечатує нову сесію і лишає її збирачу в `core.logins` | відкритий ключ `secrets/master.pub`, БД як `connector_app`; без `data/` і `media/` | internal, egress |
 | `mcp` | MCP-сервер для агента (streamable HTTP) | БД як `mcp_app` і `agent_ro` (для `sql`), `media/` лише читання, внутрішній API збирача | internal |
-| `gateway` | nginx: пускає лише `/mcp` з `Authorization: Bearer <MCP_TOKEN>` | - | internal, edge |
+| `gateway` | nginx: пускає лише `/mcp` з `Authorization: Bearer <MCP_TOKEN>`, а з `MCP_ORIGIN` ще й з ключем підключеного застосунку і до кількох [адрес OAuth](#підключення-застосунків-oauth) | - | internal, edge |
+| `courier` | Читає документ застосунку, який просить підключення, за адресою, яку той назвав. Без `MCP_ORIGIN` спить | БД як `courier_app`: лише ці адреси й документи; без ключів, `data/` і `media/` | internal, egress |
 | `indexer` | Розбирає файли з чатів у рядки (`doc_files`, `doc_rows`) | БД як `indexer_app`, `media/` лише читання | internal |
 | `recognizer` | Голосові, відеокружечки, фото - у текст (`messages.recognized`) | БД як `recognizer_app`, `media/` лише читання, ключі з таблиці `secrets` | internal, egress |
 | `admin` | Веб-панель власника | БД як `admin_app` (без текстів повідомлень), API `connector` зі своїм токеном | internal, edge |
@@ -70,6 +71,35 @@ Telegram, уже підключений цим користувачем, не з
 
 Перший вхід на новій установці заповнює акаунт 1, який уже є в базі. Кожен наступний отримує новий акаунт: без папок і з
 лімітом файлів 5 ГБ, нічого не зберігається, доки власник не вибере чати.
+
+## Підключення застосунків (OAuth)
+
+Лише з `MCP_ORIGIN` у `.env`. ChatGPT, Claude чи інший застосунок підключається сам, а дозволяє власник у панелі (`reader/oauth.py`):
+
+```mermaid
+sequenceDiagram
+    participant A as застосунок
+    participant M as mcp (через gateway)
+    participant P as панель
+    participant K as courier
+    A->>M: /mcp без ключа
+    M-->>A: 401 і адреса, де написано, як підключитись
+    A->>P: браузер власника на /oauth/authorize
+    P->>K: core.app_clients: хто це?
+    K->>K: читає документ за адресою застосунку
+    P->>P: власник бачить, хто просить і що отримає
+    P-->>A: одноразовий код (діє 2 хв)
+    A->>M: /oauth/token: код на ключі
+    A->>M: /mcp з ключем
+```
+
+- Застосунок називає себе адресою документа на власному сайті (Client ID Metadata Document); реєстрації на сервері немає. У документі - його імʼя й адреси, на які
+  можна відповідати.
+- Ключ доступу діє годину, ключ оновлення - 60 днів і лише раз: за нього дають нову пару. У базі (`core.app_grants`, `core.app_tokens`) - тільки їхні
+  sha256.
+- `mcp` знає, хто викликав інструмент: `request.state.app` - номер підключення з `core.app_grants` або `None` для `MCP_TOKEN`.
+- Адреси на домені агента: `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`,
+  `/oauth/token`, `/oauth/revoke`; на домені панелі: `/oauth/authorize`.
 
 ## Кілька акаунтів
 
@@ -180,7 +210,7 @@ flowchart LR
 
 | Схема | Що там | Шаблон |
 |---|---|---|
-| `core` | платформа: `users`, `accounts` (акаунт Telegram належить користувачу), `sessions` (запечатані сесії), `logins` (входи, які чекають збирача), view `account_titles` | `schema/core.sql` |
+| `core` | платформа: `users`, `accounts` (акаунт Telegram належить користувачу), `sessions` (запечатані сесії), `logins` (входи, які чекають збирача), `app_clients`, `app_grants`, `app_tokens` (підключені застосунки), view `account_titles` | `schema/core.sql` |
 | `u_<id>` | дані користувача: `directory` (довідник людей), `people_groups` і `people_group_members` (групи цих людей), `decisions`, `audit` (журнал змін), `requests` (запити до власника), `tool_calls`, `secrets` (ключі розпізнавання), `recognition_usage`, `user_settings` (голосові, фото, сповіщення), `closed_chats` (чати, закриті для агента); views `v_*` по всіх акаунтах для `sql` | `schema/user.sql`, views - `reader/schema.py` |
 | `acc_<id>` | дані акаунта: `chats` (збережені чати і прогрес читання), `dialogs` (усі чати акаунта), `messages`, `people`, `topics`, `doc_files` / `doc_rows` (розібрані файли), `chat_rules`, `settings` (що й скільки зберігати, робота збирача), `owner_settings` і `direct_chats` (рівень запису і чати, де агенти пишуть одразу), `state` (службовий стан і пульс), views для агента | `schema/account.sql` |
 | `public` | функції `num()`, `dt()` і розширення `pg_trgm` | - |
@@ -196,14 +226,16 @@ flowchart LR
 |---|---|---|
 | `reader` | збирач, notifier, digest, backup | власник схеми: може все |
 | `connector_app` | `connector` | додати рядок у `core.logins` і прочитати з нього лише `id`, `status`, `error` |
-| `mcp_app` | `mcp` | читати архів, змінювати правила чатів, довідник, групи людей (також видаляти їх), рішення, налаштування; закрити чат, але не відкрити; додати рядок в `audit`, `tool_calls` і `requests`, але не відповісти на запит; рівень запису й чати, де можна писати одразу, - лише читати |
+| `courier_app` | `courier` | прочитати з `core.app_clients` адреси, про які питає панель, і записати туди документ або помилку |
+| `mcp_app` | `mcp` | читати архів, змінювати правила чатів, довідник, групи людей (також видаляти їх), рішення, налаштування; закрити чат, але не відкрити; додати рядок в `audit`, `tool_calls` і `requests`, але не відповісти на запит; рівень запису й чати, де можна писати одразу, - лише читати; видати ключі застосунку, якого дозволив власник, і відключити його, але не дозволити |
 | `agent_ro` | інструмент `sql` | лише `SELECT` до views у `u_<id>` (таблиці й views схем акаунтів закриті); 30 с на запит, 2 зʼєднання, 384 МБ памʼяті на процес |
 | `indexer_app` | `indexer` | читати медіа-колонки повідомлень, писати `doc_files` / `doc_rows` |
 | `recognizer_app` | `recognizer` | бачити медіа без тексту повідомлень і без імен людей (лише список акаунтів власника), писати `recognized` і витрати |
-| `admin_app` | `admin` | кількості й дати повідомлень, назви чатів, правила, закриті чати, довідник і групи людей, рішення, налаштування; журнал змін, запити й відповіді на них, рівень запису, чати, де можна писати одразу; ключі - лише записати |
+| `admin_app` | `admin` | кількості й дати повідомлень, назви чатів, правила, закриті чати, довідник і групи людей, рішення, налаштування; журнал змін, запити й відповіді на них, рівень запису, чати, де можна писати одразу; підключити застосунок і відкликати його; ключі - лише записати |
 
 `core.sessions` читає лише власник БД (`reader`, тобто збирач, notifier, backup, digest). `mcp_app`, `indexer_app`,
-`recognizer_app` і `admin_app` бачать з `core` тільки список акаунтів (`admin_app` може ще змінити назву).
+`recognizer_app` і `admin_app` бачать з `core` тільки список акаунтів (`admin_app` може ще змінити назву), а `mcp_app` і `admin_app` - ще й
+підключені застосунки.
 
 Views для агента лежать у `u_<id>`: `v_messages`, `v_files`, `v_doc_rows`, `v_chats`, `v_dialogs`, `v_items` обʼєднують
 акаунти користувача (`UNION ALL`, остання колонка `account`), плюс `v_directory`, `v_decisions` і `v_tool_calls`. Усі
