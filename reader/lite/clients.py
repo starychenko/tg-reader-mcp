@@ -276,7 +276,10 @@ def _by_claude(client: Client, name: str, server: dict | None) -> bool:
         env = {**(_servers(text, client.kind)[1][mine[0]].get("env") or {} if mine else {}), **server.get("env", {})}
         calls.append(["add", *(x for k, v in env.items() for x in ("-e", f"{k}={v}")), "--scope", "user", mine[0] if mine else name, "--", server["command"], *server["args"]])
     for call in calls:
-        subprocess.run([home.program("claude"), "mcp", *call], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        call = [home.program("claude"), "mcp", *call]
+        if call[0].lower().endswith((".cmd", ".bat")):   # of npm on Windows: cmd.exe reads the line, and & or ^ in a path is its own outside of quotes
+            call = " ".join(f'"{x}"' for x in call)
+        subprocess.run(call, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
     text = read(client.path)
     if len(names(text, client.kind)) != (server is not None) or edited(text, client.kind, name, server) != text:
         raise OSError(tr("its own command has not done it", "її власна команда цього не зробила"))

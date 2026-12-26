@@ -1452,6 +1452,11 @@ async def claude_code_changed() -> None:
         works, c = False, client("claude", "claude", None)
         c.path.write_text("")
         assert "has not done it" in await failure(asyncio.to_thread(clients.put, c, name, server))
+        # installed by npm on Windows it is a file for cmd.exe, which ends a command at & if that is not in quotes
+        calls.clear()
+        with patch.object(clients.subprocess, "run", lambda call, **_: calls.append(call)), patch.object(home, "program", lambda name: f"C:\\npm\\{name}.CMD"):
+            await failure(asyncio.to_thread(clients.put, c, "tg", {"command": "C:\\R&D\\tg-reader-mcp.exe", "args": []}))
+        assert calls == ['"C:\\npm\\claude.CMD" "mcp" "add" "--scope" "user" "tg" "--" "C:\\R&D\\tg-reader-mcp.exe"'], calls
 
 
 @contextlib.contextmanager
