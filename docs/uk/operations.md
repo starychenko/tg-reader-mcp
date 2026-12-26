@@ -511,6 +511,25 @@ FROM v_tool_calls WHERE at > now() - interval '7 days' GROUP BY 1 ORDER BY 2 DES
 3. Перествори контейнери, бо вони тримають старі файли: `docker compose up -d --force-recreate collector connector`.
 4. Лише з новою парою: панель > Акаунти > "Увійти знову" на кожному акаунті.
 
+## Випуск
+
+Легкий варіант потрапляє на PyPI з GitHub Actions (`.github/workflows/publish.yml`), коли на GitHub опубліковано реліз. Пароля чи токена немає:
+PyPI впізнає сам workflow.
+
+Один раз, до першого релізу:
+
+1. [pypi.org](https://pypi.org): акаунт з двофакторним входом. Account > Publishing > новий pending publisher для GitHub: проєкт `tg-reader-mcp`,
+   власник `starychenko`, репозиторій `tg-reader-mcp`, workflow `publish.yml`, environment `pypi`. До першої публікації назву він не резервує.
+2. GitHub > Settings > Environments > `pypi`, і себе в Required reviewers: без цього реліз піде на PyPI без останнього питання.
+
+Кожна версія:
+
+1. Номер у `pyproject.toml` і розділ у `CHANGELOG.md`, усе в `main`.
+2. Реліз на GitHub з тегом `vX.Y.Z`, той самий номер: з іншим workflow зупиниться.
+3. Actions > publish > Review deployments > Approve.
+
+Номер на PyPI використовується один раз, навіть якщо версію видалити: помилка виправляється лише наступним номером.
+
 ## Не робити
 
 - `chown -R` на всю папку стеку: `pgdata` і `backups` належать uid 70, `data`, `media` і `secrets` - uid 10002.

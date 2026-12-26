@@ -1,6 +1,8 @@
 # Unofficial Telegram MCP
 
-[Українською](README.uk.md)
+<!-- mcp-name: io.github.starychenko/tg-reader-mcp -->
+
+[Українською](https://github.com/starychenko/tg-reader-mcp/blob/main/README.uk.md)
 
 **Unofficial Telegram MCP** is an [MCP](https://modelcontextprotocol.io) server that lets an AI agent (Claude, Codex, Cursor and
 other MCP clients) read your own Telegram: search and read chats, open files, count things in spreadsheets people sent you. The
@@ -15,7 +17,7 @@ once instead of paging through Telegram.
 
 This is an unofficial program on the Telegram API; Telegram has no part in it.
 
-<img src="docs/images/chats.png" width="100%" alt="The web panel, page of chats: which ones are saved, how much of each, where the agent writes at once">
+<img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/chats.png" width="100%" alt="The web panel, page of chats: which ones are saved, how much of each, where the agent writes at once">
 
 *The web panel of the server edition. All the people and chats in the pictures are made up; the panel itself is in Ukrainian so far.*
 
@@ -34,31 +36,28 @@ There are two editions of the same code:
 ## Light edition: start in five minutes
 
 1. Get your own `api_id` and `api_hash` at [my.telegram.org/apps](https://my.telegram.org/apps) (any name and platform).
-2. Install it with [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings Python along:
+2. Install [uv](https://docs.astral.sh/uv/getting-started/installation/), which brings Python along, and [Git](https://git-scm.com/downloads).
+   Then run this in a terminal of your own, not through an agent:
 
    ```bash
-   uv tool install git+https://github.com/starychenko/tg-reader-mcp
+   uvx --from git+https://github.com/starychenko/tg-reader-mcp tg-reader-mcp setup
    ```
-   Without Git on the computer: `uv tool install https://github.com/starychenko/tg-reader-mcp/archive/refs/heads/main.zip`.
-   If the terminal does not find `tg-reader-mcp` after that, run `uv tool update-shell` and open a new one. On Windows do this
-   in a terminal of your own, not through an agent in the Claude application: what it installs only the application itself sees, and
-   elsewhere the command says "uv trampoline failed to canonicalize script path".
-3. Sign in by the QR code and choose the folders of Telegram whose chats are saved:
+   It installs the program, signs you in by a QR code (`--phone`: by the number and a code), asks which folders of Telegram to save, and
+   connects Claude Code, Claude Desktop, Cursor and Codex: those that are on this computer, each only after your yes.
+3. Restart the client and ask: "What in Telegram is waiting for my answer?"
 
-   ```bash
-   tg-reader-mcp login
-   ```
-   `login --phone` asks for the number and the code instead. At the end it prints ready settings for Claude Code, Claude Desktop,
-   Cursor and Codex; `tg-reader-mcp connect` prints them again.
+Without Git, put `https://github.com/starychenko/tg-reader-mcp/archive/refs/heads/main.zip` in the place of `git+https://...`. For any other
+client `tg-reader-mcp connect` prints the settings. If the terminal does not find `tg-reader-mcp`, run `uv tool update-shell` and open a new one.
 
-To close chats before an agent sees anything, run `tg-reader-mcp serve` for a minute first: the list of chats is read when the
-program connects. Then `close` them, and connect the agent.
+To close chats before an agent sees anything, answer "no" about every client and run `tg-reader-mcp serve` for a minute: the list of chats is
+read when the program connects. Then `close` them and connect the clients with `tg-reader-mcp setup`.
 
 The client starts the program itself. The latest messages come first, the last 90 days within minutes to hours, depending on how
 much there is; until then the agent is told that the history is still being read. Any chat can be read live at once.
 
 | Command | What it does |
 |---|---|
+| `tg-reader-mcp setup` | connect the clients that have come since; `--remove`: take the program out of them |
 | `tg-reader-mcp status` | what is saved, what is wrong, what the agents changed last |
 | `tg-reader-mcp folders` | choose again which folders are saved |
 | `tg-reader-mcp close "Family"` | close a chat to the agent, in the archive and live; `--delete`: and delete what is saved of it |
@@ -71,15 +70,16 @@ much there is; until then the agent is told that the history is still being read
 Everything is in `~/.tg-reader` (on Windows `%USERPROFILE%\.tg-reader`): `settings.env`, the session of Telegram, the database
 and the files. In `settings.env` you can change `AGENT_LANG` (`en` or `uk`), `TZ_NAME`, `BACKFILL_DAYS` (90), `TEXT_RETENTION_DAYS`
 (365), `RETENTION_DAYS` of files (90), `MEDIA_MAX_GB` (2) and `MEDIA_MAX_MB` (20); restart the AI client after that.
-For a second account set `TG_READER_HOME` to another folder and run `login` with it: the printed settings carry the folder and a
-name of their own.
+For a second account set `TG_READER_HOME` to another folder and run `setup` with it: in the clients it gets the folder and a name of
+its own.
 
 Before an update or a removal close the AI clients and `serve`, on any system: a new version changes the database, and Windows
 does not replace a program that is running at all.
 
-- To update: `uv tool upgrade tg-reader-mcp`. What was installed from the archive is installed again:
-  `uv tool install --force --refresh-package tg-reader-mcp <the same address>`.
-- To remove: `uv tool uninstall tg-reader-mcp`, delete the folder and end the session "Reader" in Telegram,
+- To update: the line of step 2 again. What was installed from the archive:
+  `uv tool install --force --refresh-package tg-reader-mcp <the same address>`; what you installed with `uv tool install git+...`
+  yourself: `uv tool upgrade tg-reader-mcp`.
+- To remove: `tg-reader-mcp setup --remove`, `uv tool uninstall tg-reader-mcp`, delete the folder and end the session "Reader" in Telegram,
   Settings > Devices.
 
 > [!IMPORTANT]
@@ -169,11 +169,11 @@ side by side.
 
 | What the agent asks for, and what it has changed | Who is who |
 |---|---|
-| <img src="docs/images/agent.png" width="100%" alt="Two requests of the agent with their full text, and the journal of its changes with an undo button for each"> | <img src="docs/images/people.png" width="100%" alt="The directory of people with roles, groups and urgent alerts"> |
+| <img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/agent.png" width="100%" alt="Two requests of the agent with their full text, and the journal of its changes with an undo button for each"> | <img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/people.png" width="100%" alt="The directory of people with roles, groups and urgent alerts"> |
 | **Decisions, each with a link to its message** | **Settings, the level of writing first** |
-| <img src="docs/images/decisions.png" width="100%" alt="Decisions written down from chats"> | <img src="docs/images/settings.png" width="100%" alt="Settings: only read, for me, messages too"> |
+| <img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/decisions.png" width="100%" alt="Decisions written down from chats"> | <img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/settings.png" width="100%" alt="Settings: only read, for me, messages too"> |
 | **Dark theme** | **On a phone** |
-| <img src="docs/images/chats-dark.png" width="100%" alt="The page of chats in the dark theme"> | <img src="docs/images/agent-phone.png" width="240" alt="The requests of the agent on a phone"> |
+| <img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/chats-dark.png" width="100%" alt="The page of chats in the dark theme"> | <img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/agent-phone.png" width="240" alt="The requests of the agent on a phone"> |
 
 ## Writing in Telegram
 
@@ -185,14 +185,14 @@ Off until you turn it on, for each Telegram account by itself: in the panel (Set
 | `self` | also what nobody else sees: notes to Saved Messages, drafts, folders, archive, sound |
 | `send` | also, when you ask for it, send, reply, forward, edit and delete your messages, react, mark chats as read |
 
-<img src="docs/images/approve.gif" width="100%" alt="The owner reads a request, confirms it, and the message is sent and written down in the journal">
+<img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/approve.gif" width="100%" alt="The owner reads a request, confirms it, and the message is sent and written down in the journal">
 
 In every chat a message is first a request: it shows the whole text that would go, and only you answer it, no message, no file and no word
 of the agent counts as a yes. A request nobody answers in 24 hours is void. You dictate an answer and do not want to confirm it once more?
 Choose the chats where the agent writes at once (the menu of the chat in the panel, or `tg-reader-mcp allow`). There is none until you do,
 and a deletion is confirmed everywhere. An agent can neither raise its level, nor choose such a chat, nor answer a request.
 
-<img src="docs/images/direct.gif" width="100%" alt="The owner opens the menu of a chat and allows the agent to write there at once">
+<img src="https://raw.githubusercontent.com/starychenko/tg-reader-mcp/main/docs/images/direct.gif" width="100%" alt="The owner opens the menu of a chat and allows the agent to write there at once">
 
 Agents are told never to write on their own initiative: only when you have asked for it or approved the text. That is a rule for a model,
 and a model can be wrong; what holds it is your list of chats, which the server checks before each message.
@@ -234,8 +234,8 @@ programs of yours and its folder: **an agent that may also run commands on this 
 session, the level of writing and your answers included. The commands `writes`, `allow`, `approve`, `open` and `close --delete` ask for a
 real terminal, but that stops a mistake, not a determined program. Give such an agent the server, or do not allow it to touch that folder.
 
-What it does not protect from is written down too: [docs/security.md](docs/security.md) (Ukrainian), in short in
-[SECURITY.md](SECURITY.md).
+What it does not protect from is written down too: [docs/security.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/security.md) (Ukrainian), in short in
+[SECURITY.md](https://github.com/starychenko/tg-reader-mcp/blob/main/SECURITY.md).
 
 ## Limits
 
@@ -272,7 +272,7 @@ flowchart LR
     N -->|bot| O
 ```
 
-Services, networks, roles and data flows: [docs/architecture.md](docs/architecture.md) (Ukrainian).
+Services, networks, roles and data flows: [docs/architecture.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/architecture.md) (Ukrainian).
 
 ## Server: quick start
 
@@ -292,22 +292,22 @@ docker compose up -d
 
 Then point your reverse proxy at `gateway:8080` and connect the agent to `https://<domain>/mcp` with the header
 `Authorization: Bearer <MCP_TOKEN>`. The panel has no login of its own: it needs a proxy that signs people in and sets the
-`Remote-Email` header itself. Step by step, with updates, backups and monitoring: [docs/operations.md](docs/operations.md)
+`Remote-Email` header itself. Step by step, with updates, backups and monitoring: [docs/operations.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/operations.md)
 (Ukrainian).
 
 ## Documents
 
 All about the server and in Ukrainian for now:
 
-- [docs/tools.md](docs/tools.md): the agent's tools, their parameters and examples
-- [docs/architecture.md](docs/architecture.md): services, data, networks, roles
-- [docs/configuration.md](docs/configuration.md): `.env` and the settings of the panel
-- [docs/operations.md](docs/operations.md): installing, updating, backups, monitoring, problems
-- [docs/panel.md](docs/panel.md): the web panel
-- [docs/recognition.md](docs/recognition.md): voice and photo recognition, what leaves the server and what it costs
-- [docs/security.md](docs/security.md): threats and protection
-- [docs/roadmap.md](docs/roadmap.md): the plan, what is done and what comes next
-- [CHANGELOG.md](CHANGELOG.md): what has changed
+- [docs/tools.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/tools.md): the agent's tools, their parameters and examples
+- [docs/architecture.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/architecture.md): services, data, networks, roles
+- [docs/configuration.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/configuration.md): `.env` and the settings of the panel
+- [docs/operations.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/operations.md): installing, updating, backups, monitoring, problems
+- [docs/panel.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/panel.md): the web panel
+- [docs/recognition.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/recognition.md): voice and photo recognition, what leaves the server and what it costs
+- [docs/security.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/security.md): threats and protection
+- [docs/roadmap.md](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/roadmap.md): the plan, what is done and what comes next
+- [CHANGELOG.md](https://github.com/starychenko/tg-reader-mcp/blob/main/CHANGELOG.md): what has changed
 
 ## Development
 
@@ -339,7 +339,7 @@ code even when it says "Nothing to upgrade".
 
 ## License
 
-Copyright (c) 2026 Yevhenii Starychenko. [AGPL-3.0](LICENSE) with two additional terms on authorship, in [NOTICE](NOTICE).
+Copyright (c) 2026 Yevhenii Starychenko. [AGPL-3.0](https://github.com/starychenko/tg-reader-mcp/blob/main/LICENSE) with two additional terms on authorship, in [NOTICE](https://github.com/starychenko/tg-reader-mcp/blob/main/NOTICE).
 
 - Use it, change it and share it, at work too.
 - A copy or a fork that you share, or that others use over a network after you changed it, comes with its source code under the same
