@@ -57,11 +57,17 @@ def _int(name: str, default: str = "0") -> int:
         raise ValueError(f"{name} must be a number, look at {WHERE}") from None
 
 
+def _token(name: str) -> str:
+    """The one of .env.example is known to everybody: it is as good as none, and nothing works by it."""
+    value = os.environ.get(name, "")
+    return "" if value.startswith("generate-with") else value
+
+
 def _mcp_origin() -> str:
     """As it is written, no tidying: the gateway takes it from .env by itself, and the clients compare it letter for letter."""
     value = os.environ.get("MCP_ORIGIN", "")
     if value and not re.fullmatch(r"https://[a-z0-9-]+(\.[a-z0-9-]+)*(:\d{1,5})?", value):
-        raise ValueError(f"MCP_ORIGIN must be like https://tg-mcp.example.com, in small letters, with nothing after the name: look at {WHERE}")
+        raise ValueError(f"MCP_ORIGIN must be like https://tg-mcp.example.com, in small letters, with nothing after the name or the port: look at {WHERE}")
     if value and os.environ.get("ADMIN_ORIGIN", "https://").strip()[:8] != "https://":   # a service that has no use for it is not given it
         raise ValueError(f"MCP_ORIGIN needs ADMIN_ORIGIN, the https address of the panel, where the owner allows an app: look at {WHERE}")
     return value
@@ -87,14 +93,14 @@ class Config:
     media_dir: str = os.environ.get("MEDIA_DIR", "")            # the folder of the one account served (the collector sets it)
     media_max_mb: int = _int("MEDIA_MAX_MB", "50")
     media_max_gb: int = _int("MEDIA_MAX_GB", "30")
-    internal_token: str = os.environ.get("INTERNAL_TOKEN", "")
+    internal_token: str = _token("INTERNAL_TOKEN")
     internal_bind: str = os.environ.get("INTERNAL_BIND", "0.0.0.0")
     internal_url: str = os.environ.get("INTERNAL_URL", "http://collector")   # no port
     # signing in from the panel
     connector_db_url: str = os.environ.get("CONNECTOR_DATABASE_URL", "")
-    connector_token: str = os.environ.get("CONNECTOR_TOKEN", "")
+    connector_token: str = _token("CONNECTOR_TOKEN")
     connector_bind: str = os.environ.get("CONNECTOR_BIND", "0.0.0.0")
-    mcp_token: str = os.environ.get("MCP_TOKEN", "")
+    mcp_token: str = _token("MCP_TOKEN")
     # connecting by OAuth (reader/oauth.py): the public address of the agents. Empty: they come with mcp_token alone
     mcp_origin: str = _mcp_origin()
     courier_db_url: str = os.environ.get("COURIER_DATABASE_URL", "")

@@ -154,6 +154,11 @@ def apart(name: str, en: str, uk: str) -> list[str]:
     return out
 
 
+def in_english(uk: str) -> str:
+    """The commands in which a Ukrainian reader names the language."""
+    return uk.replace(" setup --lang uk\n", " setup\n").replace(" -e AGENT_LANG=uk ", " -e AGENT_LANG=en ")
+
+
 def not_english(name: str, source: str) -> list[str]:
     """The link to the other language is in that language."""
     text = re.sub(r"`[^`\n]+`|\[Українською\]", "", "".join(s.title + "\n" + s.text for s in sections(source)))
@@ -181,10 +186,9 @@ _uk = {p.name for p in (_ROOT / "docs/uk").glob("*.md")}
 _en = {p.name for p in (_ROOT / "docs").glob("*.md")}
 _bad = [f"docs/{n} is not there" for n in sorted(_uk - _en)] + [f"docs/uk/{n} is not there" for n in sorted(_en - _uk)]
 _texts = {n: (_ROOT / n).read_text(encoding="utf-8") for n in ["README.md", "README.uk.md", "SECURITY.md", "CHANGELOG.md"] + [f"docs/{n}" for n in sorted(_en)] + [f"docs/uk/{n}" for n in sorted(_uk)]}
-# the one thing a Ukrainian reader has to add to the commands of the README
-_bad += apart("README.md", _texts["README.md"], _texts["README.uk.md"].replace(" setup --lang uk\n", " setup\n"))
+_bad += apart("README.md", _texts["README.md"], in_english(_texts["README.uk.md"]))
 for _name in sorted(_en & _uk):
-    _bad += apart(_name, _texts[f"docs/{_name}"], _texts[f"docs/uk/{_name}"])
+    _bad += apart(_name, _texts[f"docs/{_name}"], in_english(_texts[f"docs/uk/{_name}"]))
     _bad += [f"{_a}: does not begin with a link to {_b}" for _a, _b in ((f"docs/{_name}", f"uk/{_name}"), (f"docs/uk/{_name}", f"../{_name}")) if links(_texts[_a])[:1] != [_b]]
 for _name, _text in _texts.items():
     _bad += broken(_ROOT, _name)

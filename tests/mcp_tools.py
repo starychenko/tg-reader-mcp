@@ -2371,7 +2371,7 @@ async def web(pool) -> None:
     """The server as main() starts it: who gets in, and what a call through the protocol makes of its arguments."""
     apps = []
     with patch.object(M.uvicorn, "run", lambda app, **_kw: apps.append(app)):
-        for token in ("", "  ", "generate-with-openssl-rand-hex-32"):
+        for token in ("", "  "):
             with patch.object(cfg, "mcp_token", token):
                 try:
                     M.main()

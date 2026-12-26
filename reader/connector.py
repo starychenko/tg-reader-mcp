@@ -553,7 +553,7 @@ def new_client() -> LoginClient:
 async def run_connector() -> None:
     quiet_libraries()
     if not cfg.connector_token:
-        log.warning("CONNECTOR_TOKEN is empty: every request is refused")
+        log.warning("CONNECTOR_TOKEN is empty or still the one of .env.example: every request is refused")
     # min_size=0: the collector creates the role and sets its password, maybe later than this starts
     pool = await asyncpg.create_pool(cfg.connector_db_url, min_size=0, max_size=2)
     runner = web.AppRunner(build_app(new_client, pool, Path(cfg.key_dir) / "master.pub", token=cfg.connector_token),

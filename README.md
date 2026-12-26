@@ -308,7 +308,7 @@ docker network create --subnet 10.203.14.0/24 tgmcp_edge
 docker compose build
 # the keys of the session: before login and before up; copy secrets/master.key somewhere offline
 mkdir -p secrets && chown 10002:10002 secrets && chmod 700 secrets
-docker run --rm --network none -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
+docker run --rm --network none -e AGENT_LANG=en -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
 docker compose run --rm login            # the first account; or sign in from the panel after the start
 docker compose up -d
 ```

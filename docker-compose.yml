@@ -159,6 +159,8 @@ services:
     volumes:
       - ./data:/data
       - ./secrets/master.pub:/secrets/master.pub:ro
+    mem_limit: 512m
+    pids_limit: 64
     networks: [egress]
 
   # MCP for Claude connectors (claude.ai / Desktop / Code / other agents): no Telegram session here; live
@@ -210,7 +212,7 @@ services:
     pids_limit: 64
     networks: [internal]
 
-  # voice messages and photos as text (reader/recognizer.py): the only service that sends content of chats outside, and
+  # voice messages and photos as text (reader/recognizer.py): the only service that sends voice messages and photos outside, and
   # only when the owner turned it on and added a key in the panel. No session, no bot token, media read-only.
   recognizer:
     <<: *hardening
@@ -233,7 +235,7 @@ services:
 
   # the way out for what a stranger names (reader/courier.py): fetches the document of an app that asks to be connected, and posts to the
   # apps that asked for it which message is new. It has no keys; its database role sees those addresses and numbers of messages, never a
-  # word of them. mcp and admin have no way out at all.
+  # word of them. mcp has no way out at all, admin none but by the edge network, if that has one.
   courier:
     <<: *hardening
     image: local/tg-reader:latest
@@ -254,7 +256,7 @@ services:
 
   # web panel (reader/admin.py): state of the collector and which chats are saved. No session, no bot token, no media;
   # its database role cannot read message text. Signing in to Telegram is passed on to the connector: the panel has only
-  # its address and token, no Telegram secrets and no way out to the internet. Pangolin signs the user in and sets Remote-Email, so the panel listens
+  # its address and token, no Telegram secrets. Pangolin signs the user in and sets Remote-Email, so the panel listens
   # ONLY on the edge address: containers of the internal network (which handle untrusted files) cannot reach it.
   admin:
     <<: *hardening

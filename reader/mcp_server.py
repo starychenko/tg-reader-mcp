@@ -2320,7 +2320,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
 
 
 @tool(READ, "chat", live=True, title=("Open an attachment", "Відкрити вкладення"),
-      uk="""Вкладення повідомлення, зі збереженого або з Telegram (до 50 МБ, без відео). Фото і скан PDF - зображеннями.
+      uk="""Вкладення повідомлення, зі збереженого або з Telegram (без відео). Фото і скан PDF - зображеннями.
     Excel, CSV, Word, PDF, текст - рядками з їхніми номерами у файлі, після переліку аркушів.
     Великий файл - по сторінках (page), але краще звузити: sheet - назва або номер (сторінка PDF - "стор. 5");
     find - лише рядки з цими словами (як у search_saved), під заголовком таблиці;
@@ -2328,7 +2328,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
 async def get_attachment(chat: str | int, msg_id: int, page: int | None = None, sheet: str | int | None = None,
                          find: str | None = None,
                          rows: str | None = None, columns: str | None = None, account: AccountArg = None) -> list:
-    """The attachment of a message, from the archive or from Telegram (up to 50 MB, no videos). A photo or a scanned PDF: as images.
+    """The attachment of a message, from the archive or from Telegram (no videos). A photo or a scanned PDF: as images.
     Excel, CSV, Word, PDF, text: as rows with their numbers in the file, after a list of the sheets.
     A big file comes in pages (page), but it is better to narrow it down: sheet: a name or a number (a page of a PDF: "page 5");
     find: only rows with these words (as in search_saved), under the header of the table;
@@ -2999,8 +2999,8 @@ async def recognition(pool: asyncpg.Pool, c: Config) -> list[str]:
         left, is_on = queue.get(kind) or {}, tr("on", "увімкнено") if on else tr("off", "вимкнено")
         if cfg.lite:   # the settings, where the model is, do not tell of it here
             if not on:
-                out.append(tr(f"Recognition, {name}: {is_on}; the owner turns it on in a terminal: tg-reader-mcp voice",
-                              f"Розпізнавання, {name}: {is_on}; вмикає власник у терміналі: tg-reader-mcp voice"))
+                out.append(tr(f"Recognition, {name}: {is_on}; the owner turns it on in a terminal: {RUN} voice",
+                              f"Розпізнавання, {name}: {is_on}; вмикає власник у терміналі: {RUN} voice"))
                 continue
             is_on += f", {settings.STT[c.stt_model][0]}"
             if c.stt_model.startswith("telegram/"):
@@ -3716,7 +3716,7 @@ def main() -> None:
     setup_logging()
     # the library writes the text of failed calls, which may quote a message; ours go to tool_calls without it
     logging.getLogger("mcp.server.mcpserver.server").setLevel(logging.WARNING)
-    if not cfg.mcp_token.strip() or cfg.mcp_token.startswith("generate-with"):   # the example is known to everybody
+    if not cfg.mcp_token.strip():
         raise SystemExit("MCP_TOKEN is empty or still the one of .env.example: put your own (openssl rand -hex 24) in "
                          ".env and run docker compose up -d")
     keyless = oauth.routes(user_db) if cfg.mcp_origin else []

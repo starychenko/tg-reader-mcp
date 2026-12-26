@@ -253,11 +253,11 @@ a proxy that signs people in, by the list `ADMIN_EMAILS`, and it checks `Origin`
 the network `EDGE_NETWORK` must have no containers you do not trust.
 
 The file system of the containers is read-only (except `db`), with `cap_drop: ALL` (`db` and `gateway` get back the few rights they need to start),
-`no-new-privileges` and limits of memory and processes (the one-time `login` has no such limits). `mcp`, `indexer`, `db` and `backup` have no way out to the
+`no-new-privileges` and limits of memory and processes. `mcp`, `indexer`, `db` and `backup` have no way out to the
 internet. `collector`, `connector`, `notifier`, `recognizer`, `courier` and `digest` have one, because that is what they are for.
 
-`deploy.sh` generates the passwords of the roles; weak ones and examples are refused. The examples of `POSTGRES_PASSWORD`, `INTERNAL_TOKEN` and
-`CONNECTOR_TOKEN` are not: if you install [by hand](configuration.md#env-secrets-and-access), put in your own. Logs mask tokens and keys, in tracebacks too.
+`deploy.sh` generates the passwords of the roles; weak ones and examples are refused. With the examples of `INTERNAL_TOKEN` and
+`CONNECTOR_TOKEN` live reading and signing in do not work. The example of `POSTGRES_PASSWORD` stops nothing: if you install [by hand](configuration.md#env-secrets-and-access), put in your own. Logs mask tokens and keys, in tracebacks too.
 
 ## Light edition
 

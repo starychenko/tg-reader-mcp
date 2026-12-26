@@ -29,7 +29,7 @@ You need a Linux server with Docker (25.0.5 or newer is better, [here is why](se
    ```bash
    docker compose build
    mkdir -p secrets && chown 10002:10002 secrets && chmod 700 secrets
-   docker run --rm --network none -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
+   docker run --rm --network none -e AGENT_LANG=en -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
    ```
    Copy `secrets/master.key` to a safe place offline: without it the session cannot be opened (see [security.md](security.md#telegram-session-and-keys)). The
    other file needs no copy: if there is only `master.key`, the same command makes `master.pub` from it.

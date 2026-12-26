@@ -172,7 +172,8 @@ ALTER ROLE agent_ro SET log_min_messages = 'fatal';  -- an error of a query may 
 GRANT CONNECT ON DATABASE reader TO agent_ro;
 GRANT USAGE ON SCHEMA public TO agent_ro;
 
--- role of the MCP server: reads, and edits only which chats are saved; password set by the collector
+-- role of the MCP server: reads the archive, changes what agents may change (rules of chats, the directory, decisions, settings), never answers
+-- a request; password set by the collector
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mcp_app') THEN
         CREATE ROLE mcp_app NOLOGIN;

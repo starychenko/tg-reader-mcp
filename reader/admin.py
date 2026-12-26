@@ -818,8 +818,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         r = await pool.fetchrow(f"SELECT * FROM {table} WHERE id = $1", n)
         there = next((a for a in await mine() if r and a.id == r["account_id"]), None)
         if there is None and r and r["account_id"] is not None and needed(r):
-            raise web.HTTPConflict(reason=tr("the account is turned off: turn it on first, on the page of accounts",
-                                             "акаунт вимкнено: спершу увімкни його на сторінці акаунтів"))
+            raise web.HTTPConflict(reason=tr("the account is turned off: connect it again first, on the Accounts page",
+                                             "акаунт вимкнено: спершу підключи його знову на сторінці Акаунти"))
         return await pools.get(there) if there else pool
 
     async def answer(request: web.Request):
@@ -953,7 +953,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
     asks: dict[str, tuple[float, oauth.Ask]] = {}   # what waits for the owner's word: checked once, and it is that very thing he answers
 
     async def said_by(client_id: str) -> str:
-        """What an app says of itself: the courier fetches it, the panel has no way out."""
+        """What an app says of itself: the courier fetches it, not the panel."""
         db = await pools.user(user_id())
         async with db.acquire() as con, con.transaction():   # and not once it is read: another page may be waiting for the same answer
             await con.execute("DELETE FROM core.app_clients WHERE client_id = $1 OR asked_at < now() - interval '1 minute'", client_id)
@@ -1128,7 +1128,7 @@ async def run_admin() -> None:
     if not emails:
         log.warning("ADMIN_EMAILS is empty: nobody can enter")
     if not cfg.connector_token:
-        log.warning("CONNECTOR_TOKEN is empty: accounts cannot be connected")
+        log.warning("CONNECTOR_TOKEN is empty or still the one of .env.example: accounts cannot be connected")
     runner = web.AppRunner(build_app(emails, os.environ["ADMIN_ORIGIN"].strip().rstrip("/").lower(),
                                      os.environ.get("CONNECTOR_URL", "").rstrip("/"), cfg.connector_token), access_log=None)
     await runner.setup()

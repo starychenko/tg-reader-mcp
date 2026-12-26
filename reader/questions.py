@@ -77,7 +77,7 @@ async def pressed(pools, update: dict) -> None:
     a = next((a for a in accs if r and a.id == r["account_id"]), None)
     old = bool(accs) and r is None   # told twice, when the answer to the first sending was lost, or deleted with what was saved of the chat
     why = tr("This question is no longer valid: see the newer one or the panel.", "Це питання вже не чинне: дивись новіше або адмінку.") if old else \
-        tr("The account is turned off: turn it on in the panel first.", "Акаунт вимкнено: спершу увімкни його в адмінці.")
+        tr("The account is turned off: connect it again in the panel first.", "Акаунт вимкнено: спершу підключи його знову в адмінці.")
 
     async def show(text: str, **more) -> None:
         await bot("editMessageText", chat_id=cfg.owner_id, message_id=under, text=text, parse_mode="HTML", link_preview_options={"is_disabled": True}, **more)

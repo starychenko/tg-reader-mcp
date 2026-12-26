@@ -27,7 +27,7 @@ Caddy тощо), API id і hash з [my.telegram.org](https://my.telegram.org) і
    ```bash
    docker compose build
    mkdir -p secrets && chown 10002:10002 secrets && chmod 700 secrets
-   docker run --rm --network none -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
+   docker run --rm --network none -e AGENT_LANG=uk -v "$PWD/secrets:/secrets" --entrypoint python local/tg-reader:latest -m reader keygen
    ```
    Скопіюй `secrets/master.key` у безпечне місце офлайн: без нього сесію не розпечатати (див. [security.md](security.md#сесія-telegram-і-ключі)). Другий
    файл копіювати не треба: якщо є лише `master.key`, та сама команда допише `master.pub` з нього.

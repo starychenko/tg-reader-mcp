@@ -84,7 +84,7 @@ class MigrationPending(RuntimeError):
     """The database is still in the single-owner layout (everything in public): reader/migrate.py moves it."""
 
     def __init__(self) -> None:
-        super().__init__(tr("the database is in the old layout: run python -m reader migrate first (see docs/operations.md)",
+        super().__init__(tr("the database is in the old layout: run python -m reader migrate first (see docs/uk/operations.md)",
                             "база в старому форматі: спершу python -m reader migrate (див. docs/uk/operations.md)"))
 
 

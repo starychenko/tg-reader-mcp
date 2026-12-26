@@ -5,8 +5,8 @@ import type { Connected, Outcome } from "./sign-in"
 
 const saved = (a: Connected) => a.wasListed
   ? tr("Chats from the folders chosen in the settings will be saved automatically, you can turn on the others on the Chats page",
-    "Чати з папок, вибраних у налаштуваннях, збережуться самі, решту увімкни на вкладці Чати")
-  : tr("No chat is saved yet: turn on the ones you need on the Chats page", "Поки жоден чат не зберігається: увімкни потрібні на вкладці Чати")
+    "Чати з папок, вибраних у налаштуваннях, збережуться самі, решту увімкни на сторінці Чати")
+  : tr("No chat is saved yet: turn on the ones you need on the Chats page", "Поки жоден чат не зберігається: увімкни потрібні на сторінці Чати")
 const CONNECTED = tr("Account connected", "Акаунт підключено"), CONNECTED_AGAIN = tr("Account connected again", "Акаунт підключено знову")
 const RENEWED = tr("Sign-in renewed", "Вхід оновлено")
 

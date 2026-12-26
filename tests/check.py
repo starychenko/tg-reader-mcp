@@ -1449,6 +1449,13 @@ assert admin.hint(cfg, "user", False, 8, None, None, False) == "add" and admin.h
 assert admin.hint(cfg, "user", False, 20, "exclude", None, False) is None and admin.hint(cfg, "supergroup", False, 20, None, None, False) is None
 assert admin.hint(cfg, "user", True, 1, "include", "за проханням", False) is None
 
+# the tokens of .env.example are known to everybody: nothing works by them
+from reader.config import _token
+for _v, _is in (("generate-with-openssl-rand-hex-24", ""), ("", ""), ("0f" * 24, "0f" * 24)):
+    os.environ["CHECKED_TOKEN"] = _v
+    assert _token("CHECKED_TOKEN") == _is, _v
+del os.environ["CHECKED_TOKEN"]
+
 # settings of the panel: every one exists in the config and its starting value passes its own check
 from reader import notify, settings
 for _k, _s in settings.SETTINGS.items():

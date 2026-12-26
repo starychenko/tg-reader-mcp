@@ -92,7 +92,7 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
     token = cfg.internal_token
     port = internal_port(account_id) if chosen is None else 0
     if not token:
-        log.warning("INTERNAL_TOKEN not set: live access off")
+        log.warning("INTERNAL_TOKEN is empty or still the one of .env.example: live access off")
         await asyncio.Event().wait()  # returning would end the collector (FIRST_COMPLETED)
 
     def id_of(peer) -> int:
