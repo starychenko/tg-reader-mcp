@@ -1,0 +1,205 @@
+/* Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE. */
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/geist";
+@import "sonner/dist/styles.css";
+
+@custom-variant dark (&:is(.dark *));
+/* Sizes for a finger: a phone, and whatever is touched at any width (a phone on its side, a tablet). In a block: a list after the
+   name would be cut at its comma. */
+@custom-variant touch {
+  @media (max-width: 767px), (pointer: coarse) {
+    @slot;
+  }
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-hover: color-mix(in oklab, var(--primary) 90%, black);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-brand: var(--brand);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-control: var(--control);
+  --color-ring: var(--ring);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+/* Neutral base, one blue for what is on or chosen; green, amber and red only name a state.
+   The content lies above the sidebar in both themes: lighter than it. */
+:root {
+  color-scheme: light;
+  --radius: 0.625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.18 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.18 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.18 0 0);
+  --primary: oklch(0.53 0.17 256);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.965 0 0);
+  --secondary-foreground: oklch(0.22 0 0);
+  --muted: oklch(0.965 0 0);
+  --muted-foreground: oklch(0.5 0 0);
+  --accent: oklch(0.96 0 0);
+  --accent-foreground: oklch(0.2 0 0);
+  --destructive: oklch(0.53 0.21 27);
+  --success: oklch(0.5 0.12 155);
+  --warning: oklch(0.52 0.115 65);
+  --brand: oklch(0.5 0.17 256);
+  --border: oklch(0.915 0 0);
+  --input: oklch(0.87 0 0);
+  --control: oklch(0.62 0 0);   /* the box of a checkbox and the track of a switch: nothing else tells that they are there */
+  --ring: oklch(0.6 0.15 256);
+  --sidebar: oklch(0.97 0 0);
+  --sidebar-foreground: oklch(0.3 0 0);
+  --sidebar-primary: oklch(0.53 0.17 256);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.925 0 0);
+  --sidebar-accent-foreground: oklch(0.18 0 0);
+  --sidebar-border: oklch(0.9 0 0);
+  --sidebar-ring: oklch(0.6 0.15 256);
+}
+
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.185 0 0);
+  --foreground: oklch(0.96 0 0);
+  --card: oklch(0.215 0 0);
+  --card-foreground: oklch(0.96 0 0);
+  --popover: oklch(0.235 0 0);
+  --popover-foreground: oklch(0.96 0 0);
+  --primary: oklch(0.56 0.17 256);
+  --primary-foreground: oklch(0.99 0 0);
+  --secondary: oklch(0.28 0 0);
+  --secondary-foreground: oklch(0.96 0 0);
+  --muted: oklch(0.265 0 0);
+  --muted-foreground: oklch(0.72 0 0);
+  --accent: oklch(0.29 0 0);
+  --accent-foreground: oklch(0.98 0 0);
+  --destructive: oklch(0.72 0.17 23);
+  --success: oklch(0.78 0.14 155);
+  --warning: oklch(0.81 0.13 78);
+  --brand: oklch(0.76 0.12 252);
+  --border: oklch(1 0 0 / 11%);
+  --input: oklch(1 0 0 / 18%);
+  --control: oklch(0.56 0 0);
+  --ring: oklch(0.65 0.15 256);
+  --sidebar: oklch(0.145 0 0);
+  --sidebar-foreground: oklch(0.85 0 0);
+  --sidebar-primary: oklch(0.56 0.17 256);
+  --sidebar-primary-foreground: oklch(0.99 0 0);
+  --sidebar-accent: oklch(0.25 0 0);
+  --sidebar-accent-foreground: oklch(0.98 0 0);
+  --sidebar-border: oklch(1 0 0 / 11%);
+  --sidebar-ring: oklch(0.65 0.15 256);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring;
+  }
+  html {
+    @apply bg-sidebar font-sans;
+    scrollbar-color: var(--input) transparent;
+    /* the bar of the page above and the floating one below: what gets the focus stops short of them */
+    scroll-padding-block: 4.5rem 6rem;
+  }
+  /* and what lies in them is in its place already: without this a focus there would scroll the page away */
+  [data-bar=top] * {
+    scroll-margin-top: -4.5rem;
+  }
+  [data-bar=bottom] * {
+    scroll-margin-bottom: -6rem;
+  }
+  body {
+    @apply bg-background text-foreground antialiased;
+    overflow-y: scroll;   /* the scroll bar keeps its place on a short page too: nothing moves when a longer one comes */
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--primary) 28%, transparent);
+  }
+  input {
+    caret-color: var(--brand);
+  }
+  input[type="search"]::-webkit-search-cancel-button {
+    display: none;
+  }
+}
+
+/* While a dialog or a menu is open the scroll bar is away, and Radix gives the body a margin of its width. The messages are placed by
+   the window, not by the body: they need the same. */
+[data-sonner-toaster][data-x-position="right"] {
+  margin-right: var(--removed-body-scroll-bar-size, 0);
+}
+
+/* what Radix Select would add by itself (build/csp-styles.ts) */
+[data-radix-select-viewport] {
+  scrollbar-width: none;
+}
+[data-radix-select-viewport]::-webkit-scrollbar {
+  display: none;
+}
+
+/* A small control with a finger-size hit area: 40 px and more around a checkbox or a switch. */
+@utility touch-target {
+  position: relative;
+  &::after {
+    content: "";
+    position: absolute;
+    inset: -0.75rem;
+  }
+}
+
+/* The contrast themes of Windows drop shadows and paint every background alike: no focus ring, no knob of a switch. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 2px;
+  }
+  [data-slot="switch-thumb"] {
+    background: ButtonText !important;
+  }
+  [data-slot="switch"][data-state="checked"] {
+    background: Highlight !important;
+  }
+  [data-slot="switch"][data-state="checked"] > [data-slot="switch-thumb"] {
+    background: HighlightText !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

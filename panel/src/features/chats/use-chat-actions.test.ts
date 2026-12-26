@@ -1,0 +1,130 @@
+// Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
+import { createElement } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { toast } from "sonner"
+import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import type { Chat } from "@/lib/api"
+import { useChatActions, type ChatActions } from "./use-chat-actions"
+
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }))
+
+const chat = (id: string, saved: boolean, hint: Chat["hint"] = null) => ({ id, title: `Чат ${id}`, saved, closed: false, hint }) as Chat
+let sent: [url: string, body: unknown][], refuse: string[]
+
+beforeEach(() => {
+  sent = []; refuse = []
+  vi.stubGlobal("fetch", async (url: string, { body }: RequestInit) => {
+    sent.push([url, JSON.parse(String(body))])
+    return refuse.some((id) => url.includes(`/${id}`)) ? Response.json({ error: "чату вже немає" }, { status: 409 }) : Response.json({ ok: true })
+  })
+})
+afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
+
+/** One drawing of a component is enough to get the actions. */
+function actionsOf(account: string, noLogin = false) {
+  let actions: ChatActions | undefined
+  const Probe = () => { actions = useChatActions(account, noLogin); return null }
+  renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(Probe)))
+  return actions!
+}
+
+it("turns on what is off and off what is on, in the given account", async () => {
+  const { save } = actionsOf("2")
+  await save(chat("7", false, "add"))
+  await save(chat("8", true))
+  expect(sent).toEqual([["/api/chats/7?account=2", { save: true, regular: true }], ["/api/chats/8?account=2", { save: false, regular: false }]])
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => /вмикаю|нове більше не зберігається/.exec(String(text))?.[0])).toEqual(["вмикаю", "нове більше не зберігається"])
+})
+
+it("does not promise to load anything before there is a login", async () => {
+  const { save, saveMany } = actionsOf("1", true)
+  await save(chat("7", false)); await saveMany([chat("7", false), chat("8", false)], true)
+  await save(chat("8", true)); await saveMany([chat("8", true)], false)   // turned off without one
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    "\"Чат 7\": почне зберігатись після входу", "Після входу ввімкну чатів: 2", "\"Чат 8\": нове більше не зберігається", "Вимикаю чатів: 1",
+  ])
+})
+
+it("tells of what is stored and of the menu to delete it only when something is stored", async () => {
+  const { save } = actionsOf("1")
+  await save({ ...chat("7", true), n: 0 })
+  await save({ ...chat("8", true), n: 5 })
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    "\"Чат 7\": нове більше не зберігається",
+    "\"Чат 8\": нове більше не зберігається. Уже збережене лишається, видалити можна в меню біля чату",
+  ])
+})
+
+it("brings the picked chats to one state, leaves those already in it and says which went wrong", async () => {
+  refuse = ["3"]
+  const all = [chat("1", true), chat("2", false), chat("3", false)]
+  expect(await actionsOf("1").saveMany(all, true)).toEqual({ changed: ["2"], complete: false })
+  expect(sent.map(([, body]) => body)).toEqual([{ save: true, regular: false }, { save: true, regular: false }])
+  expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe("Змінено 1 з 2: чату вже немає")
+})
+
+it("closes an open chat to the agent and opens a closed one", async () => {
+  const { close } = actionsOf("2"), reload = vi.spyOn(QueryClient.prototype, "invalidateQueries")
+  await close({ ...chat("7", true), n: 0 }); await close({ ...chat("8", true), n: 5 }); await close({ ...chat("9", false), closed: true })
+  expect(sent).toEqual([["7", true], ["8", true], ["9", false]].map(([id, closed]) => [`/api/chats/${String(id)}/close?account=2`, { closed }]))
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    "\"Чат 7\": закрито, агент його більше не бачить",
+    "\"Чат 8\": закрито, агент його більше не бачить. Уже збережене лишається в базі, видалити можна в меню біля чату",
+    "\"Чат 9\": знову відкрито для агента",
+  ])
+  expect(reload).toHaveBeenCalledTimes(3)   // the chat has another state and another tab now
+  reload.mockRestore()
+})
+
+it("does not say that a chat is closed when it is not", async () => {
+  refuse = ["7"]
+  await actionsOf("1").close(chat("7", false))
+  expect([vi.mocked(toast.success).mock.calls.length, vi.mocked(toast.error).mock.calls[0]?.[0]]).toEqual([0, "Не вийшло: чату вже немає"])
+})
+
+it("lets the agent write to a chat and takes that back, and says when the permission does nothing yet", async () => {
+  const { allow } = actionsOf("2")
+  await allow(chat("7", true), false); await allow(chat("7", true), true); await allow({ ...chat("8", false), direct: true }, false)
+  await allow({ ...chat("8", false), direct: true }, true)
+  expect(sent).toEqual([["7", true], ["7", true], ["8", false], ["8", false]].map(([id, on]) => [`/api/chats/${String(id)}/direct?account=2`, { on }]))
+  expect(vi.mocked(toast.success).mock.calls.map(([text]) => text)).toEqual([
+    "\"Чат 7\": агент писатиме сюди одразу, коли попросиш",
+    "\"Чат 7\": дозвіл збережено. Запрацює, коли дозволиш повідомлення в налаштуваннях",
+    "\"Чат 8\": тепер кожне повідомлення сюди підтверджуєш ти",
+    "\"Чат 8\": дозвіл писати одразу знято",
+  ])
+  refuse = ["9"]
+  await allow(chat("9", false), false)
+  expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe("Не вийшло: чату вже немає")
+})
+
+it("does not try to save closed chats and says that they were passed over", async () => {
+  const closed = { ...chat("5", false), closed: true }
+  expect(await actionsOf("1").saveMany([chat("4", false), closed], true)).toEqual({ changed: ["4"], complete: true })
+  expect(sent.map(([url]) => url)).toEqual(["/api/chats/4?account=1"])
+  await actionsOf("1").saveMany([closed], true)
+  expect(vi.mocked(toast.success).mock.calls[0]?.[0]).toBe("Вмикаю чатів: 1. Закритих пропущено: 1")
+  await actionsOf("1").saveMany([chat("4", true), closed], true)
+  expect(vi.mocked(toast.info).mock.calls.map(([text]) => text)).toEqual([
+    "Вибрані чати закрито для агента, спершу відкрий їх", "Решта вже зберігається. Закритих пропущено: 1",
+  ])
+  refuse = ["4"]
+  await actionsOf("1").saveMany([chat("4", false), closed], true)
+  expect(vi.mocked(toast.error).mock.calls[0]?.[0]).toBe("Змінено 0 з 1: чату вже немає. Закритих пропущено: 1")
+})
+
+it("asks to delete only by its own address", async () => {
+  await actionsOf("1").purge(chat("7", false))
+  expect(sent).toEqual([["/api/chats/7/purge?account=1", {}]])
+})
+
+it("keeps on screen what went wrong and the long text longer than usual", async () => {
+  refuse = ["7"]
+  const actions = actionsOf("1"), lasts = (f: typeof toast.error) => vi.mocked(f).mock.calls.map(([, o]) => o?.duration ?? 4000)
+  await actions.save(chat("7", false)); await actions.purge(chat("7", false)); await actions.saveMany([chat("7", false)], true)
+  expect(lasts(toast.error).every((ms) => ms >= 12_000 && ms < 60_000)).toBe(true)
+  expect(lasts(toast.error)).toHaveLength(3)
+  await actions.save(chat("8", true))
+  expect(lasts(toast.success)[0]).toBeGreaterThanOrEqual(8000)
+})

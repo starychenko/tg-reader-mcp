@@ -1,0 +1,12 @@
+.env
+data/
+pgdata/
+__pycache__/
+.venv/
+uv.lock
+dist/
+media/
+backups/
+secrets/
+node_modules/
+reader/web/

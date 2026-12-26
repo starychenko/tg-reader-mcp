@@ -1,0 +1,32 @@
+tg-reader-mcp
+Copyright (c) 2026 Yevhenii Starychenko
+https://github.com/starychenko/tg-reader-mcp
+
+This program is free software: you can redistribute it and/or modify it under the terms of the GNU Affero General Public
+License, version 3 only, as published by the Free Software Foundation. The text of the license is in the file LICENSE.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty
+of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the license for more details.
+
+
+Additional terms under section 7 of the license
+
+They apply to everything in this repository, the files without a notice of their own included, except the third-party parts
+named below.
+
+1. Author attribution, section 7(b). Every copy of this program and every work based on it must preserve
+   - this file and the copyright lines of the source files;
+   - the notice "(c) 2026 Yevhenii Starychenko" with the address of the original repository in the Appropriate Legal Notices
+     that the program displays: at the foot of the menu of the panel and in the output of "tg-reader-mcp --version".
+   You may add your own notices next to these.
+
+2. Origin, section 7(c). The origin of this program must not be misrepresented. A modified version must be marked as changed
+   and different from the original, in its README and next to the notices above, for example: "Based on tg-reader-mcp by
+   Yevhenii Starychenko, changed by <name>".
+
+
+Third-party parts
+
+panel/src/components/ui: components of shadcn/ui, some of them changed. MIT License, see panel/src/components/ui/LICENSE.
+
+The libraries that the program installs or bundles stay under their own licenses.

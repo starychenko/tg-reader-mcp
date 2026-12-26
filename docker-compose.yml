@@ -1,0 +1,362 @@
+# The owner's Telegram for an AI agent: it reads, and writes only what they allow (README.md).
+# collector: has the Telegram session (sealed; the only one with secrets/master.key), no bot token, no API key;
+#            one child process per account (reader/supervisor.py).
+# digest:    has the bot token and the API key, never the session (off).
+# recognizer: voice and photos to text, has the keys of those services (from the database).
+# notifier:  urgent alerts, has the bot token only.
+# connector: signing in from the panel; seals the new session with the public key, cannot open any.
+# login:     one-off, profile "login": the only service that can write the session files.
+x-hardening: &hardening
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+
+# starting values of what the panel changes (reader/settings.py): the same for every service that uses them
+x-settings: &settings
+  AGENT_LANG: ${AGENT_LANG:-uk}         # en or uk: the tools of the agent and the messages of the bot
+  TZ_NAME: ${TZ_NAME:-Europe/Kyiv}
+  READ_FOLDERS: ${READ_FOLDERS:-Робота}
+  WORK_FOLDERS: ${WORK_FOLDERS:-}       # empty: all the folders being saved
+  BACKFILL_DAYS: ${BACKFILL_DAYS:-365}
+  POLL_SEC: ${POLL_SEC:-120}
+  AGENT_WRITES: ${AGENT_WRITES:-off}    # what agents may do in Telegram until the owner chooses it in the panel: off, self, send
+  RETENTION_DAYS: ${RETENTION_DAYS:-90}
+  TEXT_RETENTION_DAYS: ${TEXT_RETENTION_DAYS:-365}
+  MEDIA_MAX_MB: ${MEDIA_MAX_MB:-50}
+  MEDIA_MAX_GB: ${MEDIA_MAX_GB:-30}
+  ALERT_DELAY_MIN: ${ALERT_DELAY_MIN:-10}
+  QUIET_FROM: ${QUIET_FROM:-21}
+  QUIET_TO: ${QUIET_TO:-8}
+  STALE_MIN: ${STALE_MIN:-15}
+
+services:
+  collector:
+    <<: *hardening
+    build: .
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "collect"]
+    restart: unless-stopped
+    environment:
+      <<: *settings
+      DATABASE_URL: postgresql://reader:${POSTGRES_PASSWORD}@db:5432/reader
+      SESSION_FILE: /data/session
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      INTERNAL_BIND: 10.250.12.11       # live-access API listens on the internal network only
+      INTERNAL_URL: http://10.250.12.11   # the port is the account's: 8080 + id
+      MCP_DB_PASSWORD: ${MCP_DB_PASSWORD}
+      INDEXER_DB_PASSWORD: ${INDEXER_DB_PASSWORD}
+      AGENT_RO_PASSWORD: ${AGENT_RO_PASSWORD}
+      ADMIN_DB_PASSWORD: ${ADMIN_DB_PASSWORD}
+      RECOGNIZER_DB_PASSWORD: ${RECOGNIZER_DB_PASSWORD}
+      CONNECTOR_DB_PASSWORD: ${CONNECTOR_DB_PASSWORD}
+      TG_API_ID: ${TG_API_ID:-}
+      TG_API_HASH: ${TG_API_HASH:-}
+      MEDIA_ROOT: /media                # one folder acc_<id> per account (reader/supervisor.py)
+    volumes:
+      - ./data:/data:ro
+      - ./media:/media
+      - ./secrets/master.key:/secrets/master.key:ro
+      - ./secrets/master.pub:/secrets/master.pub:ro
+    depends_on:
+      db: {condition: service_healthy}
+    mem_limit: 1536m                    # one process per account
+    pids_limit: 128
+    networks:
+      internal: {ipv4_address: 10.250.12.11}
+      egress: {}
+
+  # signing in to Telegram from the panel (reader/connector.py): the public key only, no data/ and no media/; its
+  # database role adds rows to core.logins and reads back what became of them. Internal network, its own token.
+  connector:
+    <<: *hardening
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "connect"]
+    restart: unless-stopped
+    environment:
+      CONNECTOR_DATABASE_URL: postgresql://connector_app:${CONNECTOR_DB_PASSWORD}@db:5432/reader
+      CONNECTOR_TOKEN: ${CONNECTOR_TOKEN}
+      CONNECTOR_BIND: 10.250.12.13
+      TG_API_ID: ${TG_API_ID:-}
+      TG_API_HASH: ${TG_API_HASH:-}
+    volumes:
+      - ./secrets/master.pub:/secrets/master.pub:ro
+    depends_on:
+      db: {condition: service_healthy}
+      collector: {condition: service_started}   # the collector creates the role and sets its password
+    mem_limit: 256m
+    pids_limit: 32
+    networks:
+      internal: {ipv4_address: 10.250.12.13}
+      egress: {}
+
+  digest:
+    <<: *hardening
+    # off by default: the agent reads the chats through MCP instead; turn on: COMPOSE_PROFILES=digest
+    profiles: [digest]
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "service"]
+    restart: unless-stopped
+    environment:
+      DATABASE_URL: postgresql://reader:${POSTGRES_PASSWORD}@db:5432/reader
+      AGENT_LANG: ${AGENT_LANG:-uk}
+      TZ_NAME: ${TZ_NAME:-Europe/Kyiv}
+      BOT_TOKEN: ${BOT_TOKEN}
+      OWNER_ID: ${OWNER_ID}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY}
+      DIGEST_MODEL: ${DIGEST_MODEL:-claude-sonnet-5-5}
+      DIGEST_EFFORT: ${DIGEST_EFFORT:-low}
+      DIGEST_TIMES: ${DIGEST_TIMES:-09:00,14:00}
+      DIGEST_DAYS: ${DIGEST_DAYS:-1,2,3,4,5}
+      MY_ALIASES: ${MY_ALIASES:-}
+      MAX_WINDOW_H: ${MAX_WINDOW_H:-72}
+      ITEM_TTL_DAYS: ${ITEM_TTL_DAYS:-7}
+      STALE_MIN: ${STALE_MIN:-15}
+    depends_on:
+      db: {condition: service_healthy}
+    mem_limit: 384m
+    pids_limit: 64
+    networks: [internal, egress]
+
+  # urgent alerts to the owner by the bot (reader/notify.py) and what agents ask them to confirm (reader/questions.py): bot token only,
+  # no session, no API key
+  notifier:
+    <<: *hardening
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "notify"]
+    init: true                          # nothing to finish: stop at once, not killed after 10 seconds
+    restart: unless-stopped
+    environment:
+      <<: *settings
+      DATABASE_URL: postgresql://reader:${POSTGRES_PASSWORD}@db:5432/reader
+      BOT_TOKEN: ${BOT_TOKEN}
+      OWNER_ID: ${OWNER_ID}
+      URGENT_CHATS: ${URGENT_CHATS:-}
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-}      # for the link to what waits for the owner's yes
+      BOT_BUTTONS: ${BOT_BUTTONS:-}        # 1: answers by a button; only for a bot that no other program listens to
+    depends_on:
+      db: {condition: service_healthy}
+    mem_limit: 192m
+    pids_limit: 32
+    networks: [internal, egress]
+
+  login:
+    <<: *hardening
+    profiles: [login]
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "login"]
+    environment:
+      AGENT_LANG: ${AGENT_LANG:-uk}
+      SESSION_FILE: /data/session
+    volumes:
+      - ./data:/data
+      - ./secrets/master.pub:/secrets/master.pub:ro
+    networks: [egress]
+
+  # MCP for Claude connectors (claude.ai / Desktop / Code / other agents): no Telegram session here; live
+  # reads go to the collector's internal API. DB as mcp_app (reads + chat_rules), sql tool as agent_ro.
+  mcp:
+    <<: *hardening
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader.mcp_server"]
+    restart: unless-stopped
+    environment:
+      <<: *settings
+      MCP_DATABASE_URL: postgresql://mcp_app:${MCP_DB_PASSWORD}@db:5432/reader
+      SQL_DATABASE_URL: postgresql://agent_ro:${AGENT_RO_PASSWORD}@db:5432/reader
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      INTERNAL_URL: http://10.250.12.11   # the port is the account's: 8080 + id
+      MCP_TOKEN: ${MCP_TOKEN}
+      MEDIA_ROOT: /media                # one folder acc_<id> per account
+    volumes:
+      - ./media:/media:ro
+    depends_on:
+      collector: {condition: service_started}
+    # parsed files stay cached for paging and filters (DOC_CACHE_CELLS); up to two parse children of 640 MB each
+    mem_limit: 1536m
+    pids_limit: 64
+    networks: [internal]
+
+  # attachments of saved chats as rows (reader/indexer.py): search inside files, sql over tables.
+  # No session, no bot token, media read-only, internal network only, its own database role (indexer_app: reads
+  # messages, writes only parsed rows); each file parsed in a child process with no credentials and a memory limit.
+  indexer:
+    <<: *hardening
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "index"]
+    init: true                          # stop at once: the file in work is given back to the queue
+    restart: unless-stopped
+    environment:
+      INDEXER_DATABASE_URL: postgresql://indexer_app:${INDEXER_DB_PASSWORD}@db:5432/reader
+      AGENT_LANG: ${AGENT_LANG:-uk}
+      TZ_NAME: ${TZ_NAME:-Europe/Kyiv}
+      MEDIA_ROOT: /media                # one folder acc_<id> per account
+    volumes:
+      - ./media:/media:ro
+    depends_on:
+      db: {condition: service_healthy}
+      collector: {condition: service_started}   # the collector creates the role and sets its password
+    mem_limit: 1280m
+    pids_limit: 64
+    networks: [internal]
+
+  # voice messages and photos as text (reader/recognizer.py): the only service that sends content of chats outside, and
+  # only when the owner turned it on and added a key in the panel. No session, no bot token, media read-only.
+  recognizer:
+    <<: *hardening
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "recognize"]
+    init: true                          # stop at once: the file in work is sent again after the start
+    restart: unless-stopped
+    environment:
+      <<: *settings
+      RECOGNIZER_DATABASE_URL: postgresql://recognizer_app:${RECOGNIZER_DB_PASSWORD}@db:5432/reader
+      MEDIA_ROOT: /media                # one folder acc_<id> per account
+    volumes:
+      - ./media:/media:ro
+    depends_on:
+      db: {condition: service_healthy}
+      collector: {condition: service_started}   # the collector creates the role and sets its password
+    mem_limit: 1g
+    pids_limit: 64
+    networks: [internal, egress]
+
+  # web panel (reader/admin.py): state of the collector and which chats are saved. No session, no bot token, no media;
+  # its database role cannot read message text. Signing in to Telegram is passed on to the connector: the panel has only
+  # its address and token, no Telegram secrets and no way out to the internet. Pangolin signs the user in and sets Remote-Email, so the panel listens
+  # ONLY on the edge address: containers of the internal network (which handle untrusted files) cannot reach it.
+  admin:
+    <<: *hardening
+    image: local/tg-reader:latest
+    command: ["python", "-m", "reader", "admin"]
+    init: true                          # nothing to finish: stop at once, not killed after 10 seconds
+    restart: unless-stopped
+    environment:
+      <<: *settings
+      ADMIN_DATABASE_URL: postgresql://admin_app:${ADMIN_DB_PASSWORD}@db:5432/reader
+      ADMIN_BIND: ${EDGE_ADMIN_IP:-10.203.14.11}
+      ADMIN_ORIGIN: ${ADMIN_ORIGIN:-https://tg-admin.example.com}
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}      # who may enter, comma-separated; empty: nobody
+      CONNECTOR_URL: http://10.250.12.13:8080
+      CONNECTOR_TOKEN: ${CONNECTOR_TOKEN}
+    depends_on:
+      db: {condition: service_healthy}
+      collector: {condition: service_started}   # the collector creates the role and sets its password
+    mem_limit: 192m
+    pids_limit: 32
+    networks:
+      internal: {}
+      edge: {ipv4_address: "${EDGE_ADMIN_IP:-10.203.14.11}"}
+
+  # daily pg_dump to ./backups (owned by uid 70), kept BACKUP_KEEP_DAYS days. Parsed file rows are left out:
+  # after a restore the indexer parses the files again. Dumps are readable by uid 70 only (umask 077); copy them
+  # off the server encrypted (docs/operations.md).
+  backup:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    restart: unless-stopped
+    init: true                          # stop at once: most of the time it sleeps
+    stop_signal: SIGTERM                # the image asks for SIGINT, which sh does not end on
+    user: "70:70"
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        umask 077
+        sleep 600
+        while true; do
+          rm -f /backups/reader-*.dump.part   # of a container stopped in the middle of a dump
+          f=/backups/reader-$$(date -u +%Y%m%d-%H%M).dump
+          if pg_dump -h db -U reader -d reader -Fc --exclude-table-data='u_*.secrets' --exclude-table-data='acc_*.doc_rows' --exclude-table-data='acc_*.doc_files' -f "$$f.part" && mv "$$f.part" "$$f"; then
+            find /backups -name 'reader-*.dump' -mtime +$$KEEP_DAYS -delete   # only now: the old ones may be the last ones
+            for i in 1 2 3 4 5; do   # the notifier reads this mark; the database may be restarting right now
+              psql -h db -U reader -d reader -qc "INSERT INTO state (key, value, updated_at) VALUES ('backup:last', '$$f', now()) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()" && break
+              sleep 60
+            done
+            sleep 86400
+          else
+            rm -f "$$f.part"; echo "backup failed, the next try is in 15 minutes"
+            sleep 900
+          fi
+        done
+    volumes:
+      - ./backups:/backups
+    depends_on:
+      db: {condition: service_healthy}
+    mem_limit: 256m
+    pids_limit: 32
+    networks: [internal]
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # bearer-key gateway; your reverse proxy (Traefik etc.) reaches it on the external network EDGE_NETWORK; add an IP allowlist there
+  gateway:
+    <<: *hardening
+    image: nginx:1.30-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce
+    restart: unless-stopped
+    environment:
+      MCP_TOKEN: ${MCP_TOKEN}
+      NGINX_ENVSUBST_FILTER: MCP_TOKEN
+    volumes:
+      - ./mcp/nginx.conf.template:/etc/nginx/templates/default.conf.template:ro
+    tmpfs: [/tmp, /var/cache/nginx, /var/run, /etc/nginx/conf.d]
+    cap_add: [CHOWN, SETUID, SETGID]
+    depends_on: [mcp]
+    mem_limit: 64m
+    pids_limit: 32
+    networks:
+      internal: {}
+      edge:
+        ipv4_address: ${EDGE_GATEWAY_IP:-10.203.14.10}
+
+  db:
+    image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: reader
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: reader
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U reader -d reader"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETUID, SETGID, FOWNER, DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 128
+    # every backend process gets at most 384 MB of its own memory: a heavy agent query (string_agg of
+    # gigabytes) ends in "out of memory" for that query, not in the container's OOM kill of the whole database
+    ulimits:
+      data: {soft: 402653184, hard: 402653184}
+    mem_limit: 1g
+    networks:
+      internal:
+        # fixed address (was used by the retired SSH tunnel)
+        ipv4_address: 10.250.12.10
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+networks:
+  edge:
+    external: true
+    name: ${EDGE_NETWORK:-tgmcp_edge}
+  internal:
+    internal: true
+    ipam:
+      config:
+        - subnet: 10.250.12.0/24
+  egress: {}

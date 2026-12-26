@@ -1,0 +1,75 @@
+// Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
+import { useQueryClient } from "@tanstack/react-query"
+import { useState } from "react"
+import { toast } from "sonner"
+import { answered, api, asksFirst, deletes, errorText, type AgentRequest, type AgentWork, type JournalEntry } from "@/lib/api"
+import { failedAway } from "@/lib/failed"
+
+type Ids = ReadonlySet<number>
+/** The numbers something is being done with, and what adds one and takes it away. */
+function useIds() {
+  const [ids, setIds] = useState<Ids>(new Set())
+  const mark = (id: number) => setIds((now) => new Set([...now, id]))
+  const unmark = (id: number) => setIds((now) => new Set([...now].filter((x) => x !== id)))
+  return [ids, mark, unmark] as const
+}
+
+/** What the server asks before a change is undone: `text` is its own words. */
+export interface UndoQuestion { text: string; deletes: boolean }
+
+export interface AgentActions {
+  /** the requests whose answer is on its way */
+  answering: Ids
+  /** the changes whose undoing is on its way */
+  undoing: Ids
+  answer: (request: AgentRequest, approve: boolean) => Promise<void>
+  /** returns the question of the server, when it has one: with `sure` it is a yes */
+  undo: (entry: JournalEntry, sure?: boolean) => Promise<UndoQuestion | null>
+}
+
+export function useAgentActions(account: string | null): AgentActions {
+  const client = useQueryClient(), queryKey = ["agent", account]
+  const [answering, beginAnswer, endAnswer] = useIds()
+  const [undoing, beginUndo, endUndo] = useIds()
+
+  /** What the server has answered stands on the page at once, and a list asked for before that does not take it back. */
+  async function show(change: (now: AgentWork) => AgentWork) {
+    await client.cancelQueries({ queryKey })
+    client.setQueryData<AgentWork>(queryKey, (now) => now && change(now))
+    void client.invalidateQueries()   // a setting, a rule, what is stored: any page may show it
+  }
+
+  return {
+    answering, undoing,
+    async answer({ id }, approve) {
+      beginAnswer(id)
+      try {
+        const { status, result = "" } = await api.answerRequest(account!, id, approve)
+        const decided = { status, result, decided_at: new Date().toISOString(), decided_by: "panel" }
+        await show((now) => ({ ...now, requests: now.requests.map((r) => (r.id === id ? { ...r, ...decided } : r)) }))
+      } catch (e) {
+        failedAway(`Запит #${id}`, approve ? "підтверджено" : "відхилено", errorText(e), answered(e))
+        await client.invalidateQueries({ queryKey })   // the buttons come back only if it still waits
+      }
+      endAnswer(id)
+    },
+    async undo({ id }, sure = false) {
+      beginUndo(id)
+      try {
+        if ((await api.undoChange(account!, id, sure)).pending) {
+          toast.success(`Зміна #${id}: скасовується в Telegram`)
+          await client.invalidateQueries({ queryKey })   // the collector does it within seconds: its request tells the rest, see undoOf()
+        } else {
+          toast.success(`Зміну #${id} скасовано`)
+          await show((now) => ({ ...now, journal: now.journal.map((j) => (j.id === id ? { ...j, undone: true, can_undo: false } : j)) }))
+        }
+      } catch (e) {
+        if (asksFirst(e)) { endUndo(id); return { text: errorText(e), deletes: deletes(e) } }
+        failedAway(`Зміна #${id}`, "скасовано", errorText(e), answered(e))
+        await client.invalidateQueries({ queryKey })
+      }
+      endUndo(id)
+      return null
+    },
+  }
+}

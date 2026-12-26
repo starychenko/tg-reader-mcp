@@ -1,0 +1,177 @@
+name: check
+on:
+  push:
+    branches: [main]   # a branch is checked by its pull request, not twice
+  pull_request:
+permissions:
+  contents: read
+concurrency:   # a newer push to the same branch makes the older check pointless
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      db:
+        # the very image of docker-compose.yml: change both together
+        image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+        env:
+          POSTGRES_USER: reader
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: reader
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U reader -d reader" --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install (pinned with hashes, as the image does)
+        run: pip install --require-hashes -r requirements.lock
+      - name: Offline checks
+        run: PYTHONPATH=. python tests/check.py
+      - name: Texts in both languages
+        run: PYTHONPATH=. python tests/texts.py
+      - name: Failures of deploy.sh (a stub docker, no server)
+        run: bash tests/deploy_failure.sh
+      - name: Database checks
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+        run: PYTHONPATH=. python tests/integration.py
+      - name: Panel checks (on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/admin.py
+      - name: Tenancy schemas checks (on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/tenancy.py
+      - name: Several accounts checks (on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/accounts.py
+      - name: Sign-in checks (a stand-in for Telegram, on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/connector.py
+      - name: Recognition checks (stand-ins of the services, nothing goes outside)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/recognize.py
+      - name: Collector checks (a stand-in for Telegram, on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/collector.py
+      - name: Agent tools checks (on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/mcp_tools.py
+      - name: MCP tools in English and in another time zone (on an empty database again)
+        env:
+          DATABASE_URL: postgresql://reader:ci-only@localhost:5432/reader
+          PGPASSWORD: ci-only
+        run: |
+          psql -h localhost -U reader -d postgres -qc "DROP DATABASE reader WITH (FORCE)" -c "CREATE DATABASE reader"
+          PYTHONPATH=. python tests/english.py
+      - name: Compose file is valid
+        run: cp .env.example .env && docker compose config -q
+
+  light:
+    # minutes of Windows and macOS are counted several times over in a private repository: there once, before the merge
+    if: github.event_name == 'pull_request' || !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.12", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash   # PowerShell goes on after a command that has failed
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install as a person does (anthropic is of the server, its checks need it)
+        run: pip install . anthropic==2.17.0
+      - name: The command is there
+        run: tg-reader-mcp --version
+      - name: SQLite in the place of Postgres
+        run: |
+          python tests/lite_db.py
+          python tests/lite_sql.py
+          python tests/lite_parse.py
+      - name: The program as an AI client starts it (a stand-in for Telegram)
+        run: python tests/lite_app.py
+      - name: The collector and the tools of the server on SQLite
+        run: |
+          python tests/lite_suites.py collector
+          python tests/lite_suites.py tools
+
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: panel
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+      - name: Install (as the image does)
+        run: npm ci --ignore-scripts
+      - name: Types
+        run: npm run typecheck
+      - name: Lint
+        run: npm run lint
+      - name: Tests
+        run: npm test
+      - name: Build
+        run: npm run build
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t tg-reader-ci .
+      - name: The pages are complete, no Node.js or sources of the panel, not root
+        run: |
+          docker run --rm --network none --read-only tg-reader-ci sh -euc '
+            python -c "from reader import admin; admin.load_pages(admin.WEB)"
+            [ "$(id -u)" = 10002 ]
+            [ -z "$(command -v node)" ]
+            [ -z "$(find / -xdev \( -name node_modules -o -name "*.tsx" \) 2>/dev/null)" ]'
+      - name: The gateway lets nobody in without the key
+        run: bash tests/gateway.sh

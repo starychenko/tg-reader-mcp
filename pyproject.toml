@@ -1,0 +1,56 @@
+# The light edition alone (reader/lite): one program for one person. The server is built by Dockerfile from requirements.lock.
+[build-system]
+requires = ["hatchling>=1.27,<2"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tg-reader-mcp"
+version = "1.1.0"
+description = "Telegram MCP server: search, summaries and tables from your own Telegram for an AI agent"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "AGPL-3.0-only"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Yevhenii Starychenko" }]
+keywords = ["mcp", "telegram", "telegram-mcp", "claude", "codex"]
+classifiers = ["Operating System :: Microsoft :: Windows", "Operating System :: MacOS", "Operating System :: POSIX :: Linux"]
+# the two that everything rests on are exact, as in requirements.txt: change both files together
+dependencies = [
+    "telethon==1.46.0",
+    "mcp==2.3.0",
+    "pydantic>=2.14.4,<3",
+    "asyncpg>=0.32.0,<0.33",      # only its names of errors: the code is shared with the server
+    "httpx>=0.29.0,<0.30",
+    "aiohttp>=3.14.5,<4",
+    "tzdata>=2026.6",
+    "tzlocal>=5.4,<6",
+    "pypdf>=7.4.0,<8",
+    "openpyxl>=3.1.5,<4",
+    "python-docx>=1.2.0,<2",
+    "pillow>=13.0.0,<14",
+    "xlrd>=2.0.2,<3",
+    "msoffcrypto-tool>=6.1.2,<7",
+    "pynacl>=1.6.2,<2",
+    "segno>=1.6.6,<2",
+    # Telegram's encryption: without it files come at half a megabyte a second. No wheels for the other systems
+    "cryptg>=0.6.1,<0.7; (sys_platform == 'win32' and platform_machine == 'AMD64') or (sys_platform == 'darwin' and platform_machine == 'arm64') or (sys_platform == 'linux' and (platform_machine == 'x86_64' or platform_machine == 'aarch64'))",
+    # the last one with wheels for Macs with Intel
+    "cryptography<49; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+]
+
+[project.urls]
+Repository = "https://github.com/starychenko/tg-reader-mcp"
+Issues = "https://github.com/starychenko/tg-reader-mcp/issues"
+
+[project.scripts]
+tg-reader-mcp = "reader.lite.cli:main"
+
+# without it "uv tool install ." after "git pull" keeps the old code: by itself uv looks at this file alone
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "reader/**/*.py" }, { file = "reader/**/*.sql" }]
+
+[tool.hatch.build.targets.wheel]
+packages = ["reader"]
+
+[tool.hatch.build.targets.sdist]
+include = ["/reader", "/tests", "/README.md", "/LICENSE", "/NOTICE"]

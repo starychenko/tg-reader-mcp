@@ -1,0 +1,14 @@
+.env
+data/
+pgdata/
+.git/
+**/__pycache__/
+.venv/
+dist/
+media/
+backups/
+secrets/
+.github/
+panel/node_modules/
+panel/dist/
+reader/web/

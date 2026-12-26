@@ -1,0 +1,18 @@
+# Top-level dependencies. The image installs requirements.lock (every package with hashes). Regenerate after a change:
+# docker run --rm -v "$PWD":/w -w /w python:3.13-slim sh -c "pip install pip-tools && pip-compile --generate-hashes --allow-unsafe --strip-extras -o requirements.lock requirements.txt"
+telethon==1.46.0
+anthropic==2.17.0
+pydantic==2.14.4
+asyncpg==0.32.0
+httpx==0.29.0
+tzdata==2026.6
+mcp==2.3.0
+aiohttp==3.14.5
+pypdf==7.4.0
+openpyxl==3.1.5
+python-docx==1.2.0
+pillow==13.0.0
+xlrd==2.0.2
+msoffcrypto-tool==6.1.2
+pynacl==1.6.2
+segno==1.6.6
