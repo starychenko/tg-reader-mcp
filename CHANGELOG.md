@@ -63,7 +63,7 @@
 - Перемикач акаунтів, сторінка "Акаунти" і власні назви акаунтів у панелі.
 - `.env`: `TG_API_ID`, `TG_API_HASH` (`deploy.sh` один раз переносить з `data/session.api`), `CONNECTOR_DB_PASSWORD`,
   `CONNECTOR_TOKEN`.
-- Тести `tests/accounts.py` і `tests/connector.py`; перехід і відкат етапу 2 в `docs/operations.md`.
+- Тести `tests/accounts.py` і `tests/connector.py`; перехід і відкат етапу 2 в `docs/uk/operations.md`.
 - Сесія Telegram зберігається в `core.sessions` запечатаною відкритим ключем (`secrets/master.pub`); розпечатує
   лише збирач закритим ключем `secrets/master.key`. `login` пише одразу `data/session.sealed`; старий `data/session`
   імпортується і запечатується. Новий вхід підхоплюється при наступному запуску процесу акаунта
@@ -77,8 +77,8 @@
   повну копію `backups/pre-migration-<UTC>.dump`. Якщо копія або міграція не вдались, пише `NOT DEPLOYED` і запускає старі
   сервіси знову, якщо база не змінилась; на час міграції зупиняє також `backup` і `digest`.
 - Збирач не переносить файли, поки база в старому форматі; у схемі `public` створювати таблиці може лише власник БД.
-- Документація переходу на етап 1: репетиція, перевірка, відкат ([docs/operations.md](docs/operations.md)).
-- План розвитку: [docs/roadmap.md](docs/roadmap.md).
+- Документація переходу на етап 1: репетиція, перевірка, відкат ([docs/uk/operations.md](docs/uk/operations.md)).
+- План розвитку: [docs/uk/roadmap.md](docs/uk/roadmap.md).
 - Тести в CI: `tests/tenancy.py` (схеми, міграція, сесії, супервізор), `tests/collector.py`, `tests/mcp_tools.py`,
   `tests/gateway.sh`, `tests/deploy_failure.sh` (збої `deploy.sh`); вручну - `tests/rehearse_migration.py` (репетиція на
   згенерованому обсязі).

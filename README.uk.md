@@ -73,7 +73,7 @@ MCP-клієнтам) твій власний Telegram: агент шукає й
 
 Поки це сервер одного власника. Акаунтів Telegram у нього може бути кілька: вони підключаються з панелі (QR або
 номер), агент читає їх усі. На шляху до кількох користувачів зроблено етапи 1 і 2 з 5, з того, що вміє
-агент, - усі заплановані етапи; що далі - [docs/roadmap.md](docs/roadmap.md).
+агент, - усі заплановані етапи; що далі - [docs/uk/roadmap.md](docs/uk/roadmap.md).
 
 ## Що вміє агент
 
@@ -145,7 +145,7 @@ MCP-клієнтам) твій власний Telegram: агент шукає й
 </details>
 
 Голосові, відеокружечки й фото можна розпізнавати в текст (ElevenLabs, OpenAI, Groq, Claude) - тоді вони теж
-шукаються. Вимкнено, доки власник не додасть ключ у панелі. Повний опис - [docs/tools.md](docs/tools.md).
+шукаються. Вимкнено, доки власник не додасть ключ у панелі. Повний опис - [docs/uk/tools.md](docs/uk/tools.md).
 
 Інструменти, їх відповіді й повідомлення бота - українською або англійською (`AGENT_LANG`), час - у поясі `TZ_NAME`.
 Панель, дайджест і документи - лише українською.
@@ -160,7 +160,7 @@ MCP-клієнтам) твій власний Telegram: агент шукає й
 | **Темна тема** | **На телефоні** |
 | <img src="docs/images/chats-dark.png" width="100%" alt="Сторінка чатів у темній темі"> | <img src="docs/images/agent-phone.png" width="240" alt="Запити агента на телефоні"> |
 
-Що де в панелі - [docs/panel.md](docs/panel.md).
+Що де в панелі - [docs/uk/panel.md](docs/uk/panel.md).
 
 ## Запис у Telegram
 
@@ -220,7 +220,7 @@ MCP-клієнтам) твій власний Telegram: агент шукає й
 наполегливу програму.
 Такому агенту дай сервер або не пускай його в цю теку.
 
-Детально: [docs/security.md](docs/security.md).
+Детально: [docs/uk/security.md](docs/uk/security.md).
 
 ## Обмеження
 
@@ -259,7 +259,7 @@ flowchart LR
     N -->|бот| O
 ```
 
-Сервіси, мережі, ролі БД і потоки даних: [docs/architecture.md](docs/architecture.md).
+Сервіси, мережі, ролі БД і потоки даних: [docs/uk/architecture.md](docs/uk/architecture.md).
 
 ## Швидкий старт
 
@@ -277,23 +277,23 @@ docker compose up -d
 ```
 
 Далі reverse proxy на `gateway:8080`, а в Claude - конектор `https://<домен>/mcp` із заголовком
-`Authorization: Bearer <MCP_TOKEN>`. Покроково, оновлення, бекапи, моніторинг: [docs/operations.md](docs/operations.md).
+`Authorization: Bearer <MCP_TOKEN>`. Покроково, оновлення, бекапи, моніторинг: [docs/uk/operations.md](docs/uk/operations.md).
 
 ## Документація
 
-- [docs/tools.md](docs/tools.md) - інструменти агента: параметри, гортання, приклади
-- [docs/architecture.md](docs/architecture.md) - сервіси, дані, мережі, ролі
-- [docs/configuration.md](docs/configuration.md) - `.env` і налаштування в панелі
-- [docs/operations.md](docs/operations.md) - встановлення, деплой, бекапи, моніторинг, проблеми
-- [docs/panel.md](docs/panel.md) - веб-панель власника
-- [docs/recognition.md](docs/recognition.md) - розпізнавання голосових і фото: що йде назовні і скільки коштує
-- [docs/security.md](docs/security.md) - модель загроз і захист; як повідомити про вразливість - [SECURITY.md](SECURITY.md)
-- [docs/roadmap.md](docs/roadmap.md) - план розвитку: що вміє агент, кілька користувачів і акаунтів; що зроблено, що далі
+- [docs/uk/tools.md](docs/uk/tools.md) - інструменти агента: параметри, гортання, приклади
+- [docs/uk/architecture.md](docs/uk/architecture.md) - сервіси, дані, мережі, ролі
+- [docs/uk/configuration.md](docs/uk/configuration.md) - `.env` і налаштування в панелі
+- [docs/uk/operations.md](docs/uk/operations.md) - встановлення, деплой, бекапи, моніторинг, проблеми
+- [docs/uk/panel.md](docs/uk/panel.md) - веб-панель власника
+- [docs/uk/recognition.md](docs/uk/recognition.md) - розпізнавання голосових і фото: що йде назовні і скільки коштує
+- [docs/uk/security.md](docs/uk/security.md) - модель загроз і захист; як повідомити про вразливість - [SECURITY.md](SECURITY.md)
+- [docs/uk/roadmap.md](docs/uk/roadmap.md) - план розвитку: що вміє агент, кілька користувачів і акаунтів; що зроблено, що далі
 - [CHANGELOG.md](CHANGELOG.md) - що змінювалось
 
 ## Розробка
 
-Панель - окремий проєкт у `panel/` (React, shadcn/ui), як її розробляти - [docs/panel.md](docs/panel.md).
+Панель - окремий проєкт у `panel/` (React, shadcn/ui), як її розробляти - [docs/uk/panel.md](docs/uk/panel.md).
 
 Python 3.13, залежності з хешами в `requirements.lock` (`requirements.txt` - верхній рівень, як перегенерувати -
 у ньому). Тести:

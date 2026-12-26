@@ -245,4 +245,4 @@ Telegram > Пристрої.
 
 ## Як повідомити про проблему
 
-Не в публічні issue: [SECURITY.md](../SECURITY.md).
+Не в публічні issue: [SECURITY.md](../../SECURITY.md).
