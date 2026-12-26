@@ -36,7 +36,7 @@ beforeEach(() => {
     sent.push(init?.body ? `${decodeURIComponent(url)} ${String(init.body)}` : decodeURIComponent(url))
     await hold
     if (refuse && url.includes(refuse)) return Response.json({ error: "не зараз" }, { status: 503 })
-    return Response.json(url.includes("/opens") ? opens : url.startsWith("/api/chats") ? { chats: others } : { ok: true, direct_off: off })
+    return Response.json(url === "/api/accounts" ? [{ id: 1, title: "Робочий" }, { id: 2, title: "Крамниця" }] : url.includes("/opens") ? opens : url.startsWith("/api/chats") ? { chats: others } : { ok: true, direct_off: off })
   })
 })
 afterEach(() => { vi.unstubAllGlobals(); vi.clearAllMocks() })
@@ -103,6 +103,20 @@ it("counts the chats of all the accounts before they are shown", async () => {
   others = [chat({}), chat({ closed: true })]
   await now([chat({})], accounts("Робочий", "Крамниця")).take({ folder: null, on: false })
   expect(now().asking?.question.text).toMatch(/^Агент бачитиме 2 чати в усіх твоїх акаунтах/)
+})
+
+it("asks for the accounts when the page did not get them: without a look into each nothing is hidden or shown", async () => {
+  const lost = { ...accounts("Робочий"), list: undefined, several: false } as AccountsState
+  opens = SOME; others = [chat({ direct: true })]
+  await now([chat({})], lost).take({ folder: null, on: true })
+  expect(sent.slice(0, 1).concat(sent.filter((s) => s.includes("{")))).toEqual(["/api/accounts"])
+  expect(now().asking).toMatchObject({ open: true, opens: { n: 4 }, question: { text: expect.stringMatching(/сховаються: 1/) as string } })
+  now().no()
+  await now([chat({})], lost).take({ folder: null, on: false })
+  expect(now().asking?.question.text).toMatch(/^Агент бачитиме 2 чати в усіх твоїх акаунтах/)
+  Object.assign(state, { values: [] }); refuse = "/api/accounts"
+  await now([chat({})], lost).take({ folder: null, on: true })
+  expect([now().asking, sent.filter((s) => s.includes("{")), said(toast.error)]).toEqual([null, [], ["Не вийшло: не зараз"]])
 })
 
 it("asks before all the chats are shown, and says how many there are", async () => {

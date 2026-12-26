@@ -13,7 +13,7 @@ interface Asking { step: Step; question: Question; opens?: OpensList; open: bool
 
 /** Changes the mode and the chosen folders. What the agent is about to see is shown to the owner first, with the chats that are there
  *  because of the agent itself. */
-export function useSight({ current: account, list, several }: AccountsState, chats: Chat[], onAsk: () => void) {
+export function useSight({ current: account, list }: AccountsState, chats: Chat[], onAsk: () => void) {
   const client = useQueryClient(), shown = useShown()
   /** being done now: the page shows it at once and takes nothing else meanwhile */
   const [doing, setDoing] = useState<Step | null>(null)
@@ -37,11 +37,11 @@ export function useSight({ current: account, list, several }: AccountsState, cha
       const opens = on && await api.opens(account!, folder)
       return opens && opens.n ? { question: folderQuestion(folder, opens), opens } : null
     }
-    // the mode is of all the accounts, and what is chosen in each its own
-    const every = <T>(ask: (id: string) => Promise<T>) => Promise.all((list ?? []).map((a) => ask(String(a.id))))
+    // the mode is of all the accounts, and what is chosen in each its own. Their list may have failed to load, and the page works without it
+    const accounts = list ?? await api.accounts(), every = <T>(ask: (id: string) => Promise<T>) => Promise.all(accounts.map((a) => ask(String(a.id))))
     const all = (await every(async (id) => (id === account ? chats : (await api.chats(id)).chats))).flat()
-    if (!on) return { question: allQuestion(all.filter((c) => !c.closed && !c.gone).length, several) }
-    const opens = together((await every((id) => api.opens(id))).map((o, i) => ({ account: list![i]!.title, opens: o }))), lost = wouldLose(all)
+    if (!on) return { question: allQuestion(all.filter((c) => !c.closed && !c.gone).length, accounts.length > 1) }
+    const opens = together((await every((id) => api.opens(id))).map((o, i) => ({ account: accounts[i]!.title, opens: o }))), lost = wouldLose(all)
     return opens.n || lost ? { question: onlyQuestion(opens, lost), opens } : null
   }
 
