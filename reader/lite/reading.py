@@ -11,6 +11,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+import asyncpg
 from telethon import errors, events, utils
 from telethon.tl.functions.messages import TranscribeAudioRequest
 from telethon.tl.functions.updates import GetStateRequest
@@ -113,9 +114,9 @@ class Reader(Collector):
         except errors.PremiumAccountRequiredError:
             raise Stop(tr("Telegram does it only with Telegram Premium", "Telegram робить це лише з Telegram Premium")) from None
         except FLOOD as e:
-            if e.seconds <= 600:
-                raise Later(e.seconds) from None
-            await set_state(self.pool, "hear:until", str(until := int(time.time()) + e.seconds))
+            until = int(time.time()) + e.seconds + 1
+            with contextlib.suppress(asyncpg.PostgresError):   # a full disk: Telegram is not asked at once again for that
+                await set_state(self.pool, "hear:until", str(until))
             raise asks_to_wait(until) from None
         except errors.BadRequestError as e:   # too long, no sound in it
             raise Bad(str(e)) from None
@@ -181,8 +182,11 @@ class Reader(Collector):
         await asyncio.to_thread(sweep, Path(cfg.media_dir), kept)
 
 
-def asks_to_wait(until: int) -> Stop:
-    """Without Premium it does a few short ones a week, and then says when the next one may be asked for."""
+def asks_to_wait(until: int) -> Later | Stop:
+    """Without Premium it does a few short ones a week, and then says when the next one may be asked for. The owner is told of
+    a long wait, a short one is just waited for."""
+    if (left := until - time.time()) <= 600:
+        return Later(left)
     when = local(datetime.fromtimestamp(until, timezone.utc))
     return Stop(tr(f"Telegram asks to wait until {when}", f"Telegram просить зачекати до {when}"))
 

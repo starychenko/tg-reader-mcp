@@ -1000,8 +1000,8 @@ async def voice_by_telegram() -> None:
     assert "recognized: delivery on friday" in await M.search_saved("friday")
     # what is no fault of the message: nothing is written about it, and it is asked for again
     await voices(pool, 4)
-    for error, wait, note in ((errors.PremiumAccountRequiredError(None), 30, "Telegram Premium"), (errors.FloodWaitError(None, 5), 5, "does not answer"),
-                              (errors.RpcCallFailError(None), 30, "does not answer"), (ConnectionError("disconnected"), 30, "does not answer")):
+    for error, wait, note in ((errors.PremiumAccountRequiredError(None), 30, "Telegram Premium"), (errors.RpcCallFailError(None), 30, "does not answer"),
+                              (ConnectionError("disconnected"), 30, "does not answer")):
         tg.fail, q = lambda name, _: error if name == collect.HEAR else None, queue(col)   # noqa: B023 - used at once
         assert await step(q) == wait and note in q.note, (error, q.note)
     tg.fail, q = lambda *_: None, queue(col)
@@ -1013,10 +1013,23 @@ async def voice_by_telegram() -> None:
     assert await step(queue(col)) == 3
     r = await pool.fetchrow("SELECT status, error, tries FROM recognition WHERE msg_id = 4")
     assert (r["status"], r["tries"]) == ("error", 1) and "MSG_VOICE_TOO_LONG" in r["error"], dict(r)
-    # the free ones of the week are used up: a program started again does not ask before the time either
+    # a program started again does not ask before the time either: neither after a short wait
     await voices(pool, 5)
+    tg.asked.clear()
+    tg.fail = lambda name, _: errors.FloodWaitError(None, 300) if name == collect.HEAR else None
+    for _ in range(2):
+        q = queue(col)
+        assert 290 < await step(q) <= 301 and "does not answer" in q.note and tg.asked.count(collect.HEAR) == 1, (q.note, tg.asked)
+    await pool.execute("DELETE FROM state WHERE key = 'hear:until'")
+    # nor when the free ones of the week are used up. With no room on the disk to write that down the queue remembers it
     tg.fail, q = lambda name, _: errors.FloodWaitError(None, 86400) if name == collect.HEAR else None, queue(col)
-    assert await step(q) == 30 and "wait until" in q.note, q.note
+
+    async def full(*_) -> None:
+        raise asyncpg.CannotConnectNowError("database or disk is full")
+    with patch.object(reading, "set_state", full):
+        for _ in range(2):
+            assert await step(q) == 30 and "wait until" in q.note and tg.asked.count(collect.HEAR) == 2, (q.note, tg.asked)
+    assert await step(queue(col)) == 30 and await pool.fetchval("SELECT count(*) FROM state WHERE key = 'hear:until'")
     tg = Hearing(([], "at last", []))
     col = collect_with(pool, tg)
     await col.sync_dialogs()
