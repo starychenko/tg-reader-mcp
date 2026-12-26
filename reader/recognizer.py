@@ -34,6 +34,7 @@ VOICE, PHOTO = ("voice", "round"), ("photo",)
 TEXT_MAX = 20000
 PAUSE_MIN = 30
 PAUSE_DB = 30   # seconds, for a busy database or a full disk
+EARLY_WAIT = 5   # seconds, for a database the collector is still bringing up to date
 QUIET = 250   # bytes a second: less than the quietest recording takes
 KINDS = ("voice",) if cfg.lite else ("voice", "photo")   # photos need anthropic, which the light edition does not install
 Ear = Callable[[int, int], Awaitable[str]]   # chat, message -> its words, by Telegram itself, which has the sound
@@ -395,16 +396,17 @@ class Queue:
             log.info("%s: old files asked for, %s", self.kind, done)
 
     async def run(self) -> None:
+        early = 2   # after an update the collector, started together with this service, needs a few seconds to give the rights to new tables
         while not self.stop.is_set():
             try:
-                wait = await self.step(await settings.values(self.pool))
-            # after an update: the collector, started together with this service, has not come to the rights to the new tables yet
-            except (asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError) as e:
-                log.warning("%s: the database is not ready, once more in half a minute: %s", self.kind, e)
-                wait = 30
-            except Exception:  # noqa: BLE001 - the loop never dies
-                log.exception("%s", self.kind)
-                wait = 30
+                wait, early = await self.step(await settings.values(self.pool)), 0
+            except Exception as e:  # noqa: BLE001 - the loop never dies
+                if early and isinstance(e, (asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError)):
+                    log.warning("%s: the database is not ready, once more in a few seconds: %s", self.kind, e)
+                    wait, early = EARLY_WAIT, early - 1
+                else:   # soon enough for deploy.sh, which looks for errors 20 seconds after the start
+                    log.exception("%s", self.kind)
+                    wait = 30
             try:
                 await asyncio.wait_for(self.stop.wait(), wait)
             except TimeoutError:
