@@ -4595,8 +4595,9 @@ async def write_scheduled() -> None:
     text = await w.act({**change, "text": "Добрий *вечір*", "markdown": True})
     assert (m.message, m.entities, m.date.isoformat()) == ("Добрий вечір", [T.MessageEntityItalic(7, 5)], day) and "Добрий вечір" in (await journal_of(text["change"]))["text"], m
     assert (await w.act({**change, "text": "Добрий *вечір*", "markdown": True, "at": day}))["change"] is None
-    moved = await w.act({**change, "at": hence(2880)})
-    assert m.message == "Добрий вечір" and m.entities == [T.MessageEntityItalic(7, 5)] and m.date == permits.still(hence(2880)) and hers.message == f"слово {OLENA}", m
+    later = hence(2880)   # asked for once: a second may pass before the check
+    moved = await w.act({**change, "at": later})
+    assert m.message == "Добрий вечір" and m.entities == [T.MessageEntityItalic(7, 5)] and m.date.isoformat() == later and hers.message == f"слово {OLENA}", m
     # and back, one after another
     await refused(w.act({"action": "undo", "change": text["change"]}), "ще раз")
     for r, state in ((moved, ("Добрий вечір", day)), (text, ("Добрий ранок", day))):
