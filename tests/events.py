@@ -399,6 +399,18 @@ async def failing(app: App, pool) -> None:
         await until(lambda: any("soon" in p and b'"account":1,' in b for p, _, b in SITE.got), 6)   # each account has a turn of its own
         await pool.execute("DELETE FROM core.app_events WHERE url <> $1", HOOK)
         await rounds()
+    # nor do names that nobody answers for
+    def silent(host, *args, real=socket.getaddrinfo, **kw):
+        if host != "silent.example":
+            return real(host, *args, **kw)
+        time.sleep(1)
+        raise socket.gaierror
+    with patch.object(socket, "getaddrinfo", silent):
+        waiting = [asyncio.create_task(courier.PublicOnly().resolve("silent.example", 443)) for _ in range(40)]
+        await asyncio.sleep(0.1)
+        start = time.monotonic()
+        assert await courier.PublicOnly().resolve("93.184.216.34", 443) and time.monotonic() - start < 0.5, time.monotonic() - start
+        await asyncio.gather(*waiting, return_exceptions=True)
 
 
 async def taken_back(app: App, pool) -> None:

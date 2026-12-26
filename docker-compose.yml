@@ -249,7 +249,7 @@ services:
       db: {condition: service_healthy}
       collector: {condition: service_started}   # the collector creates the role and sets its password
     mem_limit: 128m
-    pids_limit: 32
+    pids_limit: 64                      # NAMES of reader/courier.py and a few more
     networks: [internal, egress]
 
   # web panel (reader/admin.py): state of the collector and which chats are saved. No session, no bot token, no media;

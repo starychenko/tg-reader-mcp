@@ -14,6 +14,7 @@ import logging
 import secrets
 import socket
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
 import aiohttp
@@ -31,6 +32,7 @@ SECONDS = 10           # for all of it: the panel waits a little longer (admin.p
 DOCUMENT = 64 * 1024
 ECHO = 8 * 1024        # of an answer to a challenge
 AT_ONCE = 10           # events of one account posted together
+NAMES = 48             # looked up at once, each in a thread: fewer than the container may have (pids_limit)
 AGAIN = (10, 30, 120, 600)   # seconds until an event that was not taken is posted once more; after the last time it is given up
 
 
@@ -241,6 +243,9 @@ async def run_courier(every: float = 1) -> None:
     if not cfg.mcp_origin:
         log.info("MCP_ORIGIN is empty: nothing to do")
         await asyncio.Event().wait()
+    # a name whose servers are silent keeps its thread for longer than an address is waited for. By itself there would be a few more of them than
+    # processors: one app could take them all, or more than the container lets it have
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(NAMES))
     # min_size=0: the collector creates the role and sets its password, maybe later than this starts. One connection, never held while an address
     # is asked; each job goes its own way, so that a slow address does not hold up the others
     async with asyncpg.create_pool(cfg.courier_db_url, min_size=0, max_size=1) as pool:
