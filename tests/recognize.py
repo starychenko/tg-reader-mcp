@@ -565,6 +565,15 @@ async def two_accounts(pool) -> None:
     q.stop.set()
     await asyncio.wait_for(task, 5)
 
+    # right after an update there are no rights to a new table yet: deploy.sh must not take that for a failure
+    async def not_yet(c):
+        q.stop.set()   # after this step, without the pause
+        raise asyncpg.InsufficientPrivilegeError("permission denied for table closed_chats")
+    q.step = not_yet
+    q.stop.clear()
+    with unittest.TestCase().assertLogs("recognize", "WARNING") as logs:
+        await asyncio.wait_for(q.run(), 5)
+    assert [(r.levelname, r.exc_info) for r in logs.records] == [("WARNING", None)] and "closed_chats" in logs.output[0], logs.output
     # the service: queues follow the list of accounts; one account with broken grants does not stop the other
     await pool.execute("UPDATE u_1.user_settings SET value = 'true' WHERE key = 'stt_on'; "
                        "UPDATE u_1.user_settings SET value = '100' WHERE key = 'stt_month_hours'; "

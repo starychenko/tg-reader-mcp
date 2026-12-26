@@ -398,6 +398,10 @@ class Queue:
         while not self.stop.is_set():
             try:
                 wait = await self.step(await settings.values(self.pool))
+            # after an update: the collector, started together with this service, has not come to the rights to the new tables yet
+            except (asyncpg.InsufficientPrivilegeError, asyncpg.UndefinedTableError, asyncpg.UndefinedColumnError) as e:
+                log.warning("%s: the database is not ready, once more in half a minute: %s", self.kind, e)
+                wait = 30
             except Exception:  # noqa: BLE001 - the loop never dies
                 log.exception("%s", self.kind)
                 wait = 30
