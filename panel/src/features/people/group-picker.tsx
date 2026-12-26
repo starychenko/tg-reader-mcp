@@ -7,8 +7,9 @@ import { Field, FieldDescription, FieldError, FieldLabel } from "@/components/ui
 import { Input } from "@/components/ui/input"
 import type { PeopleGroup } from "@/lib/api"
 import { count } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
-import { GROUP, offerGroups, tidy } from "./groups"
+import { GROUP, NEW_NAME, offerGroups, tidy } from "./groups"
 
 /** So many stand under the field; the rest on request. */
 const MOST = 8
@@ -62,36 +63,41 @@ export function GroupPicker({ groups, chosen, typed, input, error, onChange, onT
 
   return (
     <Field data-invalid={!!error} className="gap-2">
-      <FieldLabel htmlFor="person-groups">Групи людей</FieldLabel>
+      <FieldLabel htmlFor="person-groups">{tr("Groups of people", "Групи людей")}</FieldLabel>
       {chosen.length > 0 && (
-        <div ref={picked} role="group" aria-label="Вибрані групи" className="flex flex-wrap gap-1.5">
+        <div ref={picked} role="group" aria-label={tr("Chosen groups", "Вибрані групи")} className="flex flex-wrap gap-1.5">
           {chosen.map((g) => (
-            <Button key={g} type="button" variant="outline" size="xs" aria-label={`Прибрати групу ${g}`} onClick={() => remove(g)}
+            <Button key={g} type="button" variant="outline" size="xs" aria-label={tr(`Remove the group ${g}`, `Прибрати групу ${g}`)} onClick={() => remove(g)}
               className={cn(PILL, "border-primary/50 bg-primary/6 dark:border-primary/50 dark:bg-primary/15")}>{g}<XIcon className="text-muted-foreground" /></Button>
           ))}
         </div>
       )}
       {/* in a box of its own: Field gives .sr-only its full width back, and a long text would let the window scroll sideways */}
-      <div className="contents"><span role="status" className="sr-only">{chosen.length > 0 && `Вибрано: ${chosen.join(", ")}`}</span></div>
+      <div className="contents"><span role="status" className="sr-only">{chosen.length > 0 && tr(`Chosen: ${chosen.join(", ")}`, `Вибрано: ${chosen.join(", ")}`)}</span></div>
       <Input id="person-groups" ref={input} value={typed} onChange={(e) => type(e.target.value)} onKeyDown={onKeyDown} readOnly={full} maxLength={GROUP.name} autoComplete="off"
-        placeholder={groups.length ? "Знайти або створити групу" : "Назва нової групи"} role="combobox" aria-expanded={options.length > 0} aria-controls="person-groups-list" aria-autocomplete="list"
+        placeholder={groups.length ? tr("Find or create a group", "Знайти або створити групу") : NEW_NAME}
+        role="combobox" aria-expanded={options.length > 0} aria-controls="person-groups-list" aria-autocomplete="list"
         aria-activedescendant={options[active] ? optionId(active) : undefined} aria-invalid={!!error} aria-describedby={error ? "person-groups-error" : undefined} />
       {error && <FieldError id="person-groups-error">{error}</FieldError>}
-      {full && <FieldDescription>Це вже {GROUP.perPerson} груп, більше не можна. Щоб додати іншу, прибери одну з вибраних.</FieldDescription>}
-      {offer.chosen && <FieldDescription className="wrap-anywhere">Групу "{offer.chosen}" вже вибрано.</FieldDescription>}
+      {full && <FieldDescription>{tr(`A person can be in ${GROUP.perPerson} groups at most. To add another one, remove one of those chosen.`,
+        `Це вже ${GROUP.perPerson} груп, більше не можна. Щоб додати іншу, прибери одну з вибраних.`)}</FieldDescription>}
+      {offer.chosen && (
+        <FieldDescription className="wrap-anywhere">{tr(`The group "${offer.chosen}" is already chosen.`, `Групу "${offer.chosen}" вже вибрано.`)}</FieldDescription>
+      )}
       {options.length > 0 && (
         // not from the field: on a phone the keyboard would close and the list would jump away from under the finger
-        <div id="person-groups-list" role="listbox" aria-label="Групи, які можна вибрати" className="flex flex-wrap gap-1.5" onMouseDown={(e) => e.preventDefault()}>
+        <div id="person-groups-list" role="listbox" aria-label={tr("Groups to choose from", "Групи, які можна вибрати")} className="flex flex-wrap gap-1.5"
+          onMouseDown={(e) => e.preventDefault()}>
           {options.map((name, i) => (
             <Button key={name} id={optionId(i)} type="button" role="option" tabIndex={-1} aria-selected={i === active} variant="outline" size="xs"
               className={cn(PILL, "aria-selected:border-ring aria-selected:bg-accent aria-selected:ring-2 aria-selected:ring-ring/50", name === offer.create && "border-dashed")}
-              onClick={() => choose(name)}>{name === offer.create ? <><PlusIcon />Створити групу "{name}"</> : name}</Button>
+              onClick={() => choose(name)}>{name === offer.create ? <><PlusIcon />{tr(`Create the group "${name}"`, `Створити групу "${name}"`)}</> : name}</Button>
           ))}
         </div>
       )}
       {offer.found.length > found.length && (
         <Button type="button" variant="ghost" size="xs" className="font-normal text-muted-foreground touch:h-10" onClick={() => { setAll(true); toInput() }}>
-          Показати ще ({count(offer.found.length - found.length)})
+          {tr("Show more", "Показати ще")} ({count(offer.found.length - found.length)})
         </Button>
       )}
     </Field>

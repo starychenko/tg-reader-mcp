@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { count } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { cn } from "@/lib/utils"
 import { keyOf } from "./people"
 import { EditButton, GroupBadges, PersonAvatar, PersonFlags, type PersonItemProps } from "./person-parts"
@@ -38,11 +39,11 @@ export function PeopleTable({ items }: { items: PersonItemProps[] }) {
       <Table className="table-fixed">
         <TableHeader className="bg-muted/50">
           <TableRow className="hover:bg-transparent">
-            <TableHead className={cn(HEAD, "pl-4")}>Людина</TableHead>
-            <TableHead className={cn(HEAD, "w-[18%]")}>Роль</TableHead>
-            <TableHead className={cn(HEAD, "w-[22%]")}>Групи людей</TableHead>
-            <TableHead className={cn(HEAD, "w-27 text-right leading-tight whitespace-normal")}>Повідомлень за місяць</TableHead>
-            <TableHead className="w-32 pr-3"><span className="sr-only">Дії</span></TableHead>
+            <TableHead className={cn(HEAD, "pl-4")}>{tr("Person", "Людина")}</TableHead>
+            <TableHead className={cn(HEAD, "w-[18%]")}>{tr("Role", "Роль")}</TableHead>
+            <TableHead className={cn(HEAD, "w-[22%]")}>{tr("Groups of people", "Групи людей")}</TableHead>
+            <TableHead className={cn(HEAD, "w-27 text-right leading-tight whitespace-normal")}>{tr("Messages a month", "Повідомлень за місяць")}</TableHead>
+            <TableHead className="w-32 pr-3"><span className="sr-only">{tr("Actions", "Дії")}</span></TableHead>
           </TableRow>
         </TableHeader>
         <TableBody data-rows>{items.map((item) => <PersonRow key={keyOf(item.person)} {...item} />)}</TableBody>

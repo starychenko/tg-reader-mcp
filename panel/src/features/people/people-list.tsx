@@ -1,5 +1,6 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import { messages } from "@/lib/format"
+import { tr } from "@/lib/lang"
 import { keyOf } from "./people"
 import { EditButton, GroupBadges, PersonAvatar, PersonFlags, type PersonItemProps } from "./person-parts"
 
@@ -13,7 +14,7 @@ function PersonCard(props: PersonItemProps) {
         {p.role && <div className="text-sm break-words text-foreground/80">{p.role}</div>}
         <div className="mt-0.5 flex flex-wrap gap-x-3">
           {p.username && <span>@{p.username}</span>}
-          {p.n > 0 && <span className="whitespace-nowrap tabular-nums">{messages(p.n)} за місяць</span>}
+          {p.n > 0 && <span className="whitespace-nowrap tabular-nums">{tr(`${messages(p.n)} a month`, `${messages(p.n)} за місяць`)}</span>}
         </div>
         {p.note && <div className="mt-0.5 break-words">{p.note}</div>}
         <div className="mt-1.5 flex flex-wrap gap-1.5 empty:hidden"><GroupBadges groups={p.groups} /><PersonFlags person={p} /></div>

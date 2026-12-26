@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { api, errorText, type PeopleGroup, type Person } from "@/lib/api"
 import { failed } from "@/lib/failed"
 import { inRow } from "@/lib/keep-focus"
+import { tr } from "@/lib/lang"
 import { useReturnFocus } from "@/lib/return-focus"
 import { GroupForm } from "./group-form"
 import { GroupRow, type RowEdit } from "./group-row"
@@ -45,26 +46,30 @@ export function GroupsDialog({ account, people, groups, open, onClose, onCloseAu
     try {
       await ask()
       toast.success(done)
-    } catch (e) { failed(`Не вийшло: ${errorText(e)}`) }
+    } catch (e) { failed(tr(`It did not work: ${errorText(e)}`, `Не вийшло: ${errorText(e)}`)) }
     await client.invalidateQueries({ queryKey: ["people"] })
     setBusy(null)
   }
   const ask = (question: Question, yes: () => void) => { focus.remember(); setAsking({ question, yes, open: true }) }
   const merge = (g: PeopleGroup, into: PeopleGroup) => ask(mergeQuestion(g, into, people),
-    () => void change(g, () => api.mergeGroup(account, g.id, into.id), `"${g.name}" обʼєднано з "${into.name}"`))
-  const remove = (g: PeopleGroup) => ask(deleteQuestion(g), () => void change(g, () => api.deleteGroup(account, g.id), `Групу "${g.name}" видалено`))
+    () => void change(g, () => api.mergeGroup(account, g.id, into.id), tr(`"${g.name}" merged into "${into.name}"`, `"${g.name}" обʼєднано з "${into.name}"`)))
+  const remove = (g: PeopleGroup) => ask(deleteQuestion(g),
+    () => void change(g, () => api.deleteGroup(account, g.id), tr(`Group "${g.name}" deleted`, `Групу "${g.name}" видалено`)))
 
   return (
     <Dialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
       <DialogContent className={`flex max-h-[92dvh] flex-col sm:max-w-md ${SHEET}`} onCloseAutoFocus={onCloseAutoFocus} onInteractOutside={(e) => e.preventDefault()}
         onOpenAutoFocus={(e) => { e.preventDefault(); title.current?.focus() }} onEscapeKeyDown={(e) => { if (editing) { e.preventDefault(); setEditing(null) } }}>
         <DialogHeader className="text-left">
-          <DialogTitle ref={title} tabIndex={-1} className="outline-none">Групи людей</DialogTitle>
-          <DialogDescription>За ними агент знає, хто до чого належить. Це не чати Telegram.</DialogDescription>
+          <DialogTitle ref={title} tabIndex={-1} className="outline-none">{tr("Groups of people", "Групи людей")}</DialogTitle>
+          <DialogDescription>{tr("They tell the agent who belongs where. They are not Telegram chats.",
+            "За ними агент знає, хто до чого належить. Це не чати Telegram.")}</DialogDescription>
         </DialogHeader>
         <div ref={list} className="contents">
           <GroupForm account={account} groups={groups} open={open} />
-          {!groups.length ? <Nothing icon={TagsIcon} title="Груп людей ще немає" text="Збери людей за командою, темою чи проєктом, і агента можна буде питати про всіх разом." /> : (
+          {!groups.length ? <Nothing icon={TagsIcon} title={tr("There are no groups of people yet", "Груп людей ще немає")}
+            text={tr("Put people together by team, topic or project, and you can ask the agent about all of them at once.",
+              "Збери людей за командою, темою чи проєктом, і агента можна буде питати про всіх разом.")} /> : (
             <ul data-rows className="-mx-6 -mb-6 min-h-0 divide-y overflow-y-auto border-t px-6 pb-3">
               {groups.map((g, row) => (
                 <GroupRow key={g.id} {...{ account, groups, open }} group={g} how={editing?.id === g.id ? editing.how : null} busy={busy === g.id}

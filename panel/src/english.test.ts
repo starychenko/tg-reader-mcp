@@ -9,6 +9,7 @@ import { LoadError } from "./components/load-error"
 import { LongText } from "./components/long-text"
 import { RefreshButton } from "./components/refresh-button"
 import { SearchInput } from "./components/search-input"
+import { deleteQuestion, mergeQuestion } from "./features/people/groups"
 import { usageLines } from "./features/settings/draft"
 import { withLevel } from "./features/settings/level"
 import { PAGES, titleOf, type Page } from "./features/shell/use-page"
@@ -158,6 +159,17 @@ it("writes numbers and dates as the English do, the month as a word", () => {
 
 it.skipIf(LEFT.has("settings"))("counts what was spent with a point", () => {
   expect(usageLines("voice", SETTINGS.used.voice!).join()).toMatch(/1\.25.*0\.50/)
+})
+
+it("asks in whole sentences before groups of people are merged or deleted", () => {
+  const stock = { id: 1, name: "Stock", count: 3 }, shops = { id: 2, name: "Shops", count: 0 }
+  const text = (...groups: string[][]) => mergeQuestion(stock, shops, groups.map((g, i) => ({ ...PERSON, id: i + 1, groups: g }))).text
+  expect(text(["Stock"], ["Stock", "Shops"])).toBe('1 person will move from the group "Stock" to the group "Shops", 1 more is there already. The group "Stock" will be gone.')
+  expect(text(["Stock"], ["Stock"])).toBe('2 people will move from the group "Stock" to the group "Shops". The group "Stock" will be gone.')
+  expect(text(["Stock", "Shops"])).toBe('Everybody in the group "Stock" is in the group "Shops" already. The group "Stock" will be gone.')
+  expect(text(["Shops"])).toBe('There is nobody in the group "Stock". The group will be gone.')
+  expect([stock, shops].map((g) => deleteQuestion(g).text)).toEqual([
+    'The group "Stock" will be gone. Its people (3) stay in the directory.', 'The group "Shops" will be gone. There is nobody in it.'])
 })
 
 it("tells what did not work", async () => {
