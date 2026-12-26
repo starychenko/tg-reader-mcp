@@ -1646,9 +1646,9 @@ async def closed_chats(pool) -> None:
     await pool.execute("INSERT INTO acc_1.chat_rules (chat_id, mode) VALUES (93372553, 'include')")
     await pool.execute("INSERT INTO decisions (decided_on, topic, text, chat_id, msg_id, account_id) VALUES (now(), 'коди', 'рішення BotFather', 93372553, 1, 1)")
     await message(pool, closed, 2, media="файл: б.csv", media_kind="doc", media_status="stored", media_path="y", media_name="б.csv")
-    assert "Ще не розібрано файлів: 1" in await M.search_files("кодсейфа", account=1)
+    assert "не розібрано файлів: 1" in await M.search_files("кодсейфа", account=1)
     await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", closed)
-    assert "Ще не розібрано" not in await M.search_files("кодсейфа", account=1)
+    assert "не розібрано" not in await M.search_files("кодсейфа", account=1)
     everywhere |= {v + " bot": (lambda v=v: M.sql(f"SELECT * FROM {v} x WHERE x::text ~ 'BotFather|93372553|Склад'")) for v in
                    ("v_messages", "v_chats", "v_dialogs", "v_decisions")}
     for name, call in everywhere.items():
@@ -1823,7 +1823,7 @@ async def chosen_chats(pool) -> None:
         assert r["chat_rules"].count("Чатів зберігається зараз: 1\n") == accounts and r["chat_rules"].count("лише чати, які вибрав") == accounts, r["chat_rules"]
         assert "рішення без чату" in r["decisions"] and "чекають власника: 1 " in r["status"], r
         assert "Немає місця" in r["status"] and "не всі чати в порядку" in r["status"], r["status"]
-        assert r["search_files"].count("Ще не розібрано файлів: 1") == accounts, r["search_files"]
+        assert r["search_files"].count("не розібрано файлів: 1") == accounts, r["search_files"]
 
     await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
     await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES ($1)", store)

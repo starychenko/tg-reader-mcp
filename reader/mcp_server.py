@@ -2201,12 +2201,12 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
     pending = await pool.fetchval(
         "SELECT count(*) FROM messages m JOIN open_chats c ON c.id = m.chat_id LEFT JOIN doc_files f "
         "ON f.chat_id = m.chat_id AND f.msg_id = m.msg_id WHERE NOT m.deleted "
-        "AND m.media_status = 'stored' AND m.media_kind = 'doc' AND f.chat_id IS NULL "
+        "AND m.media_status IN ('stored', 'pending') AND m.media_kind = 'doc' AND f.chat_id IS NULL "
         "AND lower(coalesce(m.media_name, '')) ~ $1 AND ($2::bigint IS NULL OR m.chat_id = $2)",
         DOC_EXT_RE, one[0] if one else None)
     if pending:
-        note += tr(f"Files not parsed yet: {pending} (it goes on in the background; what is in them is not searched so far).\n",
-                   f"Ще не розібрано файлів: {pending} (розбираються у фоні; їх уміст поки не шукається).\n")
+        note += tr(f"Files not downloaded or parsed yet: {pending} (it goes on in the background; what is in them is not searched so far).\n",
+                   f"Ще не завантажено або не розібрано файлів: {pending} (це триває у фоні; їх уміст поки не шукається).\n")
     if not query.strip():
         if older_than:
             c_id, m_id = parse_cursor(older_than)
