@@ -7,7 +7,7 @@ import { api, errorText, type Chat, type SightChanged } from "@/lib/api"
 import { failed } from "@/lib/failed"
 import { plural } from "@/lib/format"
 import { tr } from "@/lib/lang"
-import { changeSight, sightChanged } from "./change-sight"
+import { changeSight, lasting, sightChanged, takenBack } from "./change-sight"
 import { sightOf, takeQuestion } from "./describe"
 
 interface Changed { changed: string[]; complete: boolean }
@@ -26,6 +26,8 @@ export interface ChatActions {
   showMany: (chats: Chat[], on: boolean, ask: Ask) => Promise<Changed>
   /** lets the agent write to the chat, or takes that back; `noSend`: see useNoSend() */
   allow: (chat: Chat, noSend: boolean, ask: Ask) => Promise<void>
+  /** lets a new message in the chat wake connected apps, or takes that back */
+  wake: (chat: Chat) => Promise<void>
   purge: (chat: Chat) => Promise<void>
 }
 
@@ -61,15 +63,15 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
   return {
     busy,
     async save(chat) {
-      const save = !chat.saved
+      const save = !chat.saved, lost = takenBack(0, Number(chat.wakes))
       mark([chat], save)
       try {
         await api.saveChat(account!, chat, save)
         if (save) toast.success(`"${chat.title}": ${noLogin ? tr("will be saved once you sign in", "почне зберігатись після входу")
           : tr("turning on, the history will load by itself", "вмикаю, історія завантажиться сама")}`)
-        else toast.success(tr(`"${chat.title}": new messages are no longer saved`, `"${chat.title}": нове більше не зберігається`)
+        else toast.success(tr(`"${chat.title}": new messages are no longer saved`, `"${chat.title}": нове більше не зберігається`) + lost
           + (chat.n > 0 ? tr(". What is already saved stays, you can delete it in the menu next to the chat",
-            ". Уже збережене лишається, видалити можна в меню біля чату") : ""), { duration: 8_000 })
+            ". Уже збережене лишається, видалити можна в меню біля чату") : ""), lasting(lost))
       } catch (e) { notDone(e) }
       await reload()
       unmark([chat])
@@ -80,10 +82,11 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
       const list = open.filter((c) => c.saved !== save)
       mark(list, save)
       const { changed, n, reason } = await each(list, (c) => api.saveChat(account!, c, save))
-      if (reason) partly(n, list.length, reason, passed)
+      const lost = takenBack(0, save ? 0 : list.filter((c) => c.wakes && changed.includes(c.id)).length)
+      if (reason) partly(n, list.length, reason, lost + passed)
       else if (list.length) toast.success((!save ? tr(`Turning off ${n} ${plural(n, "chat", "chats")}`, `Вимикаю чатів: ${n}`)
         : noLogin ? tr(`${n} ${plural(n, "chat", "chats")} will be saved once you sign in`, `Після входу ввімкну чатів: ${n}`)
-          : tr(`Turning on ${n} ${plural(n, "chat", "chats")}`, `Вмикаю чатів: ${n}`)) + passed)
+          : tr(`Turning on ${n} ${plural(n, "chat", "chats")}`, `Вмикаю чатів: ${n}`)) + lost + passed, lost ? lasting(lost) : undefined)
       else if (closed && !open.length) toast.info(tr("The selected chats are closed to the agent, open them first", "Вибрані чати закрито для агента, спершу відкрий їх"))
       else toast.info(closed ? tr("The rest are saved already", "Решта вже зберігається") + passed : tr("Nothing to change in the selected chats", "Вибрані чати вже в цьому стані"))
       await reload()
@@ -145,6 +148,15 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
           : noSend ? tr("permission saved. It takes effect once you allow messages in the settings", "дозвіл збережено. Запрацює, коли дозволиш повідомлення в налаштуваннях")
             : tr("the agent will write here at once when you ask", "агент писатиме сюди одразу, коли попросиш")
         sightChanged(`"${chat.title}": ${now}`, done)
+      } catch (e) { notDone(e) }
+      await reload()
+    },
+    async wake(chat) {
+      try {
+        await api.letWake(account!, chat, !chat.wakes)
+        toast.success(`"${chat.title}": ${chat.wakes ? tr("messages here wake no app any more", "повідомлення звідси більше не будять застосунків")
+          : tr("a new message here now wakes the apps that have asked for it. You can see which on the Agent page",
+            'нове повідомлення тут тепер будить застосунки, які про це попросили. Які саме, видно на сторінці "Агент"')}`, lasting(false))
       } catch (e) { notDone(e) }
       await reload()
     },

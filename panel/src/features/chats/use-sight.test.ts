@@ -129,6 +129,9 @@ it("asks before the mode is turned on when something is chosen in any account, o
   opens = NONE; others = [chat({ direct: true })]
   await now([chat({ direct: true })], accounts("Робочий", "Крамниця")).take({ folder: null, on: true })
   expect(asked()[1]!.text).toMatch(/сховаються: 2/)
+  others = [chat({ wakes: true })]   // nor may a chat stop waking apps without a word
+  await now([], accounts("Робочий", "Крамниця")).take({ folder: null, on: true })
+  expect(asked()[2]!.text).toMatch(/Будити застосунки дозволено чатам, які сховаються: 1/)
   expect(done()).toEqual([])
 })
 

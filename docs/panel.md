@@ -17,7 +17,7 @@ wants to send only by the number of the request, and only while the request is w
   the free disk space, how long things are kept and any problems (folders that do not exist, chats with a rule that the account no longer has). If the
   account has been signed out of Telegram, there is also a warning with the button "Sign in again".
 - **Chats.** All the chats of the account on the tabs "Saved", "Work" (chats of the work folders), "Private" (those outside them), "Not saved",
-  "Closed", "Writes at once", "Suggestions"; while the agent sees only chosen chats, there is also "Agent sees". For each chat: how many messages, the size of its
+  "Closed", "Writes at once", "Suggestions"; while the agent sees only chosen chats, there is also "Agent sees", and with `MCP_ORIGIN` set, "Wake apps". For each chat: how many messages, the size of its
   files, since when it has been saved. The first 100 chats are shown, the rest come with "Show more"; the search looks through all of them. The switch that saves a chat works for one
   chat or for several you have ticked. "Suggestions" are private chats with people you talk to regularly (the rule "Regular contact from N days
   a month") that are not saved, and the reverse: chats added by this rule earlier where you no longer talk regularly.
@@ -53,6 +53,11 @@ wants to send only by the number of the request, and only while the request is w
 - **What the agent has scheduled.** When you close or hide a chat or a folder, turn on "Only chosen", take away the permission to write at once or turn messages off in
   the settings, and the agent has [scheduled](tools.md#scheduled-messages) messages there that are still to be sent, the panel says how many. "Cancel the
   scheduled messages" is ticked from the start; untick it if they should go. For several ticked chats the panel asks once, and nothing is changed until you answer.
+- **Allow waking apps** is in the menu next to a chat and asks for confirmation: a new message there starts the agent by itself, in a connected app that has asked
+  for it. How it works is in [operations.md](operations.md#a-new-message-wakes-an-app), what you risk in [security.md](security.md#a-new-message-wakes-an-app).
+  Such chats have the mark "wakes apps" and a tab of their own. The chat has to be saved and seen by the agent, otherwise the item is grey and says what is missing; Saved
+  Messages, closed chats and those that are no longer in Telegram do not have it. If you hide the chat, close it or stop saving it, even by an undo in the journal, this
+  permission is taken away too: the panel says in how many chats, and you have to give it again. Without `MCP_ORIGIN` there is no item, no mark and no tab.
 - **Agent.** What the agent asks you to allow and what has been changed, from all the accounts together. The menu shows how many requests are waiting.
   - *A request* shows in words, and with the whole text, what will be done: send a message (now or at a set time), edit or delete one, cancel a
     scheduled one, react, forward, change the settings, delete what is saved. If two chats have the same name, it says which one it is. "Confirm" does
@@ -62,7 +67,8 @@ wants to send only by the number of the request, and only while the request is w
   - *Answered requests* of the last 30 days: done, failed (with the reason), declined, expired. If it says that it is not known whether it was done, the connection was lost in the middle:
     look in the chat itself.
   - *Connected apps*: which have [connected by OAuth](operations.md#connect-chatgpt-or-claude-by-oauth), when, and when each was last used, with the button "Revoke".
-    That does not cancel what an app has scheduled: do that in the journal below. If there is none, you see the address to give to an app. Without `MCP_ORIGIN` this section is not there.
+    Under an app is what wakes it: the chats it has asked for, or all the allowed ones; until when the subscription lasts (the app renews it by itself), the site the events go
+    to if it is not its own, and the last error. "Revoke" does not cancel what an app has scheduled: do that in the journal below. If there is none, you see the address to give to an app. Without `MCP_ORIGIN` this section is not there.
   - *Journal of changes*: the last 200, the agent's and yours, with the button "Undo". It puts back what was there if it has not been changed since. What was done in Telegram
     is put back by the collector in a few seconds, and the entry shows how that goes. If undoing would delete what is saved, open a chat to agents, cost
     money or weaken the alerts, the panel asks once more.

@@ -97,7 +97,7 @@ leave `MCP_TOKEN` on the second one. An app that has not called for 60 days has 
 A connected app can learn by itself that something has been written in a chat: ChatGPT, for example, subscribes to events of an MCP server. This follows the
 page of OpenAI and the extension MCP Events (SEP-3415, still Beta); where they differ, OpenAI's page wins. It has not been checked with the real ChatGPT yet.
 
-1. In the panel, in the menu of a chat, allow it to wake apps. The chat has to be saved, open and seen by agents. Until at least one is chosen, an app sees no
+1. In the panel, in the menu of a chat, choose "Allow waking apps". The chat has to be saved, open and seen by agents. Until at least one is chosen, an app sees no
    events. An app connected earlier may remember that there are none: after the first chosen chat, refresh the list of the server's tools in it.
 2. In the app, ask it to watch for new messages. It subscribes by itself and renews the subscription every day.
 3. In the panel, Agent > "Connected apps", see what it is subscribed to and whether there were errors.

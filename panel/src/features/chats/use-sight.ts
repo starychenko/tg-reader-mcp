@@ -26,8 +26,9 @@ export function useSight({ current: account, list }: AccountsState, chats: Chat[
     const accounts = list ?? await api.accounts(), every = <T>(get: (id: string) => Promise<T>) => Promise.all(accounts.map((a) => get(String(a.id))))
     const all = (await every(async (id) => (id === account ? chats : (await api.chats(id)).chats))).flat()
     if (!on) return allQuestion(all.filter((c) => !c.closed && !c.gone).length, accounts.length > 1)
-    const opens = together((await every((id) => api.opens(id))).map((o, i) => ({ account: accounts[i]!.title, opens: o }))), lost = wouldLose(all)
-    return opens.n || lost || opens.scheduled ? { ...onlyQuestion(opens, lost), more: names(opens) } : null
+    const opens = together((await every((id) => api.opens(id))).map((o, i) => ({ account: accounts[i]!.title, opens: o })))
+    const direct = wouldLose(all, "direct"), wakes = wouldLose(all, "wakes")
+    return opens.n || direct || wakes || opens.scheduled ? { ...onlyQuestion(opens, direct, wakes), more: names(opens) } : null
   }
 
   async function take(step: Step) {

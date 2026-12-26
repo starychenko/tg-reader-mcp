@@ -3,7 +3,7 @@ import type { Chat } from "@/lib/api"
 import { locale, tr } from "@/lib/lang"
 import { canAllow } from "./describe"
 
-export type ViewId = "saved" | "sees" | "work" | "personal" | "off" | "closed" | "direct" | "hint"
+export type ViewId = "saved" | "sees" | "work" | "personal" | "off" | "closed" | "direct" | "wakes" | "hint"
 export type SortKey = "title" | "n" | "files" | "since" | "days" | "last" | "saved"
 export interface Sort { key: SortKey; down: boolean }
 
@@ -49,14 +49,20 @@ const VIEWS: { id: ViewId; name: string; test: (c: Chat) => boolean; about: (way
         "Сюди агент пише одразу, коли ти попросиш. В інших чатах, які він бачить, кожне повідомлення підтверджуєш ти."),
   },
   {
+    id: "wakes", name: tr("Wake apps", "Будять застосунки"), test: (c) => c.wakes && canAllow(c),
+    about: () => tr("A new message here wakes the connected apps that have asked for it. You can see which on the Agent page.",
+      'Нове повідомлення тут будить підключені застосунки, які про це попросили. Які саме, видно на сторінці "Агент".'),
+  },
+  {
     id: "hint", name: tr("Suggestions", "Підказки"), test: (c) => c.hint != null,
     about: ({ regularDays: days }) => tr(`By your rule, a private chat is worth saving if you talk ${days}+ days a month. You decide, nothing is turned on by itself.`,
       `За твоїм правилом: особистий чат варто зберігати, якщо ви спілкуєтесь ${days}+ днів на місяць. Вирішуєш ти, само нічого не вмикається.`),
   },
 ]
 
-/** While the agent sees all the chats but the closed ones, there is nothing to look at in a view of what it sees. */
-export const viewsOf = (only: boolean) => VIEWS.filter((v) => only || v.id !== "sees")
+/** While the agent sees all the chats but the closed ones, there is nothing to look at in a view of what it sees; nor in one of those that
+ *  wake apps, when none can be connected: see ChatList. */
+export const viewsOf = (only: boolean, wakeOn: boolean) => VIEWS.filter((v) => (only || v.id !== "sees") && (wakeOn || v.id !== "wakes"))
 export const viewOf = (id: ViewId) => VIEWS.find((v) => v.id === id)!
 
 export const COLUMNS: { key: SortKey; name: string }[] = [

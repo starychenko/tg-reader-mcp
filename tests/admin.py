@@ -603,7 +603,7 @@ async def agent_page(c, pool) -> None:
         r = await post(f"/api/journal/{n}/undo", body)
         assert r.status_code == status, (part, r.text)
         return r.json()
-    assert await undo('"Рідко"') == {"ok": True}
+    assert await undo('"Рідко"') == {"ok": True, "direct_off": 0, "wake_off": 0}
     assert await pool.fetchval("SELECT count(*) FROM chat_rules WHERE chat_id = $1", RARE) == 0
     assert "вже" in (await undo('"Рідко"', 409))["error"]
     await undo('"Друг"')
@@ -813,7 +813,7 @@ async def sight_page(c, pool) -> None:
     r = await post(f"/api/chats/{left}/direct", {"on": True})
     assert r.status_code == 409 and "не бачать" in r.json()["error"] and not await said()
     assert (await post(f"/api/chats/{home}/direct", {"on": True})).status_code == 200 and (await page())[1][home]["direct"]
-    assert (await post("/api/sight/chats", {"ids": [str(home)], "on": False})).json() == {"ok": True, "direct_off": 1, "cancelled": 0} and not (await page())[1][home]["direct"]
+    assert (await post("/api/sight/chats", {"ids": [str(home)], "on": False})).json() == {"ok": True, "direct_off": 1, "wake_off": 0, "cancelled": 0} and not (await page())[1][home]["direct"]
     assert (await said())[1] == 'чат "Мама": прибрано з вибраних для агентів' and await seen() == {group, both}
 
     # closed is above it: it is not among what the folder shows, and is not chosen before it is opened
@@ -866,7 +866,7 @@ async def hidden_and_shown(c, pool) -> None:
 
     async def post(path: str, off: int | None = None, **body) -> None:
         r = await c.post("/api/" + path, json=body, headers={**ME, "Origin": ORIGIN})
-        assert r.status_code == 200 and (off is None or r.json() == {"ok": True, "direct_off": off, "cancelled": 0}), (path, body, r.text)
+        assert r.status_code == 200 and (off is None or r.json() == {"ok": True, "direct_off": off, "wake_off": 0, "cancelled": 0}), (path, body, r.text)
 
     async def direct(acc: int = 1) -> set[int]:
         """Where agents write at once now; nothing is left in the table but that and what is closed."""
@@ -1004,25 +1004,26 @@ async def left_to_be_sent(c, pool) -> None:
     # many chats hidden at once: asked of all of them together, and before that none is hidden
     await pool.execute("DELETE FROM chosen_chats; DELETE FROM chosen_folders; DELETE FROM direct_chats; INSERT INTO chosen_only (one) VALUES (true) ON CONFLICT DO NOTHING")
     many = {"ids": [str(both), str(home), str(group)], "on": True}
-    assert (await post("/api/sight/chats", many)).json() == {"ok": True, "direct_off": 0, "cancelled": 0}
+    assert (await post("/api/sight/chats", many)).json() == {"ok": True, "direct_off": 0, "wake_off": 0, "cancelled": 0}
     await permits.allow(pool, both, "Іван", True)
     await permits.allow(pool, home, "Мама", True)
     before, told = await state(), await pool.fetchval("SELECT max(id) FROM audit")
     r = await post("/api/sight/chats", {**many, "on": False})
     assert (r.status_code, r.json()["scheduled"]) == (409, 3) and await state() == before and await pool.fetchval("SELECT max(id) FROM audit") == told, r.text
     r = await post("/api/sight/chats", {**many, "on": False, "cancel": True})
-    assert r.json() == {"ok": True, "direct_off": 2, "cancelled": 3} and not [x for x in await state() if x["a"] in ("chosen", "direct")], r.text
+    assert r.json() == {"ok": True, "direct_off": 2, "wake_off": 0, "cancelled": 3} and not [x for x in await state() if x["a"] in ("chosen", "direct")], r.text
     assert [x["text"].split(", ")[-1] for x in await pool.fetch("SELECT text FROM audit WHERE id > $1 ORDER BY id", told)] == [f'чат "{t}": прибрано з вибраних для агентів' for t in ("Іван", "Мама", "Відділ")]
     await pool.execute("DELETE FROM requests; DELETE FROM chosen_only")
     # an undone opening closes the chat
     for cancel, asked in ((False, 0), (True, 3)):
         assert (await post(f"/api/chats/{both}/close", {"closed": True, "cancel": False})).status_code == (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
+        await permits.allow(pool, both, "Іван", True)   # so there is something to be lost with it
         path, before = f"/api/journal/{await pool.fetchval('SELECT max(id) FROM audit')}/undo", await state()
         assert (await post(path, {"cancel": "так"})).status_code == 400
         r = await post(path, {"sure": True})
         assert (r.status_code, r.json()["scheduled"]) == (409, 3) and await state() == before, r.text
         r = await post(path, {"cancel": cancel})
-        assert r.json() == {"ok": True} and await state() != before and await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == asked, r.text
+        assert r.json() == {"ok": True, "direct_off": 1, "wake_off": 0} and await state() != before and await pool.fetchval("SELECT count(*) FROM requests WHERE kind = 'undo'") == asked, r.text
         assert (await post(f"/api/chats/{both}/close", {"closed": False})).status_code == 200
     await pool.execute("DELETE FROM requests")
     # a new way in has to be put here: into the checks above, if it takes something from agents

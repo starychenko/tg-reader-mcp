@@ -52,7 +52,8 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
   shows which site asks and what it would get; "Connected apps" on the Agent page tells when each was last used and has a button to revoke it,
   which takes effect from the next call. Keys are stored only as hashes and change at every refresh. This follows the documentation that OpenAI and
   Anthropic have published.
-- **A new message can wake a connected app** (server; MCP Events by webhook, following the draft SEP-3415). You choose the chats. The event has only
+- **A new message can wake a connected app** (server; MCP Events by webhook, following the draft SEP-3415). You choose the chats: "Allow waking apps" in the menu next to a
+  chat, and they have a mark and a tab of their own. Under each connected app you see what wakes it, until when, and the last error. The event has only
   the numbers of the account, the chat and the message, and the time: no text, title or name. Such an app writes nothing at once: each of its
   messages waits for your yes, in every chat, until a day after its last subscription.
 - **English everywhere**: the panel, the daily digest, the reasons why a sign-in or recognition stopped, and the documents (`docs/`; the Ukrainian ones
@@ -66,7 +67,10 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
   everything.
 - Search knows the word forms of English: "company" finds "companies", "paid" finds "pay". A query may have up to 30 words instead of 10.
 - `sql`: if a query names a column that does not exist, the answer lists the columns of the views it uses.
-- After you close a chat, the panel says that the permission to write there at once is gone too; opening the chat again does not bring it back.
+- When you close or hide a chat, stop saving it or undo a change in the journal, the panel says if a permission has gone with that: to write there at
+  once or to wake apps. It does not come back by itself.
+- With recognition on for all the saved chats, an agent has to ask before it adds a folder to those that are saved: the voice messages there would go
+  to the recognition service.
 - Daily backups leave out connected apps, so that restoring a copy does not bring back access you have revoked. They also leave out files that wait
   to be sent.
 
@@ -75,12 +79,16 @@ with stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude
   again and again, and the month's limit did not count it.
 - Panel: a double click in a confirmation window no longer does the action twice.
 - Panel: on a phone a notification no longer covers the confirmation window under it.
+- Panel: a long question on a low screen can be scrolled to its buttons.
 
 ### Security
 - As soon as you close a chat to the agent, recognition sends nothing more from it. Before, a voice message or a photo could still go out until the
   collector had looked at the rules.
 - The program can send Telegram 16 kinds of requests that change something instead of 13: the new ones are for files and for cancelling scheduled
   messages. Each still gets through only with a permit issued for that exact request.
+- The panel refuses the container `gateway`, which the internet talks to: taken over, it could have opened the panel in your name.
+- If you installed the server by hand and left `INTERNAL_TOKEN` or `CONNECTOR_TOKEN` as in `.env.example`, they no longer work: put in your own.
+  `deploy.sh` has always replaced them.
 - The keys of connected apps and of their webhooks are masked in answers, like other secrets.
 
 ## [1.1.0] - 2026-12-26

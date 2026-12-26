@@ -152,9 +152,11 @@ Telegram folders you have chosen. The mode is shared by all accounts (`u_<id>.ch
   add it there, or, for a folder without archived or muted chats, take it out of the archive or turn its sound on. When you choose a folder, you see which chats
   that opens, up to 20 names and the total: first those that got there through the agent (by the journal, that is, for the last 90 days);
 - taking a chat or a folder off the chosen works at once, and a change of the folder itself in Telegram within a minute;
-- by hiding a chat you also take back the permissions to write in it at once and to wake apps. You are told in how many chats the agent could write at once, but
-  not in how many it was only the waking. The exception is a chat that has left a chosen folder in Telegram by itself: while it is out, the permissions do not
-  work, and when it comes back, they work again, because only you or Telegram itself can put it back there, not the agent.
+- by hiding a chat you also take back the permissions to write in it at once and to wake apps, and you are told in how many chats. The exception is a chat that has left a chosen folder in
+  Telegram by itself: while it is out, the permissions do not work, and when it comes back, they work again, because only you or Telegram itself can put it back
+  there, not the agent. In the same way the permission to wake apps does not work, but stays, when a chat is no longer saved for a reason other than your switch: its
+  folder was taken off in the settings, it has left a saved folder, or the agent stopped saving it. If it is saved again, it has its mark in the panel and wakes apps again:
+  then "Stop waking apps" takes the permission away.
 
 This is about what agents see. Saving, recognition, urgent alerts, the digest and the bot work as they did.
 

@@ -60,6 +60,8 @@ export interface Chat {
   hint: "add" | "drop" | null
   /** the owner lets the agent write here at once; in any other chat he confirms each message. Never in a chat the agent does not see */
   direct: boolean
+  /** a new message here wakes the connected apps that have asked for it. Never in a chat that is not saved or that the agent does not see */
+  wakes: boolean
   /** the agent sees it now; the two below hold also while it sees all the chats */
   sees: boolean
   /** the owner has shown it to the agent by itself */
@@ -79,15 +81,16 @@ export interface Sight {
   /** the folders there are in Telegram now */
   all: string[]
 }
-export interface ChatList { chats: Chat[]; sight: Sight }
+/** wake_on: apps can be connected to this server, so there may be somebody to wake */
+export interface ChatList { chats: Chat[]; sight: Sight; wake_on: boolean }
 
 /** What the agent is about to see. by_agent: it is there because of something the agent has done in Telegram; all of these are named, and first.
  *  scheduled: of the mode, how many messages agents have scheduled in what it hides, still to be sent. */
 export interface Opens { n: number; by_agent: number; scheduled: number; chats: { id: string; title: string; by_agent: boolean }[] }
 
 /** The answer to what changes what the agent sees, or where it writes at once. direct_off: in how many chats it did that and may do so no more;
- *  cancelled: how many messages it has scheduled there are being cancelled. */
-export interface SightChanged { direct_off?: number; cancelled?: number }
+ *  wake_off: how many chats may wake apps no more; cancelled: how many messages it has scheduled there are being cancelled. */
+export interface SightChanged { direct_off?: number; wake_off?: number; cancelled?: number }
 
 export interface Person {
   /** the entry of the directory; null for somebody who writes in the saved chats and is not in it */
@@ -218,7 +221,20 @@ export interface AppQuestion {
   chosen: number | null
 }
 
-export interface ConnectedApp { id: number; host: string; name: string; connected_at: string; used_at: string }
+/** What wakes an app: it has asked to be told of new messages. */
+export interface AppSubscription {
+  /** of every chat that may wake apps, those allowed later too; else of one, which two accounts may have */
+  all: boolean
+  /** those that wake it now; the account when there are several */
+  chats: { title: string; account: string | null }[]
+  /** another site than its own, if it is told there */
+  host: string | null
+  until: string
+  /** why it could not be told the last time, in words */
+  error: string
+}
+
+export interface ConnectedApp { id: number; host: string; name: string; connected_at: string; used_at: string; subscriptions: AppSubscription[] }
 
 /** on: the server has an address for apps, `url` */
 export interface Apps { on: boolean; url: string; apps: ConnectedApp[] }
@@ -307,6 +323,7 @@ export const api = {
   showFolder: (account: string, name: string, on: boolean, cancel?: boolean) => request<SightChanged>("/api/sight/folder", { name, on, cancel }, account),
   showOnlyChosen: (account: string, only: boolean, cancel?: boolean) => request<SightChanged>("/api/sight", { only, cancel }, account),
   allowWriting: (account: string, chat: Chat, on: boolean, cancel?: boolean) => request<SightChanged>(`/api/chats/${chat.id}/direct`, { on, cancel }, account),
+  letWake: (account: string, chat: Chat, on: boolean) => request(`/api/chats/${chat.id}/wake`, { on }, account),
   /** what the agent would see by this folder, or by the mode being turned on */
   opens: (account: string, folder?: string) =>
     request<Opens>(`/api/sight/opens${folder == null ? "" : `?folder=${encodeURIComponent(folder)}`}`, undefined, account),
@@ -326,7 +343,7 @@ export const api = {
   fileOf: (r: AgentRequest) => `/api/requests/${r.id}/file`,
   /** without `sure` the server refuses what would delete stored data (409); pending: the collector does it in Telegram within seconds */
   undoChange: (account: string, id: number, sure: boolean, cancel?: boolean) =>
-    request<{ pending?: boolean }>(`/api/journal/${id}/undo`, { ...(sure && { sure }), cancel }, account),
+    request<{ pending?: boolean } & SightChanged>(`/api/journal/${id}/undo`, { ...(sure && { sure }), cancel }, account),
   apps: () => request<Apps>("/api/apps"),
   /** `query` is what the app has sent the browser with, as it is */
   askApp: (query: string) => request<AppQuestion>("/api/apps/ask", { query }),

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
-import { BotIcon, CircleOffIcon, EllipsisIcon, EyeIcon, EyeOffIcon, LightbulbIcon, LoaderIcon, LockIcon, LockOpenIcon, MegaphoneIcon, PenLineIcon, PenOffIcon, Trash2Icon, UserIcon, UsersIcon, type LucideIcon } from "lucide-react"
+import { AlarmClockIcon, AlarmClockOffIcon, BotIcon, CircleOffIcon, EllipsisIcon, EyeIcon, EyeOffIcon, LightbulbIcon, LoaderIcon, LockIcon, LockOpenIcon, MegaphoneIcon, PenLineIcon, PenOffIcon, Trash2Icon, UserIcon, UsersIcon, type LucideIcon } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -22,12 +22,16 @@ export interface ChatItemProps {
   noSend: boolean
   /** the agent sees only the chats the owner has shown to it */
   only: boolean
+  /** see ChatList */
+  wakeOn: boolean
   onPick: (picked: boolean) => void
   onSave: () => void
   /** shows the chat to the agent, or hides it */
   onShow: () => void
   /** lets the agent write to the chat, or takes that back */
   onWrite: () => void
+  /** lets the chat wake apps, or takes that back */
+  onWake: () => void
   onClose: () => void
   onPurge: () => void
 }
@@ -59,6 +63,9 @@ export function WriteMark({ chat, noSend }: ChatItemProps) {
     : <Badge variant="outline" className="text-muted-foreground" title={tr("Messages are turned off in the settings", "Повідомлення вимкнено в налаштуваннях")}><PenOffIcon />{mark.text}</Badge>
 }
 
+export const WakeMark = ({ chat }: ChatItemProps) => chat.wakes && canAllow(chat)
+  && <Badge variant="secondary" className="bg-primary/10 text-brand dark:bg-primary/20"><AlarmClockIcon />{tr("wakes apps", "будить застосунки")}</Badge>
+
 export const PickBox = ({ chat, picked, onPick }: ChatItemProps) =>
   <Checkbox checked={picked} onCheckedChange={(v) => onPick(v === true)} aria-label={tr(`Select the chat ${chat.title}`, `Вибрати чат ${chat.title}`)} />
 
@@ -84,8 +91,9 @@ const NotNow = ({ icon: Icon, name, why }: { icon: LucideIcon; name: string; why
   <DropdownMenuItem aria-disabled onSelect={(e) => e.preventDefault()} className="cursor-not-allowed text-muted-foreground focus:text-muted-foreground"><Icon /> <Lines name={name} about={why} /></DropdownMenuItem>
 )
 
-export function ChatMenu({ chat, only, onShow, onWrite, onClose, onPurge }: ChatItemProps) {
+export function ChatMenu({ chat, only, wakeOn, onShow, onWrite, onWake, onClose, onPurge }: ChatItemProps) {
   const menu = useMenu(), sight = sightOf(chat, only), hide = tr("Hide from the agent", "Сховати від агента"), close = tr("Close to the agent", "Закрити для агента")
+  const wake = tr("Allow waking apps", "Дозволити будити застосунки"), unseen = tr("Show the chat to the agent first", "Спершу покажи чат агентові")
   return (
     <DropdownMenu {...menu}>
       <DropdownMenuTrigger asChild>
@@ -97,11 +105,18 @@ export function ChatMenu({ chat, only, onShow, onWrite, onClose, onPurge }: Chat
             `Він у папці "${chat.by_folder}": зніми позначку з папки вгорі або забери з неї чат у Telegram`)} />
         ) : sight && <DropdownMenuItem onSelect={onShow}>{sight === "show" ? <><EyeIcon /> {tr("Show to the agent", "Показати агентові")}</> : <><EyeOffIcon /> {hide}</>}</DropdownMenuItem>}
         {canAllow(chat) && (!chat.sees ? (
-          <NotNow icon={PenLineIcon} name={tr("Allow writing at once", "Дозволити писати одразу")} why={tr("Show the chat to the agent first", "Спершу покажи чат агентові")} />
+          <NotNow icon={PenLineIcon} name={tr("Allow writing at once", "Дозволити писати одразу")} why={unseen} />
         ) : (
           <DropdownMenuItem onSelect={onWrite}>
             {chat.direct ? <><PenOffIcon /> {tr("Write only with confirmation", "Писати лише з підтвердженням")}</>
               : <><PenLineIcon /> {tr("Allow writing at once", "Дозволити писати одразу")}</>}
+          </DropdownMenuItem>
+        ))}
+        {wakeOn && canAllow(chat) && (!chat.sees || !chat.saved ? (
+          <NotNow icon={AlarmClockIcon} name={wake} why={!chat.sees ? unseen : tr("Only a saved chat wakes them: turn on saving first", "Будить лише збережений чат: спершу ввімкни збереження")} />
+        ) : (
+          <DropdownMenuItem onSelect={onWake}>
+            {chat.wakes ? <><AlarmClockOffIcon /> {tr("Stop waking apps", "Більше не будити застосунків")}</> : <><AlarmClockIcon /> {wake}</>}
           </DropdownMenuItem>
         ))}
         <DropdownMenuItem onSelect={onClose}>

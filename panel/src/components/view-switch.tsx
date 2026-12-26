@@ -21,12 +21,13 @@ export function ViewSwitch<Id extends string>({ label, panel, views, counts, val
   onChange: (id: Id) => void
 }) {
   const menu = useMenu(), n = views.length
-  const [tabs, select] = n > 7 ? ["@6xl:block", "@6xl:hidden"] : n > 6 ? ["@5xl:block", "@5xl:hidden"] : ["@3xl:block", "@3xl:hidden"]
+  const [tabs, select] = n > 8 ? ["@min-[77rem]:block", "@min-[77rem]:hidden"] : n > 7 ? ["@min-[69rem]:block", "@min-[69rem]:hidden"]
+    : n > 6 ? ["@5xl:block", "@5xl:hidden"] : ["@3xl:block", "@3xl:hidden"]
   return (
     <>
       <Tabs value={value} onValueChange={(v) => onChange(v as Id)} className={cn("hidden", tabs)}>
         <TabsList aria-label={label}>
-          {views.map(({ id, name }) => <TabsTrigger key={id} value={id} aria-controls={panel} className="px-2">{name}<Count n={counts?.[id]} active={id === value} /></TabsTrigger>)}
+          {views.map(({ id, name }) => <TabsTrigger key={id} value={id} aria-controls={panel} className={n > 8 ? "px-1.5" : "px-2"}>{name}<Count n={counts?.[id]} active={id === value} /></TabsTrigger>)}
         </TabsList>
       </Tabs>
       <Select {...menu} value={value} onValueChange={(v) => onChange(v as Id)}>

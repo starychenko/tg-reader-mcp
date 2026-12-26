@@ -23,11 +23,18 @@ export async function changeSight(send: (cancel?: boolean) => Promise<SightChang
   }
 }
 
-/** Says what has changed, and what went with it: nothing else on the page tells of that, so the message stays longer then. */
-export function sightChanged(text: string, { direct_off: off = 0, cancelled = 0 }: SightChanged) {
-  toast.success(text
-    + (off ? tr(`. Permission to write at once taken back in ${off} ${plural(off, "chat", "chats")}. It does not come back by itself with the chat, you have to give it anew`,
-      `. Дозвіл писати одразу знято, чатів: ${off}. Разом з чатом дозвіл сам не повернеться, його треба дати ще раз`) : "")
-    + (cancelled ? tr(`. Scheduled messages being cancelled: ${cancelled}`, `. Скасовуються відкладені повідомлення: ${cancelled}`) : ""),
-  { duration: off || cancelled ? 15_000 : 8_000 })
+/** What a chat hidden, closed or no longer saved has lost with that; empty: nothing. `direct`, `wakes`: in how many chats. */
+export function takenBack(direct: number, wakes: number) {
+  const lost = [[direct, tr("write at once", "писати одразу")], [wakes, tr("wake apps", "будити застосунки")]] as const
+  const text = lost.map(([n, what]) => (n ? tr(`. Permission to ${what} taken back in ${n} ${plural(n, "chat", "chats")}`, `. Дозвіл ${what} знято, чатів: ${n}`) : "")).join("")
+  return text && text + tr(". It does not come back by itself, you have to give it anew", ". Дозвіл сам не повернеться, його треба дати ще раз")
+}
+
+/** How long a message stays: nothing else on the page tells of what was lost. */
+export const lasting = (lost: unknown) => ({ duration: lost ? 15_000 : 8_000 })
+
+/** Says what has changed, and what went with it. */
+export function sightChanged(text: string, { direct_off: off = 0, wake_off: wakes = 0, cancelled = 0 }: SightChanged) {
+  toast.success(text + takenBack(off, wakes) + (cancelled ? tr(`. Scheduled messages being cancelled: ${cancelled}`, `. Скасовуються відкладені повідомлення: ${cancelled}`) : ""),
+    lasting(off || wakes || cancelled))
 }

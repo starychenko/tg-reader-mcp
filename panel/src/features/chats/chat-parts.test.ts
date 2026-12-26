@@ -21,7 +21,8 @@ const chat = (c: Partial<Chat>) => ({ id: "1", title: "А", saved: false, closed
 
 const nothing = vi.fn()
 const ITEM: ChatItemProps = {
-  chat: chat({}), picked: false, target: undefined, noLogin: false, noSend: false, only: false, onPick: nothing, onSave: nothing, onShow: nothing, onWrite: nothing, onClose: nothing, onPurge: nothing,
+  chat: chat({}), picked: false, target: undefined, noLogin: false, noSend: false, only: false, wakeOn: false,
+  onPick: nothing, onSave: nothing, onShow: nothing, onWrite: nothing, onWake: nothing, onClose: nothing, onPurge: nothing,
 }
 const ALL = { sort: { key: "last", down: true }, onSort: nothing, all: false, onPickAll: nothing } as const
 const plain = (html: string) => html.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, "|").split("|").map((s) => s.replaceAll("&quot;", '"').trim()).filter(Boolean)
@@ -49,10 +50,10 @@ it("cannot turn on a closed chat: it has to be opened first", () => {
 
 const did: string[] = []
 /** The items of the menu of a chat, each with the lines under its name. */
-function menu(c: Partial<Chat>, only = false) {
+function menu(c: Partial<Chat>, only = false, wakeOn = false) {
   chosen.length = 0
   const html = renderToStaticMarkup(createElement(ChatMenu, {
-    ...ITEM, chat: chat(c), only, onShow: () => did.push("show"), onWrite: () => did.push("write"), onClose: () => did.push("close"), onPurge: () => did.push("purge"),
+    ...ITEM, chat: chat(c), only, wakeOn, onShow: () => did.push("show"), onWrite: () => did.push("write"), onWake: () => did.push("wake"), onClose: () => did.push("close"), onPurge: () => did.push("purge"),
   }))
   return [...html.matchAll(/<b>(.*?)<\/b>/g)].map(([, item]) => plain(item!).join(": "))
 }
@@ -91,6 +92,23 @@ it("says why a chat seen through a folder cannot be hidden, and why nothing is w
   expect([did, stay.preventDefault.mock.calls.length]).toEqual([[], 2])   // the menu stays open: the reason is read in it
 })
 
+it("offers to let a chat wake apps next to writing at once, only when apps can be connected, and says why not where the server would refuse", () => {
+  const WRITE = "Дозволити писати одразу", WAKE = "Дозволити будити застосунки"
+  expect(menu({ saved: true })).toEqual([WRITE, "Закрити для агента"])   // there is nobody to wake on this server
+  expect(menu({ saved: true }, false, true)).toEqual([WRITE, WAKE, "Закрити для агента"])
+  chosen[1]!()
+  expect(menu({ saved: true, wakes: true }, false, true)[1]).toBe("Більше не будити застосунків")
+  chosen[1]!()
+  expect(did.splice(0)).toEqual(["wake", "wake"])
+  const stay = { preventDefault: vi.fn() }
+  expect(menu({}, false, true)).toEqual([WRITE, `${WAKE}: Будить лише збережений чат: спершу ввімкни збереження`, "Закрити для агента"]);
+  (chosen[1] as (e: unknown) => void)(stay)
+  expect(menu({ sees: false, saved: true }, true, true)[2]).toBe(`${WAKE}: Спершу покажи чат агентові`);
+  (chosen[2] as (e: unknown) => void)(stay)
+  expect([did, stay.preventDefault.mock.calls.length]).toEqual([[], 2])
+  for (const c of [{ closed: true }, { gone: true }, { own: true }]) expect(menu({ saved: true, wakes: true, ...c }, false, true).filter((s) => s.includes("застосунк"))).toEqual([])
+})
+
 it("tells in the table and in the narrow list that a chat turned on waits for a login", () => {
   for (const noLogin of [true, false]) {
     const items = [{ ...ITEM, chat: chat({ saved: true, pending: true }), noLogin }]
@@ -106,6 +124,14 @@ it("marks in the table and in the narrow list a chat the agent writes to at once
   }
   expect([drawn({}, false), drawn({ direct: true }, false), drawn({ direct: true }, true)])
     .toEqual([[undefined, undefined], Array(2).fill("агент пише одразу"), Array(2).fill("дозвіл писати ще не діє")])
+})
+
+it("marks in the table and in the narrow list a chat that wakes apps", () => {
+  const drawn = (c: Partial<Chat>) => {
+    const items = [{ ...ITEM, chat: chat(c) }]
+    return [createElement(ChatsTable, { items, ...ALL }), createElement(ChatsList, { items })].map((list) => plain(renderToStaticMarkup(list)).includes("будить застосунки"))
+  }
+  expect([drawn({ wakes: true, direct: true }), drawn({}), drawn({ wakes: true, gone: true })]).toEqual([[true, true], [false, false], [false, false]])
 })
 
 it("marks in the table and in the narrow list what the agent sees, and through which folder, only while the rest is hidden", () => {
