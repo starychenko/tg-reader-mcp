@@ -110,6 +110,8 @@ ran() { grep -qx -- "docker $1" "$LOG"; }            # this very command
 called() { grep -q -- "$1" "$LOG"; }                 # a command with these words
 says() { grep -q -- "$1" "$T/err"; }
 new_code() {   # the new version is in place, nothing of the old one or of the panel's build is left, the owner's files are
+    local f   # and all that the image is made of has travelled: without one of them it is not built there
+    for f in $(awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) print $i }' "$HERE/Dockerfile"); do [ -e "$T/server/${f%%/*}" ] || return 1; done
     [ "$(cd "$T/server" && find reader mcp tests schema panel data -type f | sort | tr '\n' ' ')" \
       = "data/session mcp/m panel/src/app.tsx reader/admin.py schema/s tests/check.py " ] \
         && [ "$(cat "$T/server/docker-compose.yml" "$T/server/reader/admin.py" "$T/server/data/session" | tr '\n' ' ')" = "new new old " ]
