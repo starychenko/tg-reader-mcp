@@ -93,7 +93,7 @@ it("asks of the scheduled messages in the question of the mode, once for both", 
   opens = { ...SOME, scheduled: 3 }; ahead = 3
   ask.mockResolvedValue(false)
   await now().take({ folder: null, on: true })
-  expect(asked()).toEqual([expect.objectContaining({ title: "Показувати агентові лише вибране?", more: "names: 2", tick: "Скасувати ці повідомлення", text: expect.stringMatching(/^Агент бачитиме 2 чати.*не надіслано: 3\./) as string })])
+  expect(asked()).toEqual([expect.objectContaining({ title: "Показувати агентові лише вибране?", more: "names: 2", tick: "Скасувати відкладені повідомлення", text: expect.stringMatching(/^Агент бачитиме 2 чати.*не надіслано: 3\./) as string })])
   expect(done()).toEqual(['/api/sight?account=1 {"only":true,"cancel":false}'])
   // nothing else to ask of
   ask.mockClear(); sent = []; opens = { ...NONE, scheduled: 1 }

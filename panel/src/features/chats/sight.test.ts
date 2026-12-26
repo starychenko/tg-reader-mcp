@@ -53,7 +53,8 @@ it("asks in the same window what to do with the messages scheduled in what will 
   const both = onlyQuestion({ ...opens(3, "a"), scheduled: 5 }, 1), alone = hideQuestion({ folder: null, on: true }, 5)
   expect(both.text).toMatch(/^Агент бачитиме 3 чати, .*позначені \(1\).*сховаються: 1\. .*не повернеться\. Агенти відклали повідомлення у чати, які сховаються, ще не надіслано: 5\. /)
   expect(alone.text).toMatch(/^Агенти відклали повідомлення у чати, які сховаються, ще не надіслано: 5\. /)
-  expect([both, alone].map(({ title, yes, no, tick }) => [title, yes, no, tick])).toEqual(Array(2).fill(["Показувати агентові лише вибране?", "Лише вибране", "Лишити як є", "Скасувати ці повідомлення"]))
+  expect([both, alone].map(({ title, yes, no }) => [title, yes, no])).toEqual(Array(2).fill(["Показувати агентові лише вибране?", "Лише вибране", "Лишити як є"]))
+  expect([both, alone].map((q) => q.tick)).toEqual(["Скасувати відкладені повідомлення", "Скасувати ці повідомлення"])
   expect(hideQuestion({ folder: "Дім", on: false }, 2)).toMatchObject({ title: 'Сховати папку "Дім" від агента?', yes: "Сховати", tick: "Скасувати ці повідомлення" })
 })
 

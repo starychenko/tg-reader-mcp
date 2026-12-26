@@ -56,6 +56,8 @@ it("does not put a question in the place of another one, where a yes to that wou
   const first = now().ask(question)
   expect(await now().ask({ ...question, title: "Закрити чат?" })).toBeNull()
   expect(vi.mocked(toast.error).mock.calls[0]![0]).toContain("Закрити чат?")
+  expect(await now().ask({ ...question })).toBeNull()   // a double click: the same is being asked already, and nothing is wrong
+  expect(toast.error).toHaveBeenCalledOnce()
   expect(now().dialog).toMatchObject({ open: true, question })
   now().dialog.onYes(true)
   expect(await first).toBe(true)

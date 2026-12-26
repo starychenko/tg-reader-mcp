@@ -9,7 +9,9 @@ export const stillAhead = (e: unknown) => (e instanceof ApiError && e.status ===
 
 /** The same question, which also tells of `n` such messages and asks what to do with them. `where` they are: inChat() or IN_HIDDEN. */
 export const withAhead = (question: Question, n: number, where = ""): Question => !n ? question : {
-  ...question, no: tr("Leave as is", "Лишити як є"), tick: tr("Cancel these messages", "Скасувати ці повідомлення"),
+  ...question, no: tr("Leave as is", "Лишити як є"),
+  // "these" would be far from what it is about, below the names of chats
+  tick: question.text ? tr("Cancel the scheduled messages", "Скасувати відкладені повідомлення") : tr("Cancel these messages", "Скасувати ці повідомлення"),
   text: [question.text, tr(`Agents have scheduled messages${where}, not sent yet: ${n}. Unless they are cancelled, Telegram will send them at their time.`,
     `Агенти відклали повідомлення${where}, ще не надіслано: ${n}. Якщо їх не скасувати, Telegram надішле їх у призначений час.`)].filter(Boolean).join(" "),
 }

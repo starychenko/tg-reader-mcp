@@ -15,24 +15,26 @@ export type Ask = (question: Question, back?: Back) => Promise<Said>
 /** The window of a page for what goes on only once the owner has answered: `dialog` is for its ConfirmDialog. */
 export function useAsk() {
   const [asking, setAsking] = useState<{ question: Question; open: boolean } | null>(null)
-  const shown = useShown(), answer = useRef<((said: Said) => void) | null>(null), instead = useRef<Back>(null)
+  const shown = useShown(), waits = useRef<{ question: Question; answer: (said: Said) => void } | null>(null), instead = useRef<Back>(null)
   const focus = useReturnFocus(() => instead.current?.())
-  useEffect(() => () => answer.current?.(null), [])   // the page is hidden, not gone: Back answers no
+  useEffect(() => () => waits.current?.answer(null), [])   // the page is hidden, not gone: Back answers no
 
   const ask: Ask = async (question, back) => {
-    if (!shown.current || answer.current) {   // the page was left before the question, or there is another one on it
-      failed(tr(`Nothing is changed, a question was left without an answer. ${question.title} ${question.text}`, `Нічого не змінено, питання лишилось без відповіді. ${question.title} ${question.text}`))
+    const { title, text } = question, there = waits.current?.question
+    if (there && there.title === title && there.text === text) return null   // the second of a double click
+    if (!shown.current || there) {   // the page was left before the question, or there is another one on it
+      failed(tr(`Nothing is changed, a question was left without an answer. ${title} ${text}`, `Нічого не змінено, питання лишилось без відповіді. ${title} ${text}`))
       return null
     }
     instead.current = back ?? null
     focus.remember()
-    const said = await new Promise<Said>((resolve) => { answer.current = resolve; setAsking({ question, open: true }) })
-    answer.current = null
+    const said = await new Promise<Said>((answer) => { waits.current = { question, answer }; setAsking({ question, open: true }) })
+    waits.current = null
     setAsking({ question, open: false })
     return said
   }
   const dialog: ComponentProps<typeof ConfirmDialog> = {
-    question: asking?.question ?? null, open: !!asking?.open, onYes: (tick) => answer.current?.(tick), onClose: () => answer.current?.(null),
+    question: asking?.question ?? null, open: !!asking?.open, onYes: (tick) => waits.current?.answer(tick), onClose: () => waits.current?.answer(null),
     onCloseAutoFocus: focus.onCloseAutoFocus,
   }
   return { ask, dialog }
