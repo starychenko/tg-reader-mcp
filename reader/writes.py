@@ -1073,7 +1073,7 @@ class Writer:
     # ---------- after the owner's yes ----------
     async def perform(self, r) -> str:
         """One confirmed request; returns what came of it."""
-        p, note = confirm.read(r), tr(f"request #{r['id']}", f"запит #{r['id']}")
+        p, note = confirm.read(r), tr(f"request r{r['id']}", f"запит r{r['id']}")
         if r["kind"] == "undo":
             if not await self.undo(int(p["change"]), owner=True):
                 raise ValueError(tr("it was undone before", "це вже скасовано"))

@@ -767,7 +767,7 @@ async def answers_in_a_terminal() -> None:
             await approve()
             assert [r["status"] for r in await pool.fetch("SELECT status FROM requests ORDER BY id")] == ["approved", "waiting", "declined"], said
             assert any("serve" in s for s in said), "nobody is connected to Telegram to do it"
-            assert any("hello" in s for s in said) and await pool.fetchval("SELECT decided_by FROM requests WHERE id = $1", first) == "terminal"
+            assert any(f"\nr{first}\n" in s and "hello" in s for s in said) and await pool.fetchval("SELECT decided_by FROM requests WHERE id = $1", first) == "terminal"
             # with a copy of the program at work he is told how it ended
             fourth, lock = await new("again"), owner.take(home.LOCK)
             words += ["", "y"]

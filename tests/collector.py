@@ -4089,7 +4089,7 @@ async def write_broken_off() -> None:
     failing(tg, "messages.GetHistoryRequest", errors.FloodWaitError(None, 300), times=9)
     await w.answer()
     tg.fail = lambda *_: None
-    assert await ended(n) == ("done", "") and "повідомлення, запит" in await DB.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1"), await ended(n)
+    assert await ended(n) == ("done", "") and f"повідомлення, запит r{n}" in await DB.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1"), await ended(n)
     # what is the same done twice is repeated at once, and looked at when Telegram goes on failing
     own = tg.chats[OLENA][-1]
     with patch.object(writes, "BREATH", 0), patch.object(writes, "PACE", 1000):

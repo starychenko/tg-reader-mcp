@@ -11,6 +11,12 @@ const request: AgentRequest = {
 }
 const card = (r: Partial<AgentRequest>) => renderToStaticMarkup(createElement(RequestCard, { request: { ...request, ...r }, busy: false, onAnswer: vi.fn() }))
 
+it("calls the request as the agent does, so that it is not taken for a change of that number", () => {
+  expect(card({})).toContain(">r7, ")
+  expect(card({})).toContain("Підтвердити запит r7")
+  expect(card({})).not.toContain("#7")
+})
+
 it("gives the file of a message to look at while the request waits, and only names it afterwards", () => {
   const link = /<a href="([^"]+)" download="([^"]+)" aria-label="([^"]+)"/.exec(card({}))
   expect(link?.slice(1)).toEqual(["/api/requests/7/file", "ціни.csv", "Завантажити файл: ціни.csv, 48 КБ"])

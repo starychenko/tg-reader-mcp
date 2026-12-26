@@ -3276,9 +3276,9 @@ async def undo_change(change_id: int | str) -> str:
     cancelled, a message that was sent in Telegram is deleted for everybody. Only when the owner has asked for it in the conversation."""
     if not (n := re.fullmatch(r"\s*#?(\d{1,18})\s*", str(change_id))):
         raise ValueError(tr("change_id: the number after # in changes is needed. r... is a request: what the owner has confirmed is taken back with "
-                            "change_message (delete) or change_scheduled (cancel)",
+                            "change_message (delete) or change_scheduled (cancel), a setting with change_settings",
                             "change_id: потрібен номер після # у changes. r... - це запит: підтверджене власником забирають назад через "
-                            "change_message (delete) або change_scheduled (cancel)"))
+                            "change_message (delete) або change_scheduled (cancel), налаштування - через change_settings"))
     change_id, pool = int(n[1]), await user_db()
     # a decision tells whose chat it is from, and is itself the user's
     whose = await pool.fetchval("SELECT account_id FROM audit WHERE id = $1 AND kind IS NOT NULL AND kind <> 'decision'", change_id)

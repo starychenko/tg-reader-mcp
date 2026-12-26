@@ -1006,6 +1006,7 @@ async def settings_by_agent(pool) -> None:
     async with pool.acquire() as con, con.transaction():
         done = await confirm.decide(con, ask["id"], True, "panel")
     assert done == "done" and await kept("text_retention_days") == 200 and "виконано" in await M.changes()
+    assert f" (запит r{ask['id']}): 365 -> 200" in await pool.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1")
     async with pool.acquire() as con, con.transaction():   # once
         assert await confirm.decide(con, ask["id"], False, "panel") == "done"
     assert " *" in next(x for x in (await M.get_settings()).splitlines() if x.startswith("text_retention_days"))

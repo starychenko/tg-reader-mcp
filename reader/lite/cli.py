@@ -717,7 +717,7 @@ async def cmd_approve(_args) -> None:
         if not rows:
             print(tr("Nothing waits for your answer.", "Нічого не чекає твоєї відповіді."))
         for r in rows:
-            print(f"\n#{r['id']}\n{plain(confirm.text(r))}\n")
+            print(f"\nr{r['id']}\n{plain(confirm.text(r))}\n")
             if (yes := await login.yes(tr("Do it? y - yes, n - no, Enter - later: ", "Робити? y - так, n - ні, Enter - потім: "))) is None:
                 continue
             async with pool.acquire() as con, con.transaction():

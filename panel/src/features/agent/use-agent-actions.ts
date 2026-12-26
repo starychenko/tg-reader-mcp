@@ -50,7 +50,7 @@ export function useAgentActions(account: string | null): AgentActions {
         const decided = { status, result, decided_at: new Date().toISOString(), decided_by: "panel" }
         await show((now) => ({ ...now, requests: now.requests.map((r) => (r.id === id ? { ...r, ...decided } : r)) }))
       } catch (e) {
-        failedAway(tr(`Request #${id}`, `Запит #${id}`), approve ? tr("confirmed", "підтверджено") : tr("declined", "відхилено"), errorText(e), answered(e))
+        failedAway(tr(`Request r${id}`, `Запит r${id}`), approve ? tr("confirmed", "підтверджено") : tr("declined", "відхилено"), errorText(e), answered(e))
         await client.invalidateQueries({ queryKey })   // the buttons come back only if it still waits
       }
       endAnswer(id)
