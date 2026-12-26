@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -32,12 +33,14 @@ from telethon import errors, utils  # noqa: E402
 
 T, TEAM, OLENA, ME, SAFE, GROUP, Telegram = C.T, C.TEAM, C.OLENA, C.ME, C.OTHER, C.GROUP, telegram()
 
+import asyncpg  # noqa: E402
 import httpx  # noqa: E402
-from reader import confirm, journal, mcp_server as M, permits, scope  # noqa: E402
+from reader import collect, confirm, journal, mcp_server as M, permits, recognizer, scope, settings  # noqa: E402
 from reader.config import cfg  # noqa: E402
 from reader.lite import cli, login, owner, reading, store  # noqa: E402
 
 NOW = datetime.now(timezone.utc)
+OGG = b"OggS" + b"\0\0" + struct.pack("<q", 48000 * 12) + bytes(6000)   # a voice message of 12 seconds
 
 
 # ---------- a program in a process of its own ----------
@@ -922,6 +925,193 @@ async def held_read() -> None:
     await pool.close()
 
 
+class Hearing(Telegram):
+    """It turns voice into text. Of each message it says the next of self.said: the updates that come before the answer, the
+    text of the answer ("": not yet), the updates after it."""
+
+    def __init__(self, *said: tuple):
+        super().__init__()
+        self.said = list(said)
+
+    async def update(self, tid: int, text: str, pending: bool = False) -> None:
+        await self.raw(T.UpdateTranscribedAudio(peer=T.PeerChannel(500), msg_id=1, transcription_id=tid, text=text, pending=pending))
+
+    async def __call__(self, request, *args, **kwargs):
+        if collect.request_name(request) == collect.HEAR and self.said:
+            for what in self.said[0][0]:
+                await self.update(*what)
+        return await super().__call__(request, *args, **kwargs)
+
+    def messages_TranscribeAudioRequest(self, r):
+        _, text, after = self.said.pop(0)
+
+        async def later():
+            for what in after:
+                await self.update(*what)
+        asyncio.ensure_future(later())
+        return T.messages.TranscribedAudio(1000 + r.msg_id, text, pending=not text)
+
+
+async def voices(pool, *ids: int) -> None:
+    """Voice messages of a saved chat, their files on the disk already."""
+    await pool.execute("INSERT INTO chats (id, title, kind, enabled, backfill_done) VALUES ($1, 'Team', 'supergroup', true, true) "
+                       "ON CONFLICT (id) DO UPDATE SET enabled = true", TEAM)
+    for i in ids:
+        home.MEDIA.joinpath("acc_1", f"{i}.ogg").write_bytes(OGG)
+        await pool.execute("INSERT INTO messages (chat_id, msg_id, date, media, media_kind, media_status, media_path) VALUES "
+                           "($1, $2, $3, 'voice message', 'voice', 'stored', $4)", TEAM, i, NOW, f"{i}.ogg")
+
+
+async def heard_by(pool, model: str, hours: int = 4) -> None:
+    for key, value in (("stt_on", True), ("stt_model", model), ("stt_month_hours", hours)):
+        await pool.execute("INSERT INTO user_settings (key, value) VALUES ($1, $2) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value", key, json.dumps(value))
+
+
+async def voice_by_telegram() -> None:
+    """The words come from Telegram itself: at once, or in an update after the answer to the request, or before it."""
+    pool = await fresh()
+    tg = Hearing(([], " the price is 5 \n", []), ([], "", [(7, "of another one"), (1002, "delivery", True), (1002, "delivery on friday")]), ([(1003, "tomorrow")], "", []))
+    col = collect_with(pool, tg)
+    col.register()
+    await tg.update(1001, "the owner reads it on the phone")   # nobody waits for it here
+    await col.sync_dialogs()
+    # what a service is paid for has a limit, and it is not this one's
+    await pool.execute("INSERT INTO recognition_usage (month, kind, model, n, seconds, usd) VALUES ($1, 'voice', 'groq/whisper-large-v3', 9, 9000, 1)", recognizer.month())
+
+    def queue(col) -> recognizer.Queue:
+        return recognizer.Queue(pool, None, "voice", home.MEDIA / "acc_1", col.transcribe)
+
+    async def step(q) -> float:
+        return await q.step(await settings.values(pool))
+
+    async def words(mid: int) -> str:
+        return await pool.fetchval("SELECT recognized FROM messages WHERE msg_id = $1", mid)
+    await voices(pool, 1)
+    q = queue(col)
+    assert await step(q) == 30 and q.waiting == 1 and not q.note and collect.HEAR not in tg.asked   # off until the owner turns it on
+    await heard_by(pool, "telegram/premium", 1)
+    for mid, text in ((1, "the price is 5"), (2, "delivery on friday"), (3, "tomorrow")):
+        if mid > 1:
+            await voices(pool, mid)
+        assert await step(q) == 3 and await words(mid) == text, (q.note, await words(mid))
+    assert tuple(await pool.fetchrow("SELECT n, seconds, usd FROM recognition_usage WHERE model = 'telegram/premium'")) == (3, 0, 0)
+    scope.pools = store.Pools(pool)
+    assert "recognized: delivery on friday" in await M.search_saved("friday")
+    # what is no fault of the message: nothing is written about it, and it is asked for again
+    await voices(pool, 4)
+    for error, wait, note in ((errors.PremiumAccountRequiredError(None), 30, "Telegram Premium"), (errors.FloodWaitError(None, 5), 5, "does not answer"),
+                              (errors.RpcCallFailError(None), 30, "does not answer"), (ConnectionError("disconnected"), 30, "does not answer")):
+        tg.fail, q = lambda name, _: error if name == collect.HEAR else None, queue(col)   # noqa: B023 - used at once
+        assert await step(q) == wait and note in q.note, (error, q.note)
+    tg.fail, q = lambda *_: None, queue(col)
+    tg.said.append(([], "", [(1004, "half of it", True)]))
+    with patch.object(reading, "HEARS", 0.1):
+        assert await step(q) == 30 and "does not answer" in q.note
+    assert not await pool.fetchval("SELECT count(*) FROM recognition WHERE msg_id = 4")
+    tg.fail = lambda name, _: errors.BadRequestError(None, "MSG_VOICE_TOO_LONG") if name == collect.HEAR else None
+    assert await step(queue(col)) == 3
+    r = await pool.fetchrow("SELECT status, error, tries FROM recognition WHERE msg_id = 4")
+    assert (r["status"], r["tries"]) == ("error", 1) and "MSG_VOICE_TOO_LONG" in r["error"], dict(r)
+    # the free ones of the week are used up: a program started again does not ask before the time either
+    await voices(pool, 5)
+    tg.fail, q = lambda name, _: errors.FloodWaitError(None, 86400) if name == collect.HEAR else None, queue(col)
+    assert await step(q) == 30 and "wait until" in q.note, q.note
+    tg = Hearing(([], "at last", []))
+    col = collect_with(pool, tg)
+    await col.sync_dialogs()
+    q = queue(col)
+    assert await step(q) == 30 and "wait until" in q.note and collect.HEAR not in tg.asked, (q.note, tg.asked)
+    # the owner has asked anew: neither the archive nor Telethon keeps it back
+    await pool.execute("DELETE FROM state WHERE key = 'hear:until'")
+    tg._flood_waited_requests[C.functions.messages.TranscribeAudioRequest.CONSTRUCTOR_ID] = time.time() + 80000
+    assert await step(queue(col)) == 3 and await words(5) == "at last" and not tg._flood_waited_requests
+    # closed to the agent a moment ago, and still a saved chat
+    await voices(pool, 6)
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", TEAM)
+    tg.asked.clear()
+    q = queue(col)
+    assert await step(q) == 30 and q.waiting == 0
+
+    async def raises(kind, call) -> None:
+        try:
+            await call
+        except kind:
+            return
+        raise AssertionError(kind.__name__)
+    await raises(recognizer.Later, col.transcribe(TEAM, 6))   # closed between the choice of the file and the request
+    await raises(recognizer.Bad, col.transcribe(-1000000009999, 1))
+    with patch.object(reading, "LIST", 0.05):   # where the chat is, is not known yet
+        await raises(recognizer.Later, collect_with(pool, tg).transcribe(OLENA, 7))
+    assert collect.HEAR not in tg.asked, tg.asked
+    await pool.close()
+
+
+async def voice_while_connected() -> None:
+    """The copy of the program that is connected to Telegram does it."""
+    pool = await fresh()
+    tg = Hearing(([], "see you on monday", []))
+    document = T.Document(id=9, access_hash=1, file_reference=b"", date=NOW, dc_id=2, size=2000, mime_type="audio/ogg", attributes=[T.DocumentAttributeAudio(12, voice=True)])
+    tg.chats[TEAM].append(C.message(TEAM, 9, media=T.MessageMediaDocument(document=document, voice=True)))
+    await voices(pool, 9)
+    await pool.execute("UPDATE messages SET media_id = 9")
+    await heard_by(pool, "telegram/premium")
+    with patch.object(reading, "make_client", lambda session: tg), patch.object(reading, "SETTLE", 0):
+        task = asyncio.create_task(reading.own(pool, lambda: True))
+        async with asyncio.timeout(20):
+            while not (text := await pool.fetchval("SELECT recognized FROM messages WHERE msg_id = 9")):
+                await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert text == "see you on monday" and len(tg.wrote) == 1 and json.loads(await pool.fetchval("SELECT value FROM state WHERE key = 'recognizer'"))["voice"]
+    await pool.close()
+
+
+async def voice_by_key() -> None:
+    """A service the owner pays: its key is tried, the sound goes there, what it costs is counted; a busy database ends nothing."""
+    pool, got, real, everybody = await fresh(), [], httpx.AsyncClient, store.Pools.all
+    busy = [1, 2]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        got.append((request.method, request.url.host, request.headers["Authorization"]))
+        return httpx.Response(200, json={"text": "the price is 7"} if request.method == "POST" else {})
+
+    async def all_of(self):
+        if busy:
+            busy.pop()
+            raise asyncpg.CannotConnectNowError("database is locked")
+        return await everybody(self)
+    key = "gsk_" + "k" * 30
+    await heard_by(pool, "groq/whisper-large-v3", 1)
+    await pool.execute("INSERT INTO secrets (name, value, hint) VALUES ('groq', $1, 'kkkk')", key)
+    await voices(pool, 1)
+    with patch.object(recognizer.httpx, "AsyncClient", lambda **_: real(transport=httpx.MockTransport(answer))), patch.object(store.Pools, "all", all_of):
+        task = asyncio.create_task(recognizer.run_recognizer(store.Pools(pool), 0.1))
+        async with asyncio.timeout(10):
+            while not await pool.fetchval("SELECT count(*) FROM recognition_usage") or await pool.fetchval("SELECT status FROM secrets") != "ok":
+                await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+    assert not busy and {("GET", "api.groq.com", f"Bearer {key}"), ("POST", "api.groq.com", f"Bearer {key}")} == set(got), got
+    assert await pool.fetchval("SELECT recognized FROM messages") == "the price is 7"
+    r = await pool.fetchrow("SELECT month, kind, n, seconds, usd FROM recognition_usage")
+    assert tuple(r)[:4] == (str(recognizer.month()), "voice", 1, 12) and 0.0003 < r["usd"] < 0.0004, dict(r)
+    await pool.execute("UPDATE recognition_usage SET seconds = 3600")
+    await voices(pool, 2)
+    q, n = recognizer.Queue(pool, None, "voice", home.MEDIA / "acc_1"), len(got)
+    assert await q.step(await settings.values(pool)) == 60 and "limit of the month" in q.note and len(got) == n, q.note
+    await pool.close()
+
+
+async def voice_needs_no_more() -> None:
+    """Neither the library for photos, which this edition does not install, nor a proxy that httpx knows."""
+    code = "import sys; sys.modules['anthropic'] = None; from reader.lite import home; home.load(); import reader.lite.reading, reader.recognizer as r; print(r.KINDS)"
+    done = await asyncio.to_thread(subprocess.run, [sys.executable, "-c", code], cwd=HERE.parent.parent, capture_output=True, text=True)
+    assert done.returncode == 0 and "('voice',)" in done.stdout, done.stderr
+    for proxy in ("socks5://127.0.0.1:1", "foo://127.0.0.1:1", "http://[::1"):
+        with patch.dict(os.environ, {"ALL_PROXY": proxy}):
+            await recognizer.web().aclose()
+
+
 async def state_told() -> None:
     """What an answer says of the archive: just started, still reading the past, well, in trouble and well again."""
     pool = await fresh()
@@ -1302,7 +1492,7 @@ async def files_of_the_program() -> None:
 
 
 CHECKS = [one_owner, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
-          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
+          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, voice_by_telegram, voice_while_connected, voice_by_key, voice_needs_no_more, state_told, history, interruptions, not_before_the_list, settings_changed,
           begun_anew, of_another_version, missed_while_closed]
 
 

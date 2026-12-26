@@ -78,8 +78,11 @@ WRITES = QUIET | {
     "messages.SendMessageRequest", "messages.ForwardMessagesRequest", "messages.EditMessageRequest", "messages.DeleteMessagesRequest",
     "channels.DeleteMessagesRequest", "messages.SendReactionRequest", "messages.ReadHistoryRequest", "channels.ReadHistoryRequest",
     "messages.ReadDiscussionRequest"}
+# Telegram turns a voice message into text (lite/reading.py). It changes nothing in a chat, yet it is no mere read: Telegram works on
+# the sound and may count it as one of the few free ones. So it is in neither list, and the level of writing does not decide it
+HEAR = "messages.TranscribeAudioRequest"
 
-permit: ContextVar[tuple | None] = ContextVar("permit", default=None)   # (the request, the level it is permitted at: "self", "send")
+permit: ContextVar[tuple | None] = ContextVar("permit", default=None)   # (the request, the level it is permitted at: "self", "send"; "hear")
 for_agent: ContextVar[bool] = ContextVar("for_agent", default=False)   # the request answers the agent, who waits (internal.py)
 AGENT_WAITS = 20   # seconds: when Telegram asks for more, the agent is told so instead of being left in silence
 
@@ -102,6 +105,8 @@ def write_allowed(request) -> bool:
     mistake in the code above must not reach another person, nor a note open an address: Telegram looks at a page to show it."""
     given, level = permit.get() or (None, "")
     name = request_name(request)
+    if level == "hear":
+        return request is given and name == HEAR
     if request is not given or name not in WRITES or level not in ("self", "send"):
         return False
     if level == "send" or name in QUIET:

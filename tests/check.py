@@ -20,7 +20,7 @@ assert "Yevhenii Starychenko" in (_top / "NOTICE").read_text(encoding="utf-8")
 # read-only guard: every request class Telethon knows, only the exact list passes
 import inspect
 import telethon.tl.functions as F
-from reader.collect import ALLOWED, LOGIN_REQUESTS, QUIET, WRITES, request_name
+from reader.collect import ALLOWED, HEAR, LOGIN_REQUESTS, QUIET, WRITES, request_name
 from telethon.tl.tlobject import TLRequest
 
 known = set()
@@ -58,6 +58,8 @@ assert LoginClient.allowed == LOGIN_REQUESTS | {
 assert ReadOnlyClient.allowed is ALLOWED and len(ALLOWED) == 27 and len(LOGIN_REQUESTS) == 5
 # what changes something is a list of its own, passes only by a permit (tests/collector.py: write_guard), and not at all in the connector
 assert WRITES <= known and len(WRITES) == 13 and len(QUIET) == 4 and not WRITES & ALLOWED and ReadOnlyClient.writes and not LoginClient.writes
+# to turn a voice message into text is neither: it passes by a permit of its own, that of reader/lite/reading.py
+assert HEAR in known and HEAR not in ALLOWED | WRITES | LOGIN_REQUESTS
 cfg.tg_api_id, cfg.tg_api_hash = 12345, "0" * 32   # from .env; data/session.api is not needed
 async def refused_by_login_client():
     c = make_client(cls=LoginClient, flood_sleep=0)

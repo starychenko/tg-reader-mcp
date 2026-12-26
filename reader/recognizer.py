@@ -17,6 +17,7 @@ import json
 import logging
 import struct
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -34,6 +35,7 @@ TEXT_MAX = 20000
 PAUSE_MIN = 30
 QUIET = 250   # bytes a second: less than the quietest recording takes
 KINDS = ("voice",) if cfg.lite else ("voice", "photo")   # photos need anthropic, which the light edition does not install
+Ear = Callable[[int, int], Awaitable[str]]   # chat, message -> its words, by Telegram itself, which has the sound
 decoding = asyncio.Semaphore(1)   # one image at a time, however many accounts: the container's memory
 STT_URL = {"elevenlabs": "https://api.elevenlabs.io/v1/speech-to-text",
            "openai": "https://api.openai.com/v1/audio/transcriptions",
@@ -196,8 +198,8 @@ class Queue:
     """One kind of files (voice or photo) of one account, with its model, limit and key. The settings come with each
     step."""
 
-    def __init__(self, pool: asyncpg.Pool, http: httpx.AsyncClient, kind: str, media_dir: Path):
-        self.pool, self.http, self.kind, self.media_dir = pool, http, kind, media_dir
+    def __init__(self, pool: asyncpg.Pool, http: httpx.AsyncClient, kind: str, media_dir: Path, ear: Ear | None = None):
+        self.pool, self.http, self.kind, self.media_dir, self.ear = pool, http, kind, media_dir, ear
         self.stop = asyncio.Event()                # set: run() ends after the file in work
         self.waiting, self.note = 0, ""
         self.asks: tuple[str, str, str] | None = None   # key, model and language of the last step
@@ -252,7 +254,8 @@ class Queue:
             self.note = ""
             return 30
         provider = self.provider(c)
-        key = await self.pool.fetchval("SELECT value FROM secrets WHERE name = $1", provider)
+        own = provider == "telegram"   # no key, and nothing to pay for
+        key = "-" if own else await self.pool.fetchval("SELECT value FROM secrets WHERE name = $1", provider)
         if not key:
             self.note = tr(f"there is no key of {settings.PROVIDERS[provider]}", f"немає ключа {settings.PROVIDERS[provider]}")
             return 30
@@ -264,7 +267,7 @@ class Queue:
         if self.stopped and self.stopped[0] == key and now < self.stopped[2]:
             self.note = self.stopped[1]
             return 30
-        if await self.over_limit(c):
+        if not own and await self.over_limit(c):
             self.note = tr("the limit of the month is used up", "місячний ліміт вичерпано")
             return 60
         if not self.media_dir.is_dir():   # a missing file is recorded as an error; a missing folder is waited for
@@ -307,29 +310,34 @@ class Queue:
             self.failed.clear()
             await self.pool.execute("UPDATE secrets SET status = 'ok', checked_at = now() WHERE name = $1 AND value = $2 "
                                     "AND status <> 'ok'", provider, key)
-        return 0.2
+        return 3 if own else 0.2   # Telegram has the owner's other requests to answer too
+
+    async def ask(self, c: Config, r, key: str) -> tuple[Result, float]:
+        """What the service says about the file, and the seconds of sound it is paid for."""
+        if self.provider(c) == "telegram":
+            return Result((await self.ear(r["chat_id"], r["msg_id"])).strip(), 0.0), 0.0
+        root = self.media_dir.resolve()
+        path = (root / r["media_path"]).resolve()
+        if root not in path.parents or not path.is_file():
+            raise Bad(tr("the file is not on the disk", "файлу немає на диску"))
+        data = await asyncio.to_thread(path.read_bytes)
+        if self.kind == "photo":
+            return await look(c, key, data), 0.0
+        seconds = duration(data)
+        if not seconds:
+            raise Bad(tr("it does not look like a voice message", "не схоже на голосове"))
+        return await hear(c, self.http, key, data, r["media_kind"] == "round"), seconds
 
     async def one(self, c: Config, r, key: str) -> bool:
         """True when the service took the file: False says nothing about the key."""
-        root = self.media_dir.resolve()
-        path, seconds, usd = (root / r["media_path"]).resolve(), 0.0, 0.0
-        status, text, error, refused = "done", "", None, False
+        status, text, error, refused, seconds, usd = "done", "", None, False, 0.0, 0.0
         try:
-            if root not in path.parents or not path.is_file():
-                raise Bad(tr("the file is not on the disk", "файлу немає на диску"))
-            data = await asyncio.to_thread(path.read_bytes)
-            if self.kind == "voice":
-                seconds = duration(data)
-                if not seconds:
-                    raise Bad(tr("it does not look like a voice message", "не схоже на голосове"))
-                res = await hear(c, self.http, key, data, r["media_kind"] == "round")
-            else:
-                res = await look(c, key, data)
+            res, seconds = await self.ask(c, r, key)
             # half of a surrogate pair and NUL do not go into Postgres: the file would be paid for again and again
             text, usd = res.text.encode("utf-8", "replace").decode().replace("\x00", "")[:TEXT_MAX], res.usd
             status = "done" if text else "empty"
         except Bad as e:
-            status, error, seconds, refused = "error", str(e), 0.0, isinstance(e, Refused)
+            status, error, refused = "error", str(e), isinstance(e, Refused)
         await self.record(c, r, status, text, error, seconds, usd, not refused or self.service == "works")
         self.refused += refused
         if refused and (self.refused >= 5 or self.service == "away"):
@@ -401,7 +409,7 @@ async def check_keys(pool: asyncpg.Pool, http: httpx.AsyncClient) -> None:
                                r["name"], status, r["value"])
 
 
-async def tend(pools: accounts.Pools, http: httpx.AsyncClient, running: dict, users: set[int]) -> None:
+async def tend(pools: accounts.Pools, http: httpx.AsyncClient, running: dict, users: set[int], ear: Ear | None = None) -> None:
     """Two queues for every enabled account, none for the others; then the keys of each user and the reports.
     running: (account, kind) -> (queue, its task); users: those whose keys were looked at since the start."""
     accs = await pools.all()
@@ -422,7 +430,7 @@ async def tend(pools: accounts.Pools, http: httpx.AsyncClient, running: dict, us
                 users.add(a.user_id)
             for kind in KINDS:
                 if (a.id, kind) not in running:
-                    q = Queue(pool, http, kind, accounts.media_dir(a))
+                    q = Queue(pool, http, kind, accounts.media_dir(a), ear)
                     running[a.id, kind] = q, asyncio.create_task(q.run())
             await pool.execute("SELECT recognizer_report($1)", json.dumps(
                 {kind: {"waiting": q.waiting, "note": q.note} for (i, kind), (q, _) in running.items() if i == a.id},
@@ -434,19 +442,31 @@ async def tend(pools: accounts.Pools, http: httpx.AsyncClient, running: dict, us
             log.exception("account %s: queues / keys / report", a.id)
 
 
-async def run_recognizer(pools: accounts.Pools | None = None, every: float = 10) -> None:
-    pools = pools or accounts.Pools(cfg.recognizer_db_url, 2)   # its own role (recognizer_app)
+def web() -> httpx.AsyncClient:
+    """The way to the services: through the proxy the environment names, if httpx knows such ones."""
+    timeout = httpx.Timeout(180, connect=15)
     try:
-        await pools.all()
-    except accounts.NOT_READY:
-        raise SystemExit("recognizer_app cannot log in: is RECOGNIZER_DB_PASSWORD set for the collector and the recognizer?")
+        return httpx.AsyncClient(timeout=timeout)
+    except (ImportError, ValueError, httpx.InvalidURL) as e:   # socks5://, for one: Telegram and the rest of the program do without it as well
+        log.warning("the proxy of the environment is not used: %s", e)
+        return httpx.AsyncClient(timeout=timeout, trust_env=False)
+
+
+async def run_recognizer(pools: accounts.Pools | None = None, every: float = 10, ear: Ear | None = None) -> None:
+    """pools, ear: of the light edition, where nothing here may end the program that reads Telegram."""
+    if pools is None:
+        pools = accounts.Pools(cfg.recognizer_db_url, 2)   # its own role (recognizer_app)
+        try:
+            await pools.all()
+        except accounts.NOT_READY:
+            raise SystemExit("recognizer_app cannot log in: is RECOGNIZER_DB_PASSWORD set for the collector and the recognizer?")
     running, users = {}, set()
-    async with httpx.AsyncClient(timeout=httpx.Timeout(180, connect=15)) as http:
+    async with web() as http:
         log.info("recognizer up")
         try:
             while True:
                 try:
-                    await tend(pools, http, running, users)
+                    await tend(pools, http, running, users, ear)
                 except Exception:  # noqa: BLE001 - the database is away: the queues that run go on
                     log.exception("accounts")
                 await asyncio.sleep(every)

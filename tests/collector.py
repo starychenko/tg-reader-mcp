@@ -3108,6 +3108,12 @@ async def write_guard() -> None:
               F.channels.DeleteHistoryRequest(peer(TEAM), 1), F.messages.SendMediaRequest(other, T.InputMediaEmpty(), "x"),
               F.messages.SendMultiMediaRequest(other, []), F.auth.LogOutRequest()):
         assert not await passes(r, r, "send"), r
+    # the words of a voice message are asked for by a permit of their own, and nothing else passes by it
+    voice = F.messages.TranscribeAudioRequest(other, 1)
+    assert await passes(voice, voice, "hear") and not await passes(voice) and not await passes(voice, voice, "self") and not await passes(voice, voice, "send")
+    assert not await passes(F.messages.TranscribeAudioRequest(other, 1), voice, "hear") and not await passes([voice], voice, "hear")
+    for r in quiet + loud:
+        assert not await passes(r, r, "hear"), r
 
 
 async def write_sent_once() -> None:

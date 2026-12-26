@@ -24,6 +24,8 @@ STT = {   # provider/model: name, dollars per hour of audio (official price list
     "groq/whisper-large-v3": ("Groq Whisper large v3", 0.111),
     "groq/whisper-large-v3-turbo": ("Groq Whisper large v3 turbo", 0.04),
 }
+if cfg.lite:   # on the server nothing that recognizes is signed in to Telegram
+    STT = {"telegram/premium": ("Telegram", 0.0)} | STT
 IMG = {   # model: name, dollars per million tokens in and out
     "claude-haiku-5-5": ("Claude Haiku 5.5", 0.10, 0.50),
     "claude-sonnet-5-5": ("Claude Sonnet 5.5", 2.0, 10.0),
@@ -125,7 +127,8 @@ GROUPS: list[tuple[str, str, list[Setting]]] = [
 ]
 SETTINGS = {s.key: s for _, _, items in GROUPS for s in items}
 GROUP_OF = {s.key: gid for gid, _, items in GROUPS for s in items}
-# what the light edition has no use for: it has neither recognition, nor alerts, nor the panel
+# what the agent cannot look at or ask for in the light edition: it has neither photos as text, nor alerts, nor the panel, and voice
+# is turned on by the owner alone, in a terminal
 SERVER_ONLY = {k for k, gid in GROUP_OF.items() if gid in ("voice", "photo", "alerts")} | {"work_folders", "regular_days", "stale_min"}
 USER_GROUPS = {"voice", "photo", "alerts"}   # kept per user (user_settings); the rest belongs to the account (settings)
 USER_KEYS = {s.key for gid, _, items in GROUPS if gid in USER_GROUPS for s in items}
