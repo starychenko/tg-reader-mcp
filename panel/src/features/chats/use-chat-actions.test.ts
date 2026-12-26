@@ -131,7 +131,7 @@ it("shows and hides the picked chats together, passes over those it cannot chang
   await showMany([closed, gone], true); await showMany([shown, folder], true); await showMany([hidden, folder], false); await showMany([hidden], false)
   expect(vi.mocked(toast.info).mock.calls.map(([text]) => text)).toEqual([
     "Ці чати закрито або їх уже немає в Telegram, показати їх не можна", "Агент уже бачить ці чати",
-    "Через папку видно чатів: 1. Зніми її вгорі або забери чати з неї в Telegram", "Агент і так не бачить цих чатів",
+    "Через папку видно чатів: 1. Зніми позначку з папки вгорі або забери з неї чати в Telegram", "Агент і так не бачить цих чатів",
   ])
   refuse = ["1/"]
   expect(await showMany([hidden, { ...hidden, id: "6" }], true)).toEqual({ changed: ["6"], complete: false })

@@ -93,8 +93,8 @@ export function ChatMenu({ chat, only, onShow, onWrite, onClose, onPurge }: Chat
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="max-w-76">
         {sight === "folder" ? (
-          <NotNow icon={EyeOffIcon} name={hide} why={tr(`It is in the folder "${chat.by_folder}": take that off above, or move the chat out of it in Telegram`,
-            `Він у папці "${chat.by_folder}": зніми її вгорі або забери чат з неї в Telegram`)} />
+          <NotNow icon={EyeOffIcon} name={hide} why={tr(`It is in the folder "${chat.by_folder}": untick the folder above, or move the chat out of it in Telegram`,
+            `Він у папці "${chat.by_folder}": зніми позначку з папки вгорі або забери з неї чат у Telegram`)} />
         ) : sight && <DropdownMenuItem onSelect={onShow}>{sight === "show" ? <><EyeIcon /> {tr("Show to the agent", "Показати агентові")}</> : <><EyeOffIcon /> {hide}</>}</DropdownMenuItem>}
         {canAllow(chat) && (!chat.sees ? (
           <NotNow icon={PenLineIcon} name={tr("Allow writing at once", "Дозволити писати одразу")} why={tr("Show the chat to the agent first", "Спершу покажи чат агентові")} />

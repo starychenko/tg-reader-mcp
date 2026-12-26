@@ -84,7 +84,7 @@ it("offers to show a chat to the agent or to hide it only while the agent sees o
 
 it("says why a chat seen through a folder cannot be hidden, and why nothing is written to a hidden one: neither does anything", () => {
   const stay = { preventDefault: vi.fn() }, press = (i: number) => (chosen[i] as (e: unknown) => void)(stay)
-  expect(menu({ by_folder: "Робота" }, true)[0]).toBe('Сховати від агента: Він у папці "Робота": зніми її вгорі або забери чат з неї в Telegram')
+  expect(menu({ by_folder: "Робота" }, true)[0]).toBe('Сховати від агента: Він у папці "Робота": зніми позначку з папки вгорі або забери з неї чат у Telegram')
   press(0)
   expect(menu({ sees: false }, true)[1]).toBe("Дозволити писати одразу: Спершу покажи чат агентові")
   press(1)

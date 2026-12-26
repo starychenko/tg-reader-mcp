@@ -60,8 +60,9 @@ export function SightCard({ sight, chats, accounts }: { sight: Sight; chats: Cha
         {sight.only && chats.length > 0 && !chats.some((c) => c.sees) && (
           <p className="flex gap-2 text-sm text-warning">
             <InfoIcon aria-hidden className="mt-0.5 size-4 shrink-0" />
-            {tr('The agent sees no chat now. Choose a folder here, or "Show to the agent" in the menu next to a chat.',
-              'Зараз агент не бачить жодного чату. Вибери папку тут або "Показати агентові" в меню біля чату.')}
+            {(accounts.several ? tr("The agent sees no chat of this account now.", "Зараз агент не бачить жодного чату цього акаунта.")
+              : tr("The agent sees no chat now.", "Зараз агент не бачить жодного чату."))
+              + tr(' Choose a folder here, or "Show to the agent" in the menu next to a chat.', ' Вибери папку тут або "Показати агентові" в меню біля чату.')}
           </p>
         )}
       </div>
@@ -70,10 +71,12 @@ export function SightCard({ sight, chats, accounts }: { sight: Sight; chats: Cha
           <span id={`${id}-folders`} className="sr-only">{tr("Folders shown to the agent", "Папки, які бачить агент")}</span>
           <FolderPicks labelledBy={`${id}-folders`} folders={folders} still={doing != null} onPick={(f, on) => void pick(f, on)} />
           <p className="max-w-prose text-sm text-muted-foreground">
-            {folders.length > 0 && tr("With a folder the agent also sees what gets into it later. ", "Разом з папкою агент бачить і те, що потрапить у неї згодом. ")}
+            {folders.length > 0 && tr("These are your folders in Telegram. With a chosen one the agent also sees what gets into it later. ",
+              "Це твої папки в Telegram. Разом з вибраною агент бачить і те, що потрапить у неї згодом. ")}
             {tr("You show single chats in the menu next to them. A closed chat is never seen, even in a chosen folder.",
               "Окремі чати показуєш у меню біля них. Закритого чату не видно ніколи, навіть у вибраній папці.")}
-            {accounts.several && tr(" This choice is of all accounts, the folders and chats are chosen in each of them.", " Цей вибір спільний для всіх акаунтів, а папки й чати вибираєш у кожному окремо.")}
+            {accounts.several && tr(" All chats or only chosen: that is one choice for all your accounts. Folders and chats you choose in each of them.",
+              " Вибір між усіма чатами і лише вибраними спільний для всіх акаунтів, а папки й чати вибираєш у кожному окремо.")}
           </p>
         </>
       )}

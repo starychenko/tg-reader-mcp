@@ -124,7 +124,7 @@ export function useChatActions(account: string | null, noLogin: boolean): ChatAc
         : tr(`Hidden from the agent: ${n} ${plural(n, "chat", "chats")}`, `Сховано від агента чатів: ${n}`)) + rest, off)
       else if (on && never === chats.length) toast.info(tr("These chats are closed or no longer in Telegram, they cannot be shown", "Ці чати закрито або їх уже немає в Telegram, показати їх не можна"))
       else if (on) toast.info(tr("The agent sees these chats already", "Агент уже бачить ці чати") + rest)
-      else toast.info(folder ? tr(`Seen through a folder: ${folder}. Take that off above, or move the chats out of it in Telegram`, `Через папку видно чатів: ${folder}. Зніми її вгорі або забери чати з неї в Telegram`)
+      else toast.info(folder ? tr(`Seen through a folder: ${folder}. Untick the folder above, or move the chats out of it in Telegram`, `Через папку видно чатів: ${folder}. Зніми позначку з папки вгорі або забери з неї чати в Telegram`)
         : tr("The agent does not see these chats as it is", "Агент і так не бачить цих чатів"))
       await reload()
       unmark(list)

@@ -36,7 +36,7 @@ it("puts what several accounts would show together, what the agent has moved fir
 
 it("asks before a folder is shown: how many chats, that later ones follow, and how many the agent has put there itself", () => {
   expect(folderQuestion("Дім", opens(3))).toMatchObject({ title: 'Показати агентові папку "Дім"?', text: "Агент побачить ще 3 чати, а згодом і все, що потрапить у цю папку." })
-  expect(folderQuestion("Дім", opens(3, "a", "b")).text).toMatch(/позначені \(2\): вони тут, бо агент додав їх у папку/)
+  expect(folderQuestion("Дім", opens(3, "a", "b")).text).toMatch(/позначені \(2\): агент додав їх у папку, .*вони можуть бути тут через це/)
 })
 
 it("asks before only what is chosen is shown: what that is now, and where the agent loses the permission to write at once", () => {

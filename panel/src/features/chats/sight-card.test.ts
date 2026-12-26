@@ -39,6 +39,8 @@ it("says that the agent sees nothing, and what to do", () => {
 it("says with several accounts what is common to them", () => {
   const says = (several: boolean) => card({ only: true }, [true], several).includes("спільний для всіх акаунтів")
   expect([says(false), says(true)]).toEqual([false, true])
+  // in another account it may see some: only of this one is it known
+  expect([false, true].map((several) => /не бачить жодного чату[^.]*/.exec(card({ only: true }, [false], several))?.[0])).toEqual(["не бачить жодного чату", "не бачить жодного чату цього акаунта"])
 })
 
 it("names the chats the agent is about to see, marks those it has moved itself and counts the rest", () => {
@@ -57,7 +59,7 @@ it("tells on an empty tab what is different while the agent sees only what is ch
   const empty = (view: ViewId, only: boolean, some = true) => texts(renderToStaticMarkup(createElement(ChatsEmpty, {
     none: false, some, noLogin: false, noSend: false, only, view, query: "", onView: nothing, onClear: nothing,
   }))).join(" ")
-  expect(empty("sees", true)).toMatch(/Агент не бачить жодного чату Вибери папку вгорі або "?.*Показати агентові/)
+  expect(empty("sees", true)).toMatch(/Агентові тут нічого не показано Вибери папку вгорі або "?.*Показати агентові/)
   expect([empty("closed", true), empty("direct", true), empty("saved", true)].map((s) => /навіть коли його папку вибрано|має бачити цей чат|лише в тих, які бачить/.exec(s)?.[0]))
     .toEqual(["навіть коли його папку вибрано", "має бачити цей чат", "лише в тих, які бачить"])
   for (const view of ["closed", "direct", "saved"] as const) expect(empty(view, false)).not.toMatch(/папку вибрано|має бачити|які бачить/)

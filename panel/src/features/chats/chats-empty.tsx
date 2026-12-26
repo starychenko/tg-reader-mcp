@@ -40,7 +40,7 @@ export function ChatsEmpty({ none, some, noLogin, noSend, only, view, query, onV
           'Щоб агент не бачив чат зовсім, вибери в меню біля нього "Закрити для агента".')} />
   )
   if (view === "sees") return (
-    <Nothing icon={EyeIcon} title={tr("The agent sees no chat", "Агент не бачить жодного чату")}
+    <Nothing icon={EyeIcon} title={tr("Nothing here is shown to the agent", "Агентові тут нічого не показано")}
       text={tr('Choose a folder above, or "Show to the agent" in the menu next to a chat.', 'Вибери папку вгорі або "Показати агентові" в меню біля чату.')}>
       <Button size="sm" onClick={() => onView(some ? "saved" : "off")}>{tr("Choose chats", "Вибрати чати")}</Button>
     </Nothing>

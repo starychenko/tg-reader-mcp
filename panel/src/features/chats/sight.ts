@@ -30,8 +30,8 @@ export function foldersOf({ folders, all }: Sight): FolderPick[] {
 export const wouldLose = (chats: Chat[]) => chats.filter((c) => c.direct && !c.chosen && c.by_folder == null).length
 
 const byAgent = (n: number) => !n ? "" : tr(
-  ` Look at the marked ones first (${n}): they are here because the agent put them into the folder, unmuted them or took them out of the archive.`,
-  ` Спершу глянь на позначені (${n}): вони тут, бо агент додав їх у папку, увімкнув у них звук або повернув з архіву.`)
+  ` Look at the marked ones first (${n}): the agent has put them into a folder, unmuted them or taken them out of the archive, so they may be here because of that.`,
+  ` Спершу глянь на позначені (${n}): агент додав їх у папку, увімкнув у них звук або повернув з архіву, тож вони можуть бути тут через це.`)
 
 export const folderQuestion = (name: string, { n, by_agent }: OpensList): Question => ({
   title: tr(`Show the folder "${name}" to the agent?`, `Показати агентові папку "${name}"?`), yes: tr("Show", "Показати"), calm: true,
@@ -46,8 +46,8 @@ export const onlyQuestion = ({ n, by_agent }: OpensList, lost: number): Question
     `Агент бачитиме ${n} ${plural(n, "чат", "чати", "чатів")}, що ти вже вибрав раніше, а інші - лише коли покажеш.`)
     : tr("Nothing is chosen yet: the agent will see no chat until you show it one.", "Поки нічого не вибрано: агент не бачитиме жодного чату, доки не покажеш."))
     + byAgent(by_agent)
-    + (lost ? tr(` In ${lost} ${plural(lost, "chat", "chats")} that will be hidden it writes at once now. That permission will be gone, and does not come back with the chat.`,
-      ` Зараз він пише одразу в чатах, які сховаються: ${lost}. Цей дозвіл зникне і разом з чатом не повернеться.`) : ""),
+    + (lost ? tr(` In ${lost} ${plural(lost, "chat", "chats")} that will be hidden it is allowed to write at once. That permission will be gone, and does not come back with the chat.`,
+      ` Йому дозволено писати одразу в чатах, які сховаються: ${lost}. Цей дозвіл зникне і разом з чатом не повернеться.`) : ""),
 })
 
 /** n: how many chats are not closed */
