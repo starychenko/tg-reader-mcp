@@ -268,6 +268,7 @@ async def tools_named(_pool) -> None:
     """What a client shows its user in place of send_message."""
     called = [t.annotations.title for t in await MCPServer.list_tools(M.mcp)]   # those too that are seen only once the owner lets agents write
     assert len(set(called)) == len(called) == 36 and all(3 <= len(x) <= 40 and re.search("[а-яіїєґ]", x) for x in called), called
+    assert M.mcp.title == "Неофіційний Telegram MCP", M.mcp.title
 
 
 async def titles(pool) -> None:

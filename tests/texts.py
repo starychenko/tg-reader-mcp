@@ -122,8 +122,14 @@ assert len(_ours) > 500 and not _masked, _masked
 _told = [x for x in _ours if "update_decision" in x and "waiting_for_me" in x and "search_live" in x]
 assert len(_told) == 2 and all(len(x) <= 1970 for x in _told), [len(x) for x in _told]
 
+# the terms of the Telegram API allow its name in a title only after "Unofficial"
+_root = Path(config.__file__).parent.parent
+for _name, _line in (("README.md", "# Unofficial Telegram MCP\n"), ("README.uk.md", "# Unofficial Telegram MCP\n"),
+                     ("pyproject.toml", '\ndescription = "Unofficial Telegram MCP: ')):
+    assert _line in (_root / _name).read_text(encoding="utf-8"), _name
+
 # every service that runs our code is told the language and the time zone: one that is not would answer in another
-_compose = (Path(config.__file__).parent.parent / "docker-compose.yml").read_text(encoding="utf-8")
+_compose = (_root / "docker-compose.yml").read_text(encoding="utf-8")
 _settings = re.search(r"(?ms)^x-settings:.*?(?=^\S)", _compose)[0]
 _services = dict(re.findall(r"(?m)^  (\w+):\n((?:    .*\n|\s*\n|  +#.*\n)+)", _compose[_compose.index("\nservices:"):]))
 _run_by_us = {k for k, v in _services.items() if "local/tg-reader" in v}

@@ -94,6 +94,7 @@ async def described(_pool) -> None:
         (False, True, False, True): {"send_message", "change_message", "forward_message", "mark_read"}}, hints
     titles = [english(t.annotations.title) for t in tools]
     assert len(set(titles)) == len(tools) and all(3 <= len(x) <= 40 for x in titles), titles
+    assert M.mcp.title == "Unofficial Telegram MCP", M.mcp.title
     for t in tools:
         english(t.description, "")
         english(json.dumps(t.input_schema, ensure_ascii=False))

@@ -1262,7 +1262,8 @@ class Server(MCPServer):
 
 
 # the owner may answer for as long as the request waits: an answer that is too late is refused by confirm.decide()
-mcp = Server(name="telegram", instructions=INSTRUCTIONS, request_state_security=RequestStateSecurity.ephemeral(ttl=confirm.HOURS * 3600.0))
+mcp = Server(name="telegram", title=tr("Unofficial Telegram MCP", "Неофіційний Telegram MCP"), instructions=INSTRUCTIONS,
+             request_state_security=RequestStateSecurity.ephemeral(ttl=confirm.HOURS * 3600.0))
 media_slots = asyncio.Semaphore(2)  # at most two files in memory at once
 
 

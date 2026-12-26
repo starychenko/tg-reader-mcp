@@ -1,10 +1,10 @@
-# Telegram MCP
+# Unofficial Telegram MCP
 
 [Українською](README.uk.md)
 
-**Telegram MCP** is an [MCP](https://modelcontextprotocol.io) server that lets an AI agent (Claude, Codex, Cursor and other MCP
-clients) read your own Telegram: search and read chats, open files, count things in spreadsheets people sent you. The program
-and the repository are called `tg-reader-mcp`.
+**Unofficial Telegram MCP** is an [MCP](https://modelcontextprotocol.io) server that lets an AI agent (Claude, Codex, Cursor and
+other MCP clients) read your own Telegram: search and read chats, open files, count things in spreadsheets people sent you. The
+program and the repository are called `tg-reader-mcp`.
 
 Out of the box it only reads. If you turn that on, the agent also leaves you drafts and notes and keeps your folders in order, and one
 step further it writes to people, only when you ask for it: at once in the chats you choose for that, and in any other after you have
