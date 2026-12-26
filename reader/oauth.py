@@ -5,6 +5,7 @@ owner allows each of them in the panel. Off until MCP_ORIGIN is set; the light e
 The app is known by the address of a document it keeps on its own site (Client ID Metadata Document): the courier reads it, nothing is
 registered here. The panel (admin.py) checks what is asked, shows it to the owner and gives a code; the MCP server changes the code for tokens.
 What an app gets is what the holder of MCP_TOKEN has: every level, closed chat and confirmation is the same for it."""
+import asyncio
 import base64
 import hashlib
 import hmac
@@ -29,7 +30,7 @@ RESOURCE = cfg.mcp_origin + "/mcp"     # what the owner gives to the app; compar
 AUTHORIZE = "/oauth/authorize"         # a page of the panel
 CODE, ACCESS, REFRESH = timedelta(minutes=2), timedelta(hours=1), timedelta(days=60)
 AGAIN = 60      # seconds: a token of one use that comes twice within them is a lost answer or two workers, later it is a copy
-REFUSED = 60    # seconds a token that did not fit is not looked for again
+LOOK = 1        # seconds between two looks for tokens that are not known here yet
 EVENT = "telegram.message.created"   # what wakes an app: events.py offers it, the courier posts it
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 # a site by its name in small Latin letters: neither a number nor one of our own containers. What follows the host begins with / or ?, so that
@@ -183,26 +184,41 @@ async def issue(con, grant: int) -> dict:
         out[kind] = prefix + secrets.token_urlsafe(32)
         await con.execute("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
                           _hash(out[kind]), grant, kind, lives.total_seconds())   # days would be an hour longer or shorter over a change of the clocks
+    _known.add(_hash(out["access"]))   # the app comes with it at once
     await con.execute("UPDATE core.app_grants SET used_at = now() WHERE id = $1", grant)
     await con.execute("DELETE FROM core.app_tokens WHERE grant_id = $1 AND expires_at <= now()", grant)
     await con.execute("DELETE FROM core.app_grants g WHERE NOT EXISTS (SELECT 1 FROM core.app_tokens WHERE grant_id = g.id AND expires_at > now())")
     return {"access_token": out["access"], "token_type": "Bearer", "expires_in": int(ACCESS.total_seconds()), "refresh_token": out["refresh"]}
 
 
-_refused: dict[bytes, float] = {}
+_known: set[bytes] = set()   # hashes of the access tokens there are, and of some that are over by now
+_looked = float("-inf")
+_one = asyncio.Lock()
+
+
+async def _ours(con, key: bytes) -> bool:
+    """Whether it may be a token of ours. Anybody can make up one after another, and /mcp has no limit of requests: all of them together
+    cost the database one query in LOOK seconds, and take one connection of those the agents work through."""
+    global _looked
+    if key in _known:
+        return True
+    async with _one:
+        if key not in _known and time.monotonic() - _looked >= LOOK:   # those given by the process before this one
+            _known.update(r["hash"] for r in await con.fetch(
+                "SELECT t.hash FROM core.app_tokens t JOIN core.app_grants g ON g.id = t.grant_id WHERE t.kind = 'access' AND t.expires_at > now() AND g.resource = $1", RESOURCE))
+            _looked = time.monotonic()   # not if the database is away: then nobody is refused
+    return key in _known
 
 
 async def app_of(con, token: str) -> int | None:
     """Which app has this access token, by its core.app_grants.id. None: nobody has it, or it is over, or it is of another address of ours."""
     key = _hash(token)
-    if not token.startswith("tga_") or time.monotonic() - _refused.get(key, float("-inf")) < REFUSED:
+    if not token.startswith("tga_") or not await _ours(con, key):
         return None
     row = await con.fetchrow("SELECT g.id, g.used_at < now() - interval '5 minutes' AS stale FROM core.app_tokens t JOIN core.app_grants g ON g.id = t.grant_id "
                              "WHERE t.hash = $1 AND t.kind = 'access' AND t.expires_at > now() AND g.resource = $2", key, RESOURCE)
     if row is None:
-        if len(_refused) >= 1000:   # made up one after another: the database finds each by its key, memory is dearer
-            _refused.clear()
-        _refused[key] = time.monotonic()
+        _known.discard(key)
         return None
     if row["stale"]:
         await con.execute("UPDATE core.app_grants SET used_at = now() WHERE id = $1", row["id"])

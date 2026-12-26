@@ -218,7 +218,8 @@ confirmations. There are no separate rights for each; only an app that [messages
 - **Revoking** is done in the panel and works from the next call: the key is checked against the database every time.
 - **Who can call.** The addresses `/.well-known/...`, `/oauth/token` and `/oauth/revoke` are open without a key, each group with a limit of its own in `gateway`
   (5 requests a second). The limit is one for everybody, because behind a proxy all addresses look the same: somebody's flood of requests can keep apps from
-  connecting or refreshing a key for a while, but not an agent with `MCP_TOKEN`.
+  connecting or refreshing a key for a while, but not an agent with `MCP_TOKEN`. `/mcp` itself has no such limit, but made-up keys do not each go to the
+  database: all of them together cost it one query a second.
 
 **`courier`** goes to addresses named by strangers: for the document of an app, and with events. Only `https`, port 443, the name of a site and not a number;
 only public IPs, checked in the very DNS answer it connects with; no redirects, up to 64 KB and 10 s. Taken over, it has no session, no archive and no right to

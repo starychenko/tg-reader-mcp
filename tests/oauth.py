@@ -402,9 +402,9 @@ async def refreshing(way: Way, pool) -> None:
     with patch.object(oauth, "RESOURCE", "https://moved.example.com/mcp"):
         assert await way.apps() == []
         dead(await way.token(grant_type="refresh_token", refresh_token=new["refresh_token"]))
-        oauth._refused.clear()
         assert (await way.call(new["access_token"])).status_code == 401
-        oauth._refused.clear()
+    restarted()
+    assert (await way.call(new["access_token"])).status_code == 200
     # the app says goodbye by either token; whatever else it says, it learns nothing
     for form in ({"token": "x"}, {}, {"token": new["refresh_token"], "token_type_hint": "refresh_token"}):
         r = await way.http.post("/oauth/revoke", data=form or {"a": "b"})
@@ -412,31 +412,52 @@ async def refreshing(way: Way, pool) -> None:
     assert (await way.call(new["access_token"])).status_code == 401 and await pool.fetchval("SELECT count(*) FROM core.app_grants") == 0
 
 
+def restarted() -> None:
+    """The MCP server knows of no token any more, as after `docker compose up`."""
+    oauth._known.clear()
+    oauth._looked = float("-inf")
+
+
 async def trouble(way: Way, pool) -> None:
-    """The database is away: the app must not think that it was cut off. And a made-up key is not looked for at every call."""
+    """The database is away: the app must not think that it was cut off. And made-up keys do not each go to the database."""
     key = (await way.exchange(await way.code())).json()
     away = accounts.Pools(URLS["mcp"].replace(PW, "wrong"), 1, tries=1)
     with patch.object(M.scope, "pools", away):
         for r in (await way.call(key["access_token"]), await way.refresh(key["refresh_token"])):
             assert r.status_code == 503, (r.status_code, r.text)
+        restarted()
+        for _ in range(2):
+            assert (await way.call(key["access_token"])).status_code == 503
     await away.close()
     # no account of Telegram is on: an app may be connected and revoked all the same
     await pool.execute("UPDATE core.accounts SET enabled = false")
     assert (await way.ask())["accounts"] == [] and len(await way.apps()) == 1
     await pool.execute("UPDATE core.accounts SET enabled = true")
     assert (await way.call(key["access_token"])).status_code == 200 == (await way.refresh(key["refresh_token"])).status_code
-    looked, real = [], asyncpg.Connection.fetchrow
+    looked = []
 
-    async def counted(con, q, *a, **k):
-        looked.append(q)
-        return await real(con, q, *a, **k)
-    with patch.object(asyncpg.Connection, "fetchrow", counted):
-        for _ in range(3):
-            assert (await way.call("tga_" + "m" * 43)).status_code == 401
-        assert len(looked) == 1, looked
-        with patch.object(oauth, "REFUSED", 0):
+    def counted(real):
+        async def ask(con, q, *a, **k):
+            if "core.app_tokens" in q:
+                looked.append(q)
+            return await real(con, q, *a, **k)
+        return ask
+
+    async def flood(n: int) -> list[int]:
+        """The status of every answer: made-up keys, each another one, all at once, and the true one among them."""
+        keys = [f"tga_{len(looked)}{i:042}" for i in range(n)]
+        return [r.status_code for r in await asyncio.gather(*(way.call(k) for k in (*keys, key["access_token"])))]
+    with patch.object(asyncpg.Connection, "fetchrow", counted(asyncpg.Connection.fetchrow)), \
+            patch.object(asyncpg.Connection, "fetch", counted(asyncpg.Connection.fetch)), patch.object(oauth, "LOOK", 60):
+        restarted()
+        assert await flood(50) == [401] * 50 + [200] and len(looked) == 2, looked   # what there is, once for them all, and the true one
+        assert await flood(50) == [401] * 50 + [200] and len(looked) == 3, looked
+        # one that is over is looked for once more, not every time
+        await pool.execute("UPDATE core.app_tokens SET expires_at = now() WHERE kind = 'access'")
+        assert [(await way.call(key["access_token"])).status_code for _ in range(3)] == [401] * 3 and len(looked) == 4, looked
+        with patch.object(oauth, "LOOK", 0):
             await way.call("tga_" + "m" * 43)
-        assert len(looked) == 2, looked
+        assert len(looked) == 5, looked
 
 
 async def locked_out() -> None:
