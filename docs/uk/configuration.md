@@ -64,7 +64,7 @@
 | `EDGE_GATEWAY_IP`, `EDGE_ADMIN_IP` | `10.203.14.10`, `.11` | Адреси `gateway` і `admin` у ній |
 | `ADMIN_ORIGIN` | - | Адреса панелі (`https://tg-admin.example.com`): зміни приймаються лише зі сторінки з цього origin |
 | `ADMIN_EMAILS` | порожньо | Хто може зайти в панель, через кому. Порожньо - ніхто |
-| `MCP_ORIGIN` | порожньо | Адреса агента (`https://tg-agent.example.com`): маленькими літерами, без порту, шляху і `/` в кінці. З нею ChatGPT, Claude та інші [підключаються через OAuth](operations.md#підключити-chatgpt-чи-claude-через-oauth), без `MCP_TOKEN`; сам він діє й далі. Потрібен `ADMIN_ORIGIN` з `https://`. Порожньо - лише `MCP_TOKEN`. З неправильною адресою `mcp`, `admin` і `courier` не стартують |
+| `MCP_ORIGIN` | порожньо | Адреса агента (`https://tg-agent.example.com`): маленькими літерами, без порту, шляху і `/` в кінці. З нею ChatGPT, Claude та інші [підключаються через OAuth](operations.md#підключити-chatgpt-чи-claude-через-oauth), без `MCP_TOKEN`; сам він діє й далі. Їх можуть [будити нові повідомлення](operations.md#нове-повідомлення-будить-застосунок). Потрібен `ADMIN_ORIGIN` з `https://`. Порожньо - лише `MCP_TOKEN`. З неправильною адресою `mcp`, `admin` і `courier` не стартують |
 
 ## `.env`: запис у Telegram
 

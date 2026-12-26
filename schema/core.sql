@@ -65,6 +65,32 @@ CREATE TABLE IF NOT EXISTS core.app_tokens (
     used_at     timestamptz                      -- a code and a refresh token work once
 );
 CREATE INDEX IF NOT EXISTS app_tokens_grant ON core.app_tokens (grant_id);
+-- new messages wake an app (reader/events.py): where it wants to hear of them. One that is over stays a day, to be remembered by
+CREATE TABLE IF NOT EXISTS core.app_events (
+    id          text PRIMARY KEY,                -- sub_...: made of whose it is, where to and what of
+    grant_id    int NOT NULL REFERENCES core.app_grants ON DELETE CASCADE,
+    url         text NOT NULL,
+    chat_id     bigint,                          -- NULL: every chat the owner has chosen for it (wake_chats of the accounts)
+    secret      text NOT NULL,                   -- of the app: what is posted there is signed with it
+    created_at  timestamptz NOT NULL DEFAULT now(),   -- it hears of what is written after that
+    expires_at  timestamptz NOT NULL,
+    verified_at timestamptz,                     -- the address has said that it wants this; nothing is posted before
+    error       text NOT NULL DEFAULT ''         -- how the last event failed that was given up, or the question before the first; one word of courier.py
+);
+CREATE TABLE IF NOT EXISTS core.app_deliveries ( -- one message told to one address, for a day
+    id          text PRIMARY KEY DEFAULT 'evt_' || gen_random_uuid(),   -- the same at every try: the app knows by it what it has had already
+    sub_id      text NOT NULL REFERENCES core.app_events ON DELETE CASCADE,
+    account_id  int NOT NULL,                    -- a private chat has the same id in two accounts
+    chat_id     bigint NOT NULL,
+    msg_id      bigint NOT NULL,
+    at          timestamptz NOT NULL,            -- when it was written
+    tries       int NOT NULL DEFAULT 0,
+    next_at     timestamptz NOT NULL DEFAULT now(),
+    done_at     timestamptz,                     -- taken or given up
+    created_at  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (sub_id, account_id, chat_id, msg_id)
+);
+CREATE INDEX IF NOT EXISTS app_deliveries_due ON core.app_deliveries (next_at) WHERE done_at IS NULL;
 ALTER TABLE core.accounts ADD COLUMN IF NOT EXISTS label text NOT NULL DEFAULT '';   -- the owner's own name for it
 CREATE UNIQUE INDEX IF NOT EXISTS accounts_tg_id ON core.accounts (tg_id) WHERE tg_id IS NOT NULL;
 -- what an account is called everywhere: reader/accounts.py and the column "account" of the views in u_<id>
@@ -207,8 +233,9 @@ GRANT USAGE ON SCHEMA core TO connector_app;
 GRANT INSERT (user_id, account_id, tg_id, name, sealed), SELECT (id, status, error) ON core.logins TO connector_app;
 GRANT USAGE ON SEQUENCE core.logins_id_seq TO connector_app;
 
--- role of the courier (reader/courier.py): it goes out to addresses that strangers name, so it sees nothing but those addresses.
--- Password set by the collector (COURIER_DB_PASSWORD)
+-- role of the courier (reader/courier.py): it goes out to addresses that strangers name, so it sees nothing but those addresses, what it
+-- has to post there and, of each account, where and when somebody has written in the chats chosen for that (wake_messages): never a word
+-- of it. Password set by the collector (COURIER_DB_PASSWORD)
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'courier_app') THEN
         CREATE ROLE courier_app NOLOGIN;
@@ -219,6 +246,10 @@ ALTER ROLE courier_app SET statement_timeout = '15s';
 GRANT CONNECT ON DATABASE reader TO courier_app;
 GRANT USAGE ON SCHEMA core TO courier_app;
 GRANT SELECT, UPDATE (document, error) ON core.app_clients TO courier_app;
+GRANT SELECT, UPDATE (verified_at, error), DELETE ON core.app_events TO courier_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON core.app_deliveries TO courier_app;
+GRANT SELECT (id, enabled) ON core.accounts TO courier_app;
+GRANT SELECT (id, resource) ON core.app_grants TO courier_app;   -- which of them have access still
 
 -- the services that work with every account: the list of accounts, and connections shared by all of them
 -- (reader/accounts.py). Each limit is at least twice what the service opens, for the moment it is replaced by a new one.
@@ -240,3 +271,7 @@ GRANT SELECT, INSERT (client_id, name, redirect_host, resource), DELETE ON core.
 GRANT INSERT (hash, grant_id, redirect_uri, challenge, expires_at) ON core.app_tokens TO admin_app;   -- no kind: codes only
 GRANT SELECT, UPDATE (used_at), DELETE ON core.app_grants TO mcp_app;
 GRANT SELECT, INSERT, UPDATE (used_at), DELETE ON core.app_tokens TO mcp_app;
+-- the server keeps the subscriptions: it neither reads a secret back nor says itself that an address wants to be posted to
+GRANT SELECT (id, grant_id, url, chat_id, created_at, expires_at, verified_at, error), INSERT (id, grant_id, url, chat_id, secret, expires_at),
+    UPDATE (secret, created_at, expires_at), DELETE ON core.app_events TO mcp_app;
+GRANT SELECT (id, grant_id, url, chat_id, created_at, expires_at, verified_at, error) ON core.app_events TO admin_app;

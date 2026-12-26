@@ -11,7 +11,7 @@ import asyncpg
 from . import schema
 from .config import cfg
 
-TOKEN_RE = re.compile(r"(?:bot)?\d{6,}:[\w-]{30,}|sk-[\w-]{20,}|sk_[0-9a-f]{32,}|gsk_\w{20,}|tg[ar]_[\w-]{30,}")
+TOKEN_RE = re.compile(r"(?:bot)?\d{6,}:[\w-]{30,}|sk-[\w-]{20,}|sk_[0-9a-f]{32,}|gsk_\w{20,}|tg[ar]_[\w-]{30,}|whsec_[\w+/=-]{20,}")
 
 
 class MaskSecrets(logging.Formatter):

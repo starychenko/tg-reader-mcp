@@ -39,7 +39,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 
 from .common import PANEL_NOTE, REGULAR_NOTE, month, setup_logging
-from . import chats, confirm, content, docs, groups as people_groups, journal, oauth, parse_file, permits, schema, scope, settings
+from . import chats, confirm, content, docs, events, groups as people_groups, journal, oauth, parse_file, permits, schema, scope, settings
 from .accounts import media_dir
 from .chats import link as msg_link
 from .config import SERVICE_CHATS, Config, cfg, internal_port
@@ -1276,9 +1276,15 @@ class Server(MCPServer):
         return InputRequiredResult(input_requests={"answer": question}, request_state=json.dumps({"request": asked[0], "before": before}))
 
 
+async def every_account() -> list:
+    """The tables of each."""
+    return [await scope.pools.get(a) for a in await mine()]
+
+
+waking = [events.Events(every_account, user_db)] if cfg.mcp_origin else []   # for connected apps only, and there are none without it
 # the owner may answer for as long as the request waits: an answer that is too late is refused by confirm.decide()
 mcp = Server(name="telegram", title=tr("Unofficial Telegram MCP", "Неофіційний Telegram MCP"), instructions=INSTRUCTIONS,
-             request_state_security=RequestStateSecurity.ephemeral(ttl=confirm.HOURS * 3600.0))
+             request_state_security=RequestStateSecurity.ephemeral(ttl=confirm.HOURS * 3600.0), extensions=waking, middleware=[w.shown for w in waking])
 media_slots = asyncio.Semaphore(2)  # at most two files in memory at once
 
 
@@ -3219,7 +3225,15 @@ async def undo_change(change_id: int) -> str:
         if not there:
             raise journal.missing(change_id)
         pool = await scope.pools.get(there[0])
-        if await pool.fetchval("SELECT kind FROM audit WHERE id = $1", change_id) == "telegram":
+        r = await pool.fetchrow(f"SELECT kind, ref, {journal.SEEN} AS seen FROM audit a WHERE id = $1", change_id)
+        if r and r["kind"] == "telegram":
+            ref = json.loads(r["ref"])
+            # as at_once(), but there is no request to undo: the owner has a button for it. What nobody else sees may be put back
+            if ref["chat"] != there[0].tg_id and ref["what"] not in ("draft", "folder", "muted", "archived") and await woken():
+                if not r["seen"]:
+                    raise journal.missing(change_id)
+                raise ValueError(tr("this app is woken by new messages, so it takes back nothing that others see: the owner does it in the panel, on its page for the agent",
+                                    "цей застосунок будять нові повідомлення, тож того, що бачать інші, він не скасовує: це робить власник в адмінці, на сторінці \"Агент\""))
             with scope.using(there[0]):
                 text = (await internal("/act", {"action": "undo", "change": change_id}))["text"]
             return _undone(change_id, text)
@@ -3250,9 +3264,16 @@ async def to_change(chat: str | int, needed: str) -> tuple[int, str]:
     return await known_chat(chat)
 
 
+async def woken() -> bool:
+    """Whether the call is of an app that messages wake (events.py): nothing others see is done at its word alone."""
+    app = events.caller(call.request_context) if cfg.mcp_origin and (call := calling.get()) else None
+    return app is not None and await events.woken(await user_db(), app)
+
+
 async def at_once(chat_id: int) -> bool:
     """Whether the owner has to be asked is decided here; whether nobody has to, by the collector once more."""
-    return chat_id == chosen().tg_id or await permits.direct(await db(), chat_id)   # the first: Saved Messages, which nobody else sees
+    # the first: Saved Messages, which nobody else sees
+    return chat_id == chosen().tg_id or not await woken() and await permits.direct(await db(), chat_id)
 
 
 def where(title: str) -> str:
@@ -3393,6 +3414,8 @@ async def mark_read(chat: str | int, topic: str | int | None = None, account: Ac
     chat_id, title = await to_change(chat, "send")
     if not await at_once(chat_id):
         await permits.check_chat(await db(), chat_id)
+        raise ValueError(tr("this app is woken by new messages, so it marks nothing as read: the owner does it in Telegram",
+                            "цей застосунок будять нові повідомлення, тож прочитаним він нічого не позначає: це робить власник у Telegram"))
     return await act("read", where(title), chat=chat_id, topic=(await live_topic(chat_id, topic))[0] if topic else 0)
 
 

@@ -7,7 +7,7 @@ import json
 from dataclasses import dataclass
 
 from . import chats, schema
-from .config import SERVICE_CHATS
+from .config import SERVICE_CHATS, cfg
 from .scope import NOT_CHOSEN, OWNER_CLOSED, SERVICE_CLOSED
 
 NAMED = 20   # chats named to the owner, of all that he is about to show, and every one that an agent has moved there
@@ -41,9 +41,13 @@ async def now(con) -> Sight:
 
 
 async def _not_at_once(con, which: str, *args, acc: str = "") -> int:
-    """Agents write there at once no more (permits.direct): the owner has just hidden these chats from them or shows them again, and what he
-    shows is to be read. acc: of which account. Returns in how many chats: a group and the supergroup it became are one."""
-    gone = await con.fetch(f"DELETE FROM {acc}direct_chats WHERE {which} AND chat_id NOT IN (SELECT chat_id FROM closed_chats) RETURNING chat_id", *args)
+    """Agents write there at once no more (permits.direct), nor does a message there wake an app (events.py): the owner has just hidden these
+    chats from them or shows them again, and what he shows is to be read. acc: of which account. Returns in how many chats they wrote at
+    once: a group and the supergroup it became are one."""
+    these = f"{which} AND chat_id NOT IN (SELECT chat_id FROM closed_chats)"
+    if not cfg.lite:
+        await con.execute(f"DELETE FROM {acc}wake_chats WHERE {these}", *args)
+    gone = await con.fetch(f"DELETE FROM {acc}direct_chats WHERE {these} RETURNING chat_id", *args)
     return len({tuple(await chats.ids(con, r["chat_id"])) for r in gone})
 
 

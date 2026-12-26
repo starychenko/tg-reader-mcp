@@ -9,7 +9,8 @@ service                      digest schedule (container "digest", has bot token 
 notify                       urgent alerts by the bot (container "notifier", has the bot token only)
 admin                        web panel: state and which chats are saved (container "admin", no session, no texts)
 recognize                    voice messages and photos as text (container "recognizer", no session, no texts)
-courier                      what an app that asks to be connected says of itself (container "courier", nothing but the way out)
+courier                      what an app that asks to be connected says of itself, and telling the apps that wait for it that there
+                             is a new message (container "courier", nothing but the way out)
 index                        attachments as rows for search and sql (container "indexer", no session)
 status                       chats of the folder, message counts, heartbeat, open items
 keygen [--dir /secrets]      key pair for sealed secrets: master.key (private, copy offline) and master.pub; with

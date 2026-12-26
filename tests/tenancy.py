@@ -437,7 +437,7 @@ async def writing_at_once() -> None:
 
 async def connected_apps() -> None:
     """Only the panel gives an app access, and only as a code. The server makes tokens of it and takes access away, and never gives it.
-    The courier sees nothing but the addresses it goes to."""
+    The courier sees nothing but the addresses it goes to, what it posts there, and which messages wake an app: numbers and time."""
     pool = await common.connect_db()
     adm, mcp, ro = [await asyncpg.connect(url) for url in (ADM_URL, MCP_URL, SQL_URL)]
     grant = await adm.fetchval("INSERT INTO core.app_grants (client_id, name, redirect_host, resource) VALUES ('https://a.example/c', 'А', 'a.example', "
@@ -454,19 +454,45 @@ async def connected_apps() -> None:
         await denied(mcp, q)
     for q in ("SELECT * FROM core.app_clients", "SELECT * FROM core.app_grants", "SELECT * FROM core.app_tokens"):
         await denied(ro, q)
+    # what wakes an app: the server asks for it, the courier alone says that the address wants it, and reads the secret; the panel looks on
+    await mcp.execute("INSERT INTO core.app_events (id, grant_id, url, chat_id, secret, expires_at) VALUES ('sub_a', $1, 'https://a.example/e', NULL, 'whsec_x', now())", grant)
+    await mcp.execute("UPDATE core.app_events SET secret = 'whsec_y', created_at = now(), expires_at = now() + interval '1 hour'")
+    for q in ("SELECT secret FROM core.app_events", "UPDATE core.app_events SET verified_at = now()", "UPDATE core.app_events SET url = ''", "UPDATE core.app_events SET chat_id = 1",
+              "INSERT INTO core.app_events (id, grant_id, url, secret, expires_at, verified_at) VALUES ('sub_b', 1, '', '', now(), now())",
+              "SELECT * FROM core.app_deliveries", "INSERT INTO acc_1.wake_chats (chat_id) VALUES (1)", "DELETE FROM acc_1.wake_chats"):
+        await denied(mcp, q)
+    for q in ("SELECT secret FROM core.app_events", "UPDATE core.app_events SET expires_at = now()", "DELETE FROM core.app_events", "SELECT * FROM core.app_deliveries",
+              "SELECT * FROM acc_1.wake_messages"):
+        await denied(adm, q)
+    for q in ("SELECT * FROM core.app_events", "SELECT * FROM core.app_deliveries", "SELECT * FROM wake_chats", "SELECT * FROM acc_1.wake_messages"):
+        await denied(ro, q)
+    await pool.execute("INSERT INTO chats (id, title, enabled) VALUES (5, 'Чат', true), (6, 'Інший', true), (7, 'Закритий', true); INSERT INTO closed_chats (chat_id) VALUES (7); "
+                       "INSERT INTO messages (chat_id, msg_id, date, text, out, deleted) SELECT c, n, now() - interval '1 hour' * (n = 4)::int, 'слова', n = 2, n = 3 "
+                       "FROM unnest('{5,6,7}'::bigint[]) c, generate_series(1, 4) n")
+    await adm.execute("INSERT INTO acc_1.wake_chats (chat_id, title, at) VALUES (5, 'Чат', now() - interval '1 minute'), (7, 'Закритий', now() - interval '1 minute')")
     await adm.execute("INSERT INTO core.app_clients (client_id) VALUES ('https://a.example/c')")
     async with pool.acquire() as con:
         await con.execute("SET ROLE courier_app")
         assert await con.fetchval("UPDATE core.app_clients SET document = '{}', error = '' RETURNING client_id") == "https://a.example/c"
+        assert await con.fetchval("UPDATE core.app_events SET verified_at = now(), error = '' RETURNING secret") == "whsec_y"
+        # neither his own words, nor what was deleted or written before, nor another chat, nor a closed one
+        assert [tuple(r)[:2] for r in await con.fetch("SELECT * FROM acc_1.wake_messages")] == [(5, 1)] and len(await con.fetch("SELECT id, enabled FROM core.accounts")) >= 1
+        await con.execute("INSERT INTO core.app_deliveries (sub_id, account_id, chat_id, msg_id, at) VALUES ('sub_a', 1, 5, 1, now())")
+        for q in ("UPDATE core.app_events SET url = ''", "UPDATE core.app_events SET secret = ''", "UPDATE core.app_events SET expires_at = now()", "SELECT client_id FROM core.app_grants",
+                  "INSERT INTO core.app_events (id, grant_id, url, secret, expires_at) VALUES ('sub_b', 1, '', '', now())", "SELECT * FROM acc_1.messages",
+                  "SELECT * FROM acc_1.v_messages", "SELECT * FROM acc_1.wake_chats", "SELECT * FROM u_1.closed_chats", "SELECT name FROM core.accounts"):
+            await denied(con, q)
         for q in ("SELECT * FROM core.app_grants", "SELECT * FROM core.app_tokens", "SELECT * FROM core.accounts", "SELECT * FROM core.sessions", "SELECT * FROM core.users",
                   "SELECT * FROM acc_1.chats", "SELECT * FROM u_1.directory", "UPDATE core.app_clients SET client_id = ''", "DELETE FROM core.app_clients",
                   "INSERT INTO core.app_clients (client_id) VALUES ('https://b.example/c')"):
             await denied(con, q)
         await con.execute("RESET ROLE")
     assert not await pool.fetch("SELECT r, t FROM unnest(ARRAY['agent_ro', 'indexer_app', 'recognizer_app', 'connector_app']) r, unnest(ARRAY['app_clients', "
-                                "'app_grants', 'app_tokens']) t WHERE has_any_column_privilege(r, 'core.' || t, 'SELECT, INSERT, UPDATE') OR has_table_privilege(r, 'core.' || t, 'DELETE')")
+                                "'app_grants', 'app_tokens', 'app_events', 'app_deliveries']) t WHERE has_any_column_privilege(r, 'core.' || t, 'SELECT, INSERT, UPDATE') OR has_table_privilege(r, 'core.' || t, 'DELETE')")
     # taken away: the tokens go with it, whoever does it
     assert await adm.fetchval("DELETE FROM core.app_grants RETURNING id") == grant and await pool.fetchval("SELECT count(*) FROM core.app_tokens") == 0
+    assert await pool.fetchval("SELECT (SELECT count(*) FROM core.app_events) + (SELECT count(*) FROM core.app_deliveries)") == 0
+    await pool.execute("DELETE FROM messages; DELETE FROM chats WHERE id IN (5, 6, 7); DELETE FROM closed_chats; DELETE FROM wake_chats")
     for con in (adm, mcp, ro):
         await con.close()
     await pool.close()

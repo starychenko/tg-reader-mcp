@@ -13,7 +13,7 @@ import re
 import secrets
 import time
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qsl, urlencode
 
 import asyncpg
@@ -30,11 +30,14 @@ AUTHORIZE = "/oauth/authorize"         # a page of the panel
 CODE, ACCESS, REFRESH = timedelta(minutes=2), timedelta(hours=1), timedelta(days=60)
 AGAIN = 60      # seconds: a token of one use that comes twice within them is a lost answer or two workers, later it is a copy
 REFUSED = 60    # seconds a token that did not fit is not looked for again
+EVENT = "telegram.message.created"   # what wakes an app: events.py offers it, the courier posts it
 CHALLENGE = re.compile(r"[A-Za-z0-9_-]{43}")
 # a site by its name in small Latin letters: neither a number nor one of our own containers. What follows the host begins with / or ?, so that
 # nobody can read another host in it than the one shown
 SITE = r"https://((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*)"
 CLIENT_ID = re.compile(SITE + r'(?::443)?/(?!(?:[^?]*/)?\.\.?(?:[/?]|$))[!"$-~]+')
+# where an app wants to hear of new messages (events.py)
+HOOK = re.compile(SITE + r'(?::443)?(?:[/?][!"$-~]*)?')
 # or a program on the computer of the owner, at any port (RFC 8252)
 REDIRECT = re.compile(rf"(?:{SITE}|http://(localhost|127\.0\.0\.1|\[::1\]))" + r'(:\d{1,5})?((?:[/?][!"$-~]*)?)')
 
@@ -81,6 +84,12 @@ def host_of(client_id: str) -> str:
     return m[1]
 
 
+def hook_host(url: str) -> str | None:
+    """None: nothing is posted to such an address, wherever it leads."""
+    m = HOOK.fullmatch(url) if len(url) <= 2000 else None
+    return m and m[1]
+
+
 def client_of(query: str) -> str:
     """The address of the app's document. Wrong: what it asks is not worth going there."""
     q = _fields(query)
@@ -123,6 +132,11 @@ def back(ask: Ask, **answer: str) -> str:
     """Where the browser of the owner goes with the answer."""
     more = answer | ({"state": ask.state} if ask.state else {}) | {"iss": cfg.mcp_origin}
     return ask.redirect_uri + ("&" if "?" in ask.redirect_uri else "?") + urlencode(more)
+
+
+def utc(at: datetime) -> str:
+    """For the apps: no part of a second."""
+    return f"{at.astimezone(timezone.utc):%Y-%m-%dT%H:%M:%SZ}"
 
 
 def _hash(token: str) -> bytes:

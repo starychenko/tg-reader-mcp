@@ -34,7 +34,7 @@ import aiohttp
 import asyncpg
 from aiohttp import web
 
-from . import accounts, chats as chat_actions, confirm, groups, journal, oauth, permits, schema, settings, sight
+from . import accounts, chats as chat_actions, confirm, courier, groups, journal, oauth, permits, schema, settings, sight
 from .accounts import Account
 from .common import PANEL_NOTE, REGULAR_NOTE
 from .config import SERVICE_CHATS, Config, cfg
@@ -285,13 +285,13 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                      WHERE chat_id NOT IN (SELECT id FROM dialogs))
                SELECT d.id, coalesce(nullif(d.title, ''), x.title, s.title, '') AS title, d.kind, d.username, d.folders, d.last_date, d.gone, coalesce(c.enabled, false) AS saved,
                       c.backfill_done AND c.synced_msg_id IS NOT NULL AS done, p.chat_id IS NOT NULL AS purging,
-                      x.chat_id IS NOT NULL AS closed, w.chat_id IS NOT NULL AS direct, r.mode, r.note, coalesce(m.n, 0) AS n, m.since, m.days, coalesce(m.files, 0) AS files, a.days30, a.capped,
+                      x.chat_id IS NOT NULL AS closed, w.chat_id IS NOT NULL AS direct, k.chat_id IS NOT NULL AS wakes, r.mode, r.note, coalesce(m.n, 0) AS n, m.since, m.days, coalesce(m.files, 0) AS files, a.days30, a.capped,
                       s.chat_id IS NOT NULL OR EXISTS (SELECT 1 FROM chosen_chats o JOIN v_admin_state g ON
                           (g.key, g.value) IN (('migrated:' || o.chat_id, d.id::text), ('migrated:' || d.id, o.chat_id::text))) AS chosen
                FROM d LEFT JOIN chats c ON c.id = d.id LEFT JOIN chat_rules r ON r.chat_id = d.id
                LEFT JOIN m ON m.chat_id = d.id LEFT JOIN activity a ON a.chat_id = d.id
                LEFT JOIN purge_requests p ON p.chat_id = d.id LEFT JOIN closed_chats x ON x.chat_id = d.id
-               LEFT JOIN direct_chats w ON w.chat_id = d.id LEFT JOIN chosen_chats s ON s.chat_id = d.id WHERE NOT d.id = ANY($1::bigint[]) ORDER BY d.last_date DESC NULLS LAST""", list(SERVICE_CHATS), lost)
+               LEFT JOIN direct_chats w ON w.chat_id = d.id LEFT JOIN wake_chats k ON k.chat_id = d.id LEFT JOIN chosen_chats s ON s.chat_id = d.id WHERE NOT d.id = ANY($1::bigint[]) ORDER BY d.last_date DESC NULLS LAST""", list(SERVICE_CHATS), lost)
         me, seen = await own_id(pool), await sight.now(pool)
         c = request["cfg"]
         out, folders, work = [], saved_folders(c), {f.lower() for f in settings.work_folders(c)}
@@ -314,6 +314,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 "saved": want, "closed": r["closed"], "gone": r["gone"], "own": r["id"] == me,
                 # agents: what they see now; chosen and by_folder hold also while they see all the chats. To write there at once they have to see it
                 "sees": seen.sees(r["id"]), "chosen": r["chosen"], "by_folder": by[0]["name"] if by else None, "direct": r["direct"] and seen.sees(r["id"]),
+                "wakes": r["wakes"] and want and seen.sees(r["id"]),   # a new message here wakes the apps that asked for it
                 "pending": want != r["saved"] and not r["gone"],   # asked for, the collector has not picked it up yet
                 "done": bool(r["done"]) if r["saved"] else None,
                 "note": r["note"], "n": r["n"], "since": r["since"].isoformat() if r["since"] else None,
@@ -323,7 +324,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 "hint": None if r["gone"] or r["closed"] else hint(c, r["kind"], want, None if r["saved"] and not r["done"] else days,
                                                     r["mode"], r["note"], in_folder),
             })
-        return web.json_response({"chats": out, "sight": {"only": seen.chosen is not None, "folders": list(picked.values()), "all": every}})
+        return web.json_response({"chats": out, "wake_on": bool(cfg.mcp_origin), "sight": {"only": seen.chosen is not None, "folders": list(picked.values()), "all": every}})
 
     async def own_schemas(db, which: str = "") -> list[str]:
         """Of all the accounts of the user, whichever one the page shows. One turned off has no page and no collector."""
@@ -367,6 +368,8 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         async with pool.acquire() as con, con.transaction():
             if save:
                 await con.execute("DELETE FROM purge_requests WHERE chat_id = $1", chat_id)
+            else:   # an agent may save it again, and only the owner lets a chat wake an app
+                await con.execute("DELETE FROM wake_chats WHERE chat_id = $1", chat_id)
             await journal.change(con, HERE + request["account"] + of_chat(d["title"], chat_id)
                                  + (tr("save", "зберігати") if save else tr("do not save", "не зберігати")),
                                  "rule", chat_id, mode and {"mode": mode, "note": note}, account_id=request["id"], chat_id=chat_id, owner=True)
@@ -420,6 +423,32 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                 await audit(con, request["account"] + of_chat(d["title"], chat_id)
                             + (tr("the agent writes here at once", "агент пише сюди одразу") if on else
                                tr("the agent writes here only what you have confirmed", "агент пише сюди лише з підтвердженням")))
+        return web.json_response({"ok": True})
+
+    async def wake(request: web.Request):
+        """Whether a new message there wakes the apps that asked to be woken: they learn which one it is and read it themselves."""
+        try:
+            chat_id, on = int(request.match_info["id"]), (await request.json())["on"]
+            if not isinstance(on, bool) or on and not cfg.mcp_origin:
+                raise TypeError
+        except (ValueError, KeyError, TypeError):
+            raise web.HTTPBadRequest(reason=BAD) from None
+        d = await find(request["db"], chat_id)
+        saved = d["mode"] == "include" or d["mode"] != "exclude" and bool({f.lower() for f in d["folders"]} & saved_folders(request["cfg"]))
+        hidden, own = not (await sight.now(request["db"])).sees(chat_id), await own_id(request["db"])
+        for no, why in ((d["closed"], tr("the chat is closed to the agent: open it first", "чат закритий для агента: спершу відкрий його")),
+                        (d["gone"], tr("the chat is no longer in Telegram", "чату вже немає в Telegram")),
+                        (hidden, tr("agents do not see this chat: add it to the chosen ones first", "агенти не бачать цього чату: спершу додай його до вибраних")),
+                        (chat_id == own, tr("only you write to Saved Messages, and what you write wakes nobody", "у Збережене пишеш лише ти, а твоє нікого не будить")),
+                        (not saved, tr("only a saved chat wakes an app: save it first", "будить застосунок лише збережений чат: спершу зберігай його"))):
+            if on and no:
+                return web.json_response({"error": why}, status=409)
+        async with request["db"].acquire() as con, con.transaction():
+            if await con.fetchval("INSERT INTO wake_chats (chat_id, title) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING 1", chat_id, d["title"]) if on else \
+                    await con.fetchval("DELETE FROM wake_chats WHERE chat_id = $1 RETURNING 1", chat_id):
+                await audit(con, request["account"] + of_chat(d["title"], chat_id)
+                            + (tr("a new message here wakes connected apps", "нове повідомлення тут будить підключені застосунки") if on else
+                               tr("messages here wake no app any more", "повідомлення звідси більше не будять застосунків")))
         return web.json_response({"ok": True})
 
     async def put_chosen(request: web.Request):
@@ -923,13 +952,33 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
     def of_app(client_id: str, name: str) -> str:
         return tr(f'app {oauth.host_of(client_id)} ("{name}"): ', f'застосунок {oauth.host_of(client_id)} ("{name}"): ')
 
+    async def subscriptions() -> dict[int, list[dict]]:
+        """What each app is told of now (events.py), by its core.app_grants.id."""
+        rows = await (await pools.user(user_id())).fetch(
+            "SELECT e.grant_id, e.url, e.chat_id, e.expires_at, e.error, g.client_id FROM core.app_events e JOIN core.app_grants g ON g.id = e.grant_id "
+            "WHERE e.verified_at IS NOT NULL AND e.expires_at > now() ORDER BY e.created_at, e.id")
+        accs, waking = await mine() if rows else [], []
+        for a in accs:
+            for r in await (await pools.get(a)).fetch(
+                    "SELECT w.chat_id, coalesce(nullif(d.title, ''), w.title) AS title, d.username FROM wake_chats w JOIN chats c ON c.id = w.chat_id AND c.enabled "
+                    f"LEFT JOIN dialogs d ON d.id = w.chat_id WHERE {schema.visible('w.chat_id')} ORDER BY 2, 1"):
+                waking.append((r["chat_id"], {"title": shown(r["title"]) or r["username"] or str(r["chat_id"]), "account": a.title if len(accs) > 1 else None}))
+        out: dict[int, list[dict]] = {}
+        for r in rows:
+            host = oauth.hook_host(r["url"])
+            out.setdefault(r["grant_id"], []).append({
+                "all": r["chat_id"] is None, "chats": [chat for n, chat in waking if r["chat_id"] in (None, n)],
+                "host": None if host == oauth.host_of(r["client_id"]) else host, "until": r["expires_at"].isoformat(), "error": courier.told(r["error"])})
+        return out
+
     async def apps(_request: web.Request):
         rows = await (await pools.user(user_id())).fetch(   # one that has not come for its tokens, or not for so long that they are over, is not connected
             "SELECT id, client_id, name, created_at, used_at FROM core.app_grants WHERE resource = $1 AND used_at > now() - $2::interval "
             "ORDER BY created_at DESC, id DESC", oauth.RESOURCE, oauth.REFRESH) if cfg.mcp_origin else []
+        told = await subscriptions() if rows else {}
         return web.json_response({"on": bool(cfg.mcp_origin), "url": oauth.RESOURCE, "apps": [
             {"id": r["id"], "host": oauth.host_of(r["client_id"]), "name": r["name"], "connected_at": r["created_at"].isoformat(),
-             "used_at": r["used_at"].isoformat()} for r in rows]})
+             "used_at": r["used_at"].isoformat(), "subscriptions": told.get(r["id"], [])} for r in rows]})
 
     async def revoke(request: web.Request):
         async with (await pools.user(user_id())).acquire() as con, con.transaction():
@@ -997,7 +1046,7 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                     web.get("/api/people", people), web.post("/api/people", person),
                     web.post("/api/groups", group), web.post("/api/groups/{id:[0-9]{1,9}}", group),
                     web.post("/api/groups/{id:[0-9]{1,9}}/{step:merge|delete}", group),
-                    web.post("/api/chats/{id:-?[0-9]{1,18}}/direct", allow), web.post("/api/writes", put_writes),
+                    web.post("/api/chats/{id:-?[0-9]{1,18}}/direct", allow), web.post("/api/chats/{id:-?[0-9]{1,18}}/wake", wake), web.post("/api/writes", put_writes),
                     web.get("/api/agent", agent), web.post("/api/requests/{id:[0-9]{1,18}}", answer),
                     web.post("/api/journal/{id:[0-9]{1,18}}/undo", undo),
                     web.get("/api/decisions", decisions), web.post("/api/decisions/{id:[0-9]{1,9}}", decision),

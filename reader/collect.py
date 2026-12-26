@@ -588,7 +588,8 @@ class Collector:
         """A basic group that became a supergroup goes on under another id (old, new, title, since when), and the owner's
         rule goes over to it. Once for a group: from then on the rule of the new chat is his, taken off it must not come
         back. Closed to the agent they are both or none: the old one keeps what was written before, under the same title.
-        From here on the panel closes and opens the two together."""
+        From here on the panel closes and opens the two together. If it wakes apps (events.py), the new one goes
+        on doing so; an app that asked for the old id alone is refused when it renews, instead of hearing nothing for ever."""
         for old, new, title, since in grown:
             async with self.pool.acquire() as con, con.transaction():
                 if not await con.fetchval("INSERT INTO state (key, value) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING true",
@@ -603,11 +604,17 @@ class Collector:
                 closed = await con.fetchval("INSERT INTO closed_chats (chat_id, title) SELECT id, $2 FROM unnest($1::bigint[]) AS id "
                                             "WHERE EXISTS (SELECT 1 FROM closed_chats WHERE chat_id = ANY($1)) "
                                             "ON CONFLICT DO NOTHING RETURNING true", [old, new], title)
-                if closed or mode:
+                wakes = not cfg.lite and await con.fetchval(
+                    "WITH gone AS (DELETE FROM wake_chats WHERE chat_id = $1 RETURNING title, at) INSERT INTO wake_chats (chat_id, title, at) "
+                    "SELECT $2, title, at FROM gone ON CONFLICT DO NOTHING RETURNING true", old, new)
+                if closed or mode or wakes:
                     said = [tr("it is closed to the agent too", "вона теж закрита для агента")] if closed else []
                     if mode:
                         rule = tr("save", "зберігати") if mode == "include" else tr("do not save", "не зберігати")
                         said.append(tr(f'the rule "{rule}" goes on with it', f'правило "{rule}" перейшло на неї'))
+                    if wakes:
+                        said.append(tr("a new message there wakes connected apps as before",
+                                       "нове повідомлення там і далі будить підключені застосунки"))
                     group = " ".join(title.split())[:60]
                     await con.execute("INSERT INTO audit (text) VALUES ($1)", tr(
                         f'not the agent but the chat reader itself: the group "{group}" has become a supergroup ({new}), {", ".join(said)}',

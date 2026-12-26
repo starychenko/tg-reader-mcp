@@ -56,12 +56,13 @@ async def may_reopen(con, chat_ids: list[int]) -> None:
 
 
 async def reopen(con, chat_ids: list[int]) -> bool:
-    """Only at the owner's own word. To write there at once is asked anew: he opens it to be read. ValueError: not now."""
+    """Only at the owner's own word. To write there at once and to be woken by it is asked anew: he opens it to be read. ValueError: not now."""
     await may_reopen(con, chat_ids)
     old = await con.fetch("DELETE FROM closed_chats WHERE chat_id = ANY($1::bigint[]) RETURNING chat_id", chat_ids)
     if old:
         for acc in await accounts(con):
-            await con.execute(f"DELETE FROM {acc}direct_chats WHERE chat_id = ANY($1::bigint[])", chat_ids)
+            for table in ("direct_chats",) if cfg.lite else ("direct_chats", "wake_chats"):
+                await con.execute(f"DELETE FROM {acc}{table} WHERE chat_id = ANY($1::bigint[])", chat_ids)
         await _refresh(con)
     return bool(old)
 

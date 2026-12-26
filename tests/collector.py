@@ -1167,6 +1167,30 @@ async def grown_group() -> None:
         assert (TEAM in await synced()) == (mode == "exclude") and await DB.fetchval("SELECT count(*) FROM audit") == 1
 
 
+async def grown_wakes() -> None:
+    """A group that wakes connected apps goes on doing so as a supergroup, from the day it was chosen: also by what was written before the
+    collector has looked. The dead one wakes nobody any more."""
+    tg, col = await fresh(GROUP)
+    since = NOW - timedelta(minutes=30)
+    await DB.execute("INSERT INTO wake_chats (chat_id, title, at) VALUES ($1, 'Група', $2)", GROUP, since)
+    try:
+        await col.sync_dialogs()
+        assert [tuple(r) for r in await DB.fetch("SELECT chat_id, at FROM wake_chats")] == [(GROUP, since)]
+        old = tg.entities[GROUP]
+        old.deactivated, old.migrated_to = True, T.InputChannel(500, 1)
+        tg.dialogs, tg.chats[TEAM] = [GROUP, TEAM], [message(TEAM, 1, "після", days=0.01)]
+        for _ in range(2):
+            await col.sync_dialogs()
+            await col.resolve_saved()
+            assert [tuple(r) for r in await DB.fetch("SELECT * FROM wake_chats")] == [(TEAM, "Група", since)]
+        [said] = await DB.fetch("SELECT text FROM audit WHERE sent_at IS NULL")
+        assert "Група" in said[0] and "правило" in said[0] and "будить" in said[0], said
+        await until_sleep(col.poll_loop())
+        assert [tuple(r) for r in await DB.fetch("SELECT chat_id, msg_id FROM wake_messages")] == [(TEAM, 1)]
+    finally:
+        await DB.execute("DELETE FROM wake_chats")
+
+
 async def grown_before() -> None:
     """The group had become a supergroup before this version, and the owner turned off the dead one left in the list: that
     was about it alone. A rule older than the supergroup goes over also then."""
@@ -4299,7 +4323,7 @@ async def write_asked() -> None:
 CHECKS = (which_chats, closed_chats, closed_group_grew, reading, quiet_chats, told_to_wait, edits, links_kept, quotes_kept, reactions_kept,
           polls_kept, rich_kept, reaction_is_no_edit, reaction_on_its_own, silence_reactions, read_once_more, files, one_broken_chat,
           room, asked_to_forget, replaced_photo, replaced_meanwhile,
-          replaced_same_size, replaced_big, progress, deeper, deletions, deletion_takes_all, new_before_old, history_in_turns, deletions_in_the_digest, deleted_while_off, deleted_while_reading, edited_and_deleted, grown_group, grown_before, grown_team, heartbeat,
+          replaced_same_size, replaced_big, progress, deeper, deletions, deletion_takes_all, new_before_old, history_in_turns, deletions_in_the_digest, deleted_while_off, deleted_while_reading, edited_and_deleted, grown_group, grown_wakes, grown_before, grown_team, heartbeat,
           silence, silence_cut_short, silence_short_chat, silence_all_gone, silence_many_gone, silence_meanwhile,
           silence_busy_chat, file_trouble, seen_once, limits_raised, stored_while_cleaning, changed_while_downloading, downloaded_and_changed_at_once, full_disk, asked_once, flood, unreadable_chats, unreadable_again, database_away, telegram_away,
           new_chat_hiccup, asked_in_the_pause, list_refused, lost_login, account_process, foreign_session, login_gone, without_login, busy_start,
