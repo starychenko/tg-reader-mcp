@@ -15,6 +15,7 @@ That nothing is changed in Telegram is enforced, not just intended: ReadOnlyClie
 that change something (WRITES) pass one by one, each permitted by writes.py after it has looked at what the owner allows.
 """
 import asyncio
+import contextlib
 import errno
 import json
 import logging
@@ -43,10 +44,11 @@ from telethon.tl.types import (
     Channel, ChannelForbidden, Chat, ChatEmpty, ChatForbidden, User, UserEmpty, DialogFilter, DialogFilterChatlist,
     InputDialogPeer, InputPeerSelf, PeerChannel,
     MessageMediaPhoto, MessageMediaDocument, MessageMediaWebPage,
-    MessageMediaGeo, MessageMediaContact, MessageMediaPoll, MessageMediaToDo, MessageActionChatMigrateTo, UpdateMessageReactions, UpdateNewMessage,
+    MessageMediaGeo, MessageMediaContact, MessageMediaPoll, MessageMediaToDo, MessageActionChatMigrateTo, UpdateDialogFilter, UpdateDialogFilters,
+    UpdateMessageReactions, UpdateNewMessage,
 )
 
-from . import confirm, content, schema, sessions, settings
+from . import confirm, content, schema, sessions, settings, sight
 from .crypto import CryptoError, seal
 from .common import MaskSecrets, alert_key, get_state, raise_alert, set_state
 from .config import SERVICE_CHATS, cfg
@@ -386,6 +388,7 @@ class Collector:
         self.well: dict[int, datetime] = {}      # since when a chat is read without a failure
         self.folder_peers: dict[str, dict[int, object]] = {}
         self.dialogs_at = datetime.min.replace(tzinfo=timezone.utc)
+        self.folders_changed = asyncio.Event()   # in Telegram, just now: the list of chats is read again without delay
         self.forums: set[int] = set()            # dialogs that are forums (have topics)
         self.topics_due = False
         self.downloaded = 0                      # bytes since the last look at MEDIA_MAX_GB
@@ -608,6 +611,14 @@ class Collector:
     async def closed(self) -> set[int]:
         """The chats an agent never gets: those the owner closed in the panel and Telegram's own."""
         return SERVICE_CHATS | {r["chat_id"] for r in await self.pool.fetch("SELECT chat_id FROM closed_chats")}
+
+    async def sight(self) -> sight.Sight:
+        """What agents see now."""
+        return await sight.now(self.pool)
+
+    async def to_look_again(self) -> bool:
+        """Whether the list of chats and the rules wait to be read again: the owner has changed something, here or in Telegram."""
+        return self.folders_changed.is_set() or bool(await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"))
 
     async def resolve_saved(self) -> None:
         """Saved chats = chats of READ_FOLDERS + include rules - exclude rules - closed chats."""
@@ -848,12 +859,13 @@ class Collector:
 
     async def pause(self, seconds: int) -> None:
         for left in range(seconds, 0, -60):
-            await asyncio.sleep(min(left, 60))
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.folders_changed.wait(), min(left, 60))
             try:
                 await self.beat()
                 # the owner has changed something in the panel, which promises him minutes. Not purge_requests: a request
                 # stays there for a while after it is done
-                if await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+                if await self.to_look_again():
                     return
             except Exception:  # noqa: BLE001 - the database is away: the next pass says so
                 log.exception("heartbeat")
@@ -899,12 +911,15 @@ class Collector:
 
     async def poll_chats(self) -> bool:
         """One pass over the saved chats: what is new in each of them, then a while for the old. False: it did not come to the
-        new messages of all, because Telegram asks to wait or there is no connection."""
+        new messages of all, because Telegram asks to wait, there is no connection, or the folders have changed: what agents see
+        may go by them, and a pass over many chats takes minutes."""
         for gone in {*self.failing, *self.told} - set(self.peers):   # a chat no longer saved is no longer failing
             self.readable(gone)
         self.looked_back = 0.0
         last = await self.last_messages()
         for chat_id, peer in list(self.peers.items()):
+            if self.folders_changed.is_set():
+                return False
             try:
                 # alive between chats too, whatever became of the last one: a long catch-up, a FloodWait or a row of failures
                 # must not look like a dead collector
@@ -939,7 +954,7 @@ class Collector:
                     continue
                 try:
                     await self.beat()
-                    if time.monotonic() > until or await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+                    if time.monotonic() > until or await self.to_look_again():
                         return
                     if not left_by_silence:
                         log.info("chat %s: +%s old", chat_id, await self.read_back(chat_id, peer))
@@ -1029,8 +1044,8 @@ class Collector:
             except Exception:  # noqa: BLE001 - the last known settings stay
                 log.exception("settings")
             try:
-                if datetime.now(timezone.utc) - self.dialogs_at > timedelta(minutes=cfg.dialogs_min) \
-                        or await self.pool.fetchval("SELECT value FROM state WHERE key = 'rules_changed'"):
+                if datetime.now(timezone.utc) - self.dialogs_at > timedelta(minutes=cfg.dialogs_min) or await self.to_look_again():
+                    self.folders_changed.clear()
                     await set_state(self.pool, "rules_changed", "")
                     try:
                         await self.sync_dialogs()
@@ -1286,6 +1301,10 @@ class Collector:
             async with in_turn:   # not before an edit of the same message: that would bring it back
                 # of a chat not saved now as well: it may come back, and with it all that is stored of it
                 await self.forget(list(event.deleted_ids), event.chat_id)
+
+        @self.client.on(events.Raw((UpdateDialogFilter, UpdateDialogFilters)))
+        async def on_folders(_update):
+            self.folders_changed.set()
 
         @self.client.on(events.Raw(UpdateNewMessage))
         async def on_new(update):

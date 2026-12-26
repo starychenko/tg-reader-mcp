@@ -1410,10 +1410,10 @@ assert cfg.text_retention_days >= cfg.retention_days
 from reader import admin, collect
 assert [admin.plan(f, s) for f, s in ((True, True), (True, False), (False, True), (False, False))] == \
     [None, "exclude", "include", None]
-from reader import mcp_server, scope, writes
+from reader import mcp_server, scope, sight
 from reader.config import SERVICE_CHATS
 assert cfg.regular_days == 8 and {777000, 42777, 489000, 93372553} == SERVICE_CHATS   # login codes, bot tokens
-assert all(m.SERVICE_CHATS is SERVICE_CHATS for m in (admin, collect, mcp_server, scope, writes))
+assert all(m.SERVICE_CHATS is SERVICE_CHATS for m in (admin, collect, mcp_server, scope, sight))
 assert admin.hint(cfg, "user", False, 8, None, None, False) == "add" and admin.hint(cfg, "user", False, 7, None, None, False) is None
 assert admin.hint(cfg, "user", False, 20, "exclude", None, False) is None and admin.hint(cfg, "supergroup", False, 20, None, None, False) is None
 assert admin.hint(cfg, "user", True, 1, "include", "за проханням", False) is None

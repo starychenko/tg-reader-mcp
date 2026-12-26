@@ -46,7 +46,7 @@ from telethon.crypto import AuthKey  # noqa: E402
 from telethon.sessions import StringSession  # noqa: E402
 
 from reader import __main__ as cli  # noqa: E402
-from reader import accounts, collect, common, confirm, crypto, digest, indexer, internal, logins, mcp_server, notify, permits, questions, schema, scope, sessions, settings  # noqa: E402
+from reader import accounts, collect, common, confirm, crypto, digest, indexer, internal, logins, mcp_server, notify, permits, questions, schema, scope, sessions, settings, sight  # noqa: E402
 from reader.config import cfg  # noqa: E402
 from reader.internal import serve_internal  # noqa: E402
 
@@ -206,7 +206,7 @@ async def schemas() -> None:
 
     # a database of the previous release gets everything new on the next start, its data stays
     await pool.execute("DROP VIEW core.account_titles CASCADE; ALTER TABLE core.accounts DROP COLUMN label; "
-                       "DROP INDEX core.accounts_tg_id; DROP VIEW IF EXISTS u_1.v_decisions; DROP TABLE core.logins; "
+                       "DROP INDEX core.accounts_tg_id; DROP VIEW IF EXISTS u_1.v_decisions, acc_1.v_decisions, acc_2.v_decisions; DROP TABLE core.logins; "
                        "ALTER TABLE u_1.decisions DROP COLUMN account_id; "
                        "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector; "
                        "INSERT INTO u_1.audit (text) VALUES ('адмінка, чат: зберігати'), ('чат: зберігати'); "
@@ -332,13 +332,13 @@ def fake_collector(text: str):
         async def get_messages(self, _peer, ids):
             return types.Message(id=ids, peer_id=peer, date=datetime.now(timezone.utc), message=text)
 
-    async def closed():
-        return set()
+    async def all_seen():
+        return sight.Sight(frozenset(), None)
 
     async def dialog(chat_id=None):
         return {CHAT: peer}.get(chat_id)
 
-    return SimpleNamespace(dialog=dialog, client=Client(), closed=closed, all_peers={CHAT: peer}, peer_id=lambda _p: CHAT)
+    return SimpleNamespace(dialog=dialog, client=Client(), sight=all_seen, all_peers={CHAT: peer}, peer_id=lambda _p: CHAT)
 
 
 async def live() -> None:
@@ -1317,13 +1317,13 @@ async def tools() -> None:
                 asked.append(n)
                 yield types.Message(id=9, peer_id=peer or types.PeerChannel(1000000000 + n), date=datetime.now(timezone.utc),
                                     message=f"онлайн {n}")
-        async def closed():
-            return set()
+        async def all_seen():
+            return sight.Sight(frozenset(), None)
         peers = {c: types.PeerChannel(-c - 10 ** 12) for c in (CHAT, OWN1 if n == 1 else OWN2)}
 
         async def dialog(chat_id=None):
             return peers.get(chat_id)
-        return SimpleNamespace(dialog=dialog, client=Client(), closed=closed, all_peers=peers, peer_id=lambda _p: CHAT)
+        return SimpleNamespace(dialog=dialog, client=Client(), sight=all_seen, all_peers=peers, peer_id=lambda _p: CHAT)
 
     async def serve(n, opens):
         task = asyncio.create_task(serve_internal(live_account(n, opens), 111, n, 1))
@@ -1497,6 +1497,23 @@ async def tools() -> None:
     await tool_error(M.list_chats(), "немає підключених акаунтів")
     assert "логіст" in await M.who()
     await owner.execute("UPDATE core.accounts SET enabled = true")
+    # agents see only chosen chats: an account connected later has none, not even the chat that is chosen in another one
+    await owner.execute("INSERT INTO u_1.chosen_only (one) VALUES (true)")
+    await owner.execute("INSERT INTO acc_2.chosen_chats (chat_id) VALUES ($1)", OWN2)
+    async with owner.acquire() as con, con.transaction():
+        new = await schema.create_account(con, 1, 555, "Новий")
+    await owner.execute(f"INSERT INTO acc_{new}.state (key, value) VALUES ('heartbeat', ''), ('session', 'ok')")
+    for chat, title in ((OWN2, "Реклама"), (-4002, "Нова")):
+        await owner.execute(f"INSERT INTO acc_{new}.dialogs (id, title, kind) VALUES ($1, $2, 'supergroup')", chat, title)
+        await owner.execute(f"INSERT INTO acc_{new}.chats (id, title, kind, enabled) VALUES ($1, $2, 'supergroup', true)", chat, title)
+        await message(f"acc_{new}", chat, 5, "ціна новинка")
+    assert "новинка" not in await M.search_saved("ціна") and "ціна Реклама" in await M.search_saved("ціна")
+    assert "Нова" not in await M.list_chats() and await M.sql("SELECT account, id FROM v_dialogs") == f"account\tid\nробочий\t{OWN2}"
+    assert "ціна Реклама" in await M.read_saved(OWN2)   # one account has it, as far as an agent can see
+    for chat in (OWN2, -4002):
+        await tool_error(M.read_saved(chat, account="Новий"), "лише вибрані чати")
+    await owner.execute("DELETE FROM u_1.chosen_only")
+    assert "новинка" in await M.search_saved("ціна") and "новинка" in await M.read_saved("Нова")
     cfg.media_root = was
     await scope.pools.close()
     await owner.close()

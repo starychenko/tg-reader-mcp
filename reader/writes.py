@@ -29,9 +29,8 @@ from telethon.tl.types import (
 
 from . import confirm, content, journal, permits
 from .collect import CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
-from .config import SERVICE_CHATS
 from .lang import tr
-from .scope import OWNER_CLOSED, SERVICE_CLOSED
+from .scope import NOT_CHOSEN
 
 log = logging.getLogger("writes")
 LOOK = 2.0            # seconds between two looks for what the owner has confirmed
@@ -46,6 +45,8 @@ SEEN = ("message", "text", "reaction")   # the things other people see
 FOREVER = datetime(2038, 1, 19, tzinfo=timezone.utc)
 SETTLE = 10.0         # seconds for what was on its way when the connection ended
 QUOTED = 200          # characters of what was written without his yes, for the journal and the bot
+OPENS = tr("this would put the chat into a folder whose chats the owner lets agents see: only the owner does that, in Telegram itself",
+           "так чат потрапив би в теку, чати якої власник дозволив бачити агентам: це робить лише він, у самому Telegram")
 CONFIRMED = ("send", "edit", "delete", "react", "forward", "undo")   # the kinds of requests done here (the others: confirm.HERE)
 
 WORDS = {
@@ -192,9 +193,9 @@ def _copy_of(source):
     return lambda m: m.fwd_from is not None and (m.message, media_id(m)) == (source.message, media_id(source))
 
 
-async def open_peer(col, chat):
-    """Where to send a request about the chat. One closed to agents is refused here, whoever asks; read on every call: without the
-    list nothing is read or written."""
+async def open_peer(col, chat, owner: bool = False):
+    """Where to send a request about the chat. One hidden from agents is refused here; read on every call: without the list nothing is
+    read or written. owner: his own click, to which a chat that he has not chosen for agents is as good as any."""
     if isinstance(chat, str) and chat.startswith("@"):
         await col.dialog()
         peer = await col.client.get_input_entity(chat)
@@ -208,8 +209,8 @@ async def open_peer(col, chat):
                 if col.all_peers:
                     raise
                 raise NotYet from None
-    if (chat_id := col.peer_id(peer)) in await col.closed():
-        raise PermissionError(SERVICE_CLOSED if chat_id in SERVICE_CHATS else OWNER_CLOSED)
+    if (why := (await col.sight()).why(col.peer_id(peer))) and not (owner and why == NOT_CHOSEN):
+        raise PermissionError(why)
     return peer
 
 
@@ -371,6 +372,9 @@ class Writer:
         return {"archived": bool((await self._dialog(peer)).archived)}
 
     async def _put_archived(self, _ref: dict, peer, to: dict) -> None:
+        if not to["archived"]:
+            d = await self._dialog(peer)
+            await self._not_opened(d, lambda: setattr(d, "archived", False))
         await self.write(folders.EditPeerFoldersRequest([InputFolderPeer(peer, int(to["archived"]))]), "self")
 
     async def _is_muted(self, _ref: dict, peer) -> dict:
@@ -380,25 +384,48 @@ class Writer:
 
     async def _put_muted(self, _ref: dict, peer, to: dict) -> None:
         """Telegram takes the settings of a chat whole: the rest of them goes back as it was."""
-        s, until = (await self._dialog(peer)).dialog.notify_settings, to["until"]
+        d, until = await self._dialog(peer), to["until"]
+        s = d.dialog.notify_settings
+        if until in (None, "on") or datetime.fromisoformat(until) < FOREVER:   # for a time: then the sound comes back by itself
+            await self._not_opened(d, lambda: setattr(s, "mute_until", None))
         await self.write(account.UpdateNotifySettingsRequest(InputNotifyPeer(peer), InputPeerNotifySettings(
             mute_until=None if until is None else 0 if until == "on" else datetime.fromisoformat(until), show_previews=s.show_previews, silent=s.silent, sound=s.other_sound,
             stories_muted=s.stories_muted, stories_hide_sender=s.stories_hide_sender, stories_sound=s.stories_other_sound)), "self")
 
-    async def _folder(self, name: str) -> DialogFilter:
+    async def _folders(self) -> dict[str, DialogFilter | DialogFilterChatlist]:
         got = await self.client(messages.GetDialogFiltersRequest())
-        every = {(getattr(f.title, "text", f.title) or "").strip(): f for f in getattr(got, "filters", got) if isinstance(f, (DialogFilter, DialogFilterChatlist))}
+        return {(getattr(f.title, "text", f.title) or "").strip(): f for f in getattr(got, "filters", got) if isinstance(f, (DialogFilter, DialogFilterChatlist))}
+
+    async def _shown(self) -> set[str]:
+        """The folders whose chats the owner has chosen for agents to see. None for his own click: he may put there what he likes."""
+        return set() if self.owners else {r["name"].lower() for r in await self.pool.fetch("SELECT name FROM chosen_folders")}
+
+    async def _not_opened(self, d, change) -> None:
+        """A folder may leave out what is muted or archived. change: of the dialog as it was read. An agent does not bring a chat into a
+        folder that is chosen, nor when the mode is off: with it on, the chat would be seen."""
+        if not (names := await self._shown()):
+            return
+        there = [f for title, f in (await self._folders()).items() if title.lower() in names]
+        out = [f for f in there if not self._inside(f, d)]
+        change()
+        if any(self._inside(f, d) for f in out):
+            raise PermissionError(OPENS)
+
+    async def _folder(self, name: str) -> DialogFilter:
+        every = await self._folders()
         f = next((f for title, f in every.items() if title.lower() == name.strip().lower()), None)
         if isinstance(f, DialogFilterChatlist):
             raise PermissionError(tr(f'the folder "{name}" is shared with other people: only the owner changes it',
                                      f'тека "{name}" спільна з іншими людьми: її міняє лише власник'))
         if f is None:
+            if not self.owners and (await self.col.sight()).chosen is not None:   # what folders there are says something of the chats in them
+                raise ValueError(tr(f'there is no folder "{name}"', f'теки "{name}" немає'))
             there = ", ".join(title for title, f in every.items() if isinstance(f, DialogFilter)) or "-"
             raise ValueError(tr(f'there is no folder "{name}"; there are: {there}', f'теки "{name}" немає; є: {there}'))
         return f
 
-    def _inside(self, f: DialogFilter, d) -> bool:
-        ids = {"include": {self.col.peer_id(p) for p in (*f.pinned_peers, *f.include_peers)}, "exclude": {self.col.peer_id(p) for p in f.exclude_peers}}
+    def _inside(self, f: DialogFilter | DialogFilterChatlist, d) -> bool:
+        ids = {"include": {self.col.peer_id(p) for p in (*f.pinned_peers, *f.include_peers)}, "exclude": {self.col.peer_id(p) for p in getattr(f, "exclude_peers", ())}}
         return self.col.in_folder(f, d, d.id, ids)
 
     async def _is_folder(self, ref: dict, peer) -> dict:
@@ -407,6 +434,8 @@ class Writer:
 
     async def _put_folder(self, ref: dict, peer, to: dict) -> None:
         """A folder holds chats by a list and by their kind: what the list alone cannot do is said by the list of exceptions."""
+        if to["in"] and ref["folder"].strip().lower() in await self._shown():
+            raise PermissionError(OPENS)
         f, d, pinned = await self._folder(ref["folder"]), await self._dialog(peer), (to.get("raw") or {}).get("pinned")
 
         def without(peers: list) -> list:
@@ -750,6 +779,11 @@ class Writer:
     async def _undo(self, b: dict) -> dict:
         return {"text": await self.undo(int(b["change"]), locked=True), "change": None}
 
+    async def _hidden(self, ref: dict, about: int) -> bool:
+        """Whether the entry is of a chat agents do not see. A note in Saved Messages is their own: they write there without seeing it."""
+        seen, own = await self.col.sight(), self.me_id if ref["what"] == "message" else None
+        return any((why := seen.why(c)) and not (c == own and why == NOT_CHOSEN) for c in {ref["chat"], about})
+
     async def undo(self, change_id: int, owner: bool = False, locked: bool = False) -> str:
         """Puts one change back; returns its text, empty when that was done before. An agent takes back only what an agent has done, and
         what others see only where it may write at once now."""
@@ -759,14 +793,14 @@ class Writer:
         r = await self.pool.fetchrow("SELECT * FROM audit WHERE id = $1 AND kind = 'telegram' AND account_id = $2", change_id, self.account_id)
         ref = json.loads(r["ref"]) if r else {}
         # an entry the collector has not written says what the one who made it up wanted
-        if r is None or not r["by_collector"] or not owner and (r["made_by"] != "agent" or {ref["chat"], r["chat_id"]} & await self.col.closed()):
+        if r is None or not r["by_collector"] or not owner and (r["made_by"] != "agent" or await self._hidden(ref, r["chat_id"])):
             raise journal.missing(change_id)
         if r["undone_at"]:
             return ""
         if ref["chat"] == self.me_id:
             peer = InputPeerSelf()
         elif owner or ref["what"] not in SEEN:
-            peer = await open_peer(self.col, ref["chat"])
+            peer = await open_peer(self.col, ref["chat"], owner)
         else:
             peer, _ = await self._direct(ref["chat"])
         was, became, now = json.loads(r["was"]), json.loads(r["became"]), await self.state(ref, peer)
