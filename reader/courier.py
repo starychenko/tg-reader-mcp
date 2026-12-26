@@ -57,7 +57,7 @@ async def fetch(url: str) -> str:
                     body += part
                     if len(body) > DOCUMENT:
                         raise oauth.Wrong(tr(f"the site {host} answers with something too long", f"сайт {host} відповідає чимось задовгим"))
-        except (aiohttp.ClientError, TimeoutError, OSError):
+        except (aiohttp.ClientError, TimeoutError, OSError, ValueError):   # ValueError: a name no site can have, with 64 letters between two dots
             raise oauth.Wrong(tr(f"the site {host} does not answer", f"сайт {host} не відповідає")) from None
     try:
         text = body.decode("utf-8")
