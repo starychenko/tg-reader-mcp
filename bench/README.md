@@ -124,7 +124,7 @@ A call costs its name and arguments as compact JSON and the texts of its answer 
   chigwell/telegram-mcp, which has no other, is not in the third table.
 - **Speed, memory, limits of Telegram.** Without Telegram they mean nothing.
 - **Writing, media, speech, several accounts.** They differ too much in what they do to be put into one number.
-- **How often a model takes the right tool.** For our own tools there is [choose.py](choose.py) with [50 questions](questions.json); it
+- **How often a model takes the right tool.** For our own tools there is [choose.py](choose.py) with [57 questions](questions.json); it
   needs a paid model and is run by hand.
 
 Six words and one file are a small sample: they show how each way works, not how often it does in your chats.
