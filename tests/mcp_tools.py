@@ -1803,7 +1803,7 @@ async def chosen_chats(pool) -> None:
                             for x in (chat, nobody)]
                     assert said[0] == said[1] and not re.search(hidden, said[0]), (tool, p, chat, said)
                     if p != "older_than" or str(chat)[0] == "-":
-                        assert ("лише вибрані чати" if str(chat)[0] in "-@" else "не знайдено") in said[0], (tool, p, chat, said[0])
+                        assert "лише вибрані чати" in said[0] and (str(chat)[0] in "-@" or "не знайдено" in said[0]), (tool, p, chat, said[0])
 
     for t in ("requests", "audit", "owner_settings", "direct_chats", "decisions"):
         await pool.execute(f"DELETE FROM {t}")
@@ -1830,6 +1830,7 @@ async def chosen_chats(pool) -> None:
         r = await answers()
         assert not [(n, x) for n, x in r.items() if re.search(hidden, x) or "Склад" not in x and n != "status"], r
         assert r["chat_rules"].count("Чатів зберігається зараз: 1\n") == accounts and r["chat_rules"].count("лише чати, які вибрав") == accounts, r["chat_rules"]
+        assert all(r[n].count("лише вибрані чати") == accounts for n in ("list_chats", "waiting")), r   # they would be taken for all there is
         assert "рішення без чату" in r["decisions"] and "чекають власника: 1 " in r["status"], r
         assert "Немає місця" in r["status"] and "не всі чати в порядку" in r["status"], r["status"]
         assert r["search_files"].count("не розібрано файлів: 1") == accounts, r["search_files"]
@@ -1849,10 +1850,10 @@ async def chosen_chats(pool) -> None:
         # all of Telegram is not searched, and the tool for that is out of sight
         tools = {t.name for t in await M.mcp.list_tools()}
         assert "search_telegram" not in tools and "read_live" in tools and "лише вибрані чати" in await failure(M.search_telegram("ціни"))
-        # an empty answer says that there may be more, only then
+        # a search says that there may be more when it has found nothing, only then
         for call in (M.search_saved, M.search_files, M.list_chats):
             r = await call("нічогонемає")
-            assert "лише вибрані чати" in r and "лише вибрані чати" not in await call("склад"), r
+            assert "лише вибрані чати" in r and (call is M.list_chats or "лише вибрані чати" not in await call("склад")), r
         assert "лише вибрані чати" in await M.sql("SELECT 1 FROM v_chats WHERE false") and "лише вибрані чати" not in await M.sql("SELECT 1")
     assert await pool.fetchval("SELECT count(*) FROM requests") == 2 and not await pool.fetchval("SELECT count(*) FROM closed_chats")
 
@@ -1884,6 +1885,9 @@ async def chosen_chats(pool) -> None:
         return {int(n) for n in re.findall(r"^(-?\d+)$", await M.sql("SELECT id FROM v_dialogs ORDER BY id"), re.M)}
     await pool.execute("DELETE FROM chosen_chats")
     assert await seen() == set() and "лише вибрані чати" in await failure(M.read_saved(store))
+    await pool.execute("UPDATE audit SET made_by = 'nobody' WHERE chat_id IS NULL AND made_by = 'agent'")   # the only one that is not of a chat
+    assert await M.changes() == "Ще нічого не змінювали. Власник дає агентам бачити лише вибрані чати."
+    await pool.execute("UPDATE audit SET made_by = 'agent' WHERE made_by = 'nobody'")
     await pool.execute("INSERT INTO chosen_folders (name) VALUES ('РОБОТА')")
     await pool.execute("UPDATE dialogs SET folders = $1 WHERE id = $2", ["Робота", "Інше"], safe)
     assert await seen() == {safe} and f"{word} Сейф" in await M.read_saved("@safe")
@@ -2050,7 +2054,10 @@ async def unread(pool) -> None:
         return answer
     with patch.object(M, "internal", telegram):
         r = await M.read_unread()
-        assert asked == [{"chats": 10, "limit": 10, "include_muted": False}], asked
+        assert asked == [{"chats": 10, "limit": 10, "include_muted": False}] and "лише вибрані чати" not in r, asked
+        await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+        assert "лише вибрані чати" in (await M.read_unread()).split("\n")[0]
+        await pool.execute("DELETE FROM chosen_only")
         for part in ("Непрочитане: чатів 16, показано 4", "не позначено", f"=== Олена [{OLENA}] (особистий) | непрочитаних: 12, показано останні 2\n",
                      f'ще 10 раніших: read_live(chat="{OLENA}", before_msg_id=40, limit=10)\n',
                      "(група) | непрочитаних: 3, є 1 (Telegram рахує і видалені) | згадок власника: 1\n",

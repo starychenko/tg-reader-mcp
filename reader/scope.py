@@ -88,6 +88,11 @@ async def only_chosen() -> bool:
     return bool(await (await user_db()).fetchval("SELECT 1 FROM chosen_only"))
 
 
+async def some_only() -> str:
+    """After an answer that may be taken for the whole: that it is not."""
+    return tr(" The owner lets agents see only the chats they have chosen.", " Власник дає агентам бачити лише вибрані чати.") if await only_chosen() else ""
+
+
 async def refuse_closed(chat_id: int) -> None:
     """Whatever the tool, a chat hidden from the agent is refused before anything of it is read or asked for. While no account is
     chosen yet, one chosen in any of them passes: resolve_chat() asks again in its own."""
@@ -225,8 +230,8 @@ async def pick(account: str | int | None, chat: str | int | None, strict: bool =
     if not hit:
         if chat.startswith("@") and await only_chosen():
             raise Unknown(NOT_CHOSEN)
-        raise Unknown(tr(f'chat "{chat}" is not in any of the accounts; see list_chats',
-                         f'чат "{chat}" не знайдено в жодному акаунті; дивись list_chats'))
+        raise Unknown(tr(f'chat "{chat}" is not in any of the accounts; see list_chats.',
+                         f'чат "{chat}" не знайдено в жодному акаунті; дивись list_chats.') + await some_only())
     if len(hit) > 1 and not strict:
         hit = [x for x in hit if x[1]] or hit
     if len(hit) > 1:

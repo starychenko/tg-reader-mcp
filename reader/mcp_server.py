@@ -856,11 +856,6 @@ async def resolve_chat(chat: str | int, prefer_saved: bool = False) -> tuple[int
     return chat_id, titled(title)
 
 
-async def some_only() -> str:
-    """After an answer that nothing was found: why there may be more."""
-    return tr(" The owner lets agents see only the chats they have chosen.", " Власник дає агентам бачити лише вибрані чати.") if await scope.only_chosen() else ""
-
-
 async def saved_chat(chat: str | int) -> tuple[int, str]:
     chat_id, title = await resolve_chat(chat, prefer_saved=True)
     if not isinstance(chat_id, int) or not await (await db()).fetchval(
@@ -882,7 +877,7 @@ async def _resolve(chat: str, prefer_saved: bool = False) -> tuple[int | str, st
         f"SELECT id, title FROM v_dialogs WHERE {as_shown('title')} ILIKE '%' || {as_shown('$2')} || '%' "
         f"ORDER BY (lower({as_shown('title')}) = lower({as_shown('$1')})) DESC, last_date DESC NULLS LAST LIMIT 6", chat, like)
     if not rows:
-        raise ValueError(tr(f'chat "{chat}" not found; see list_chats', f'чат "{chat}" не знайдено; дивись list_chats'))
+        raise ValueError(tr(f'chat "{chat}" not found; see list_chats.', f'чат "{chat}" не знайдено; дивись list_chats.') + await scope.some_only())
     exact = [r for r in rows if is_named(r["title"], chat)]
     if prefer_saved and (len(exact) > 1 or (len(rows) > 1 and not exact)):
         saved = await (await db()).fetch("SELECT id FROM open_chats WHERE id = ANY($1::bigint[])",
@@ -1431,7 +1426,7 @@ async def list_chats(query: str = "", only_saved: bool = False, limit: int = 50,
         return await health() + tr("The list of chats has not been read yet: ask again in a minute.",
                                    "Список чатів ще не прочитано: спитай ще раз за хвилину.")
     if not rows:
-        return tr("Nothing found.", "Нічого не знайдено.") + await some_only()
+        return tr("Nothing found.", "Нічого не знайдено.") + await scope.some_only()
     lines = []
     for r in rows:
         tags = [r["kind"]]
@@ -1450,6 +1445,7 @@ async def list_chats(query: str = "", only_saved: bool = False, limit: int = 50,
     total = rows[0]["total"]
     how = tr("narrow the query", "звузь query") if limit >= 300 else tr("a larger limit or a query", "більший limit або query")
     part = tr(f", shown {len(rows)} ({how}{account_tip()})", f", показано {len(rows)} ({how}{account_tip()})") if total > len(rows) else ""
+    part += "." + only if (only := await scope.some_only()) else ""
     head = tr(f"Chats: {total}{part}\nid | title | last | marks\n", f"Чатів: {total}{part}\nid | назва | останнє | ознаки\n")
     return head + fit(lines, tr(f"Narrow the query{account_tip()}.", f"Звузь query{account_tip()}."), unit=tr("chats", "чатів"))
 
@@ -1606,7 +1602,7 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
             return note + tr("Nothing more found.", "Більше нічого не знайдено.")
         return note + tr("Nothing found in the saved archive. Try other words, \" | \" between them or search_live.",
                          "Нічого не знайдено у збереженому. Спробуй інші слова, \" | \" між ними або search_live.") \
-            + await no_author(pool, sender, chat_id) + await some_only()
+            + await no_author(pool, sender, chat_id) + await scope.some_only()
     head = ""
     if chat_id is not None:
         head = chat_head(title, chat_id) + (tr(f'Topic: {topic_name}\n', f'Тема: {topic_name}\n') if topic_name else "")
@@ -1766,7 +1762,7 @@ async def waiting_for_me(days: int = 7, chat: str | int | None = None, limit: in
     span = tr(f"in the last {days} days", f"за {days} дн.") + ("" if chat_id is None else tr(" in this chat", " у цьому чаті"))
     if not rows:
         return note + tr(f"Nothing is waiting for the owner's answer {span} (in the saved chats).",
-                         f"Нічого не чекає твоєї відповіді {span} (у збережених чатах).") + await some_only()
+                         f"Нічого не чекає твоєї відповіді {span} (у збережених чатах).") + await scope.some_only()
     blocks, order, rows = {}, [], tell_apart(rows)
     for r in rows:
         if r["chat_id"] not in blocks:
@@ -1782,10 +1778,11 @@ async def waiting_for_me(days: int = 7, chat: str | int | None = None, limit: in
     order = order[:clamp(limit, 100)]
     lines = [x for cid in order for x in blocks[cid]]
     part = tr(f", shown {len(order)}", f", показано {len(order)}") if len(order) < nchats else ""
+    only = await scope.some_only() if chat_id is None else ""
     head = tr(f"Waiting for the owner's answer {span}: chats {nchats}{part}. "
-              "A message in full: get_message; the talk around it: read_saved(chat, around_msg_id=...).\n",
+              f"A message in full: get_message; the talk around it: read_saved(chat, around_msg_id=...).{only}\n",
               f"Чекає твоєї відповіді {span}: чатів {nchats}{part}. "
-              "Повністю повідомлення: get_message; переписка навколо: read_saved(chat, around_msg_id=...).\n")
+              f"Повністю повідомлення: get_message; переписка навколо: read_saved(chat, around_msg_id=...).{only}\n")
     shown = [r for r in rows if r["chat_id"] in set(order)]
     return note + head + legend(shown) + fit(lines, tr(f"Narrow it: chat=... or fewer days{account_tip()}.",
                                                        f"Звузь: chat=... або менший days{account_tip()}."))
@@ -1843,7 +1840,7 @@ async def search_live(query: str = "", chat: str | int | None = None, topic: str
                               f"\n(чатів не переглянуто: {found['left']}; решту шукай з chat)") if found.get("left") else ""
     if not msgs:
         older = tr(" (nothing older)", " (старших немає)") if before_msg_id or until else ""
-        return head + tr(f"Telegram found nothing{older}.", f"Telegram нічого не знайшов{older}.") + ("" if chat else await some_only()) + left
+        return head + tr(f"Telegram found nothing{older}.", f"Telegram нічого не знайшов{older}.") + ("" if chat else await scope.some_only()) + left
     lines = [fmt(m, not chat, compact=bool(chat)) for m in msgs]
     shown = fit_count(lines)
     last = msgs[shown - 1]
@@ -2090,11 +2087,12 @@ async def read_unread(chat: str | int | None = None, chats: int = 10, limit: int
     if not blocks:
         where = tr(" in this chat", " у цьому чаті") if one else ""
         head = tr(f"Nothing is unread{where}.", f"Непрочитаного немає{where}.")
-        return "\n".join([head + ("" if one else await some_only()), *tail])
+        return "\n".join([head + ("" if one else await scope.some_only()), *tail])
+    only = "" if one else await scope.some_only()
     head = tr(f"Unread: chats {len(blocks) + left}, shown {len(blocks)}. Nothing was marked as read. "
-              "A message in full: get_message.\n",
+              f"A message in full: get_message.{only}\n",
               f"Непрочитане: чатів {len(blocks) + left}, показано {len(blocks)}. Нічого не позначено прочитаним. "
-              "Повністю повідомлення: get_message.\n")
+              f"Повністю повідомлення: get_message.{only}\n")
     shown = [m for c in got["chats"][:len(blocks)] for p in [c, *c.get("topics", ())] for m in p.get("messages", ())]
     out = fit([x for b in blocks for x in b], tr("Take a smaller limit.", "Візьми менший limit."))
     return "\n".join([head + legend(tell_apart(shown, every)) + out, *tail])
@@ -2225,7 +2223,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
             f"ORDER BY m.date DESC, m.chat_id DESC, m.msg_id DESC LIMIT {arg(limit)}", *args)
         if not rows:
             return note + head + (tr("No more files.", "Більше файлів немає.") if older_than else
-                                  tr("No files found.", "Файлів не знайдено.") + await no_author(pool, sender, one and one[0]) + await some_only())
+                                  tr("No files found.", "Файлів не знайдено.") + await no_author(pool, sender, one and one[0]) + await scope.some_only())
         lines, owner = [], await owner_names(pool, rows)
         for r in rows:
             size = r["media_size"] or 0
@@ -2291,7 +2289,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
         return note + (tr("Nothing found in the parsed files. Try other words or \" | \" between them; "
                           "names of files and text of messages are searched by search_saved.",
                           "У розібраних файлах нічого не знайдено. Спробуй інші слова або \" | \" між ними; "
-                          "назви файлів і текст повідомлень шукає search_saved.")) + await no_author(pool, sender, one and one[0]) + await some_only()
+                          "назви файлів і текст повідомлень шукає search_saved.")) + await no_author(pool, sender, one and one[0]) + await scope.some_only()
     nf, owner = rows[0]["nf"], await owner_names(pool, rows)
     blocks, cur, hdr_done = [], None, set()     # one block of lines per file: files are shown whole or not at all
     for r in rows:
@@ -3242,7 +3240,7 @@ async def changes(limit: int = 20) -> str:
         "SELECT id, at, text, kind, undone_at FROM audit a WHERE made_by = 'agent' AND (kind IS NOT NULL OR chat_id IS NOT NULL AND ref IS NULL AND text LIKE 'Telegram, %') "
         f"AND {journal.SEEN} ORDER BY id DESC LIMIT $1", limit)
     if not rows and not out:
-        return tr("Nothing has been changed yet.", "Ще нічого не змінювали.")
+        return tr("Nothing has been changed yet.", "Ще нічого не змінювали.") + await scope.some_only()
     undone, final = tr(" [undone]", " [скасовано]"), tr(" [record only]", " [лише запис]")
     return fit(out + [mask(f"#{r['id']} {local(r['at'])} | {short(one_line(r['text']), 300)}") + (undone if r["undone_at"] else "" if r["kind"] else final) for r in rows],
                tr("A smaller limit shows the newest ones.", "Менший limit покаже найновіші."))
@@ -3649,7 +3647,7 @@ async def sql(query: str) -> str:
         e.add_note(await _columns(q))
         raise
     if not rows:
-        return tr("0 rows", "0 рядків") + (f".{note}" if (note := await some_only()) else "")
+        return tr("0 rows", "0 рядків") + (f".{note}" if (note := await scope.some_only()) else "")
     cols = [c[0] for c in rows[0]]   # by position: two columns may share a name (cells[1], cells[2])
     out = await asyncio.to_thread(_sql_lines, ["\t".join(cols)], rows)
     if fit_count(out) < len(out):
