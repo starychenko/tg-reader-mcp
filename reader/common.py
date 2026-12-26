@@ -3,6 +3,8 @@ import hashlib
 import logging
 import os
 import re
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 import asyncpg
 
@@ -67,6 +69,11 @@ async def connect_db() -> asyncpg.Pool:
             for role, pw in passwords.items():
                 await con.execute(f"ALTER ROLE {role} LOGIN PASSWORD '{pw}'")
     return pool
+
+
+def month() -> date:
+    """The first day of this month: what recognition has cost is counted by it."""
+    return datetime.now(ZoneInfo(cfg.tz)).date().replace(day=1)
 
 
 async def set_state(pool: asyncpg.Pool, key: str, value: str) -> None:

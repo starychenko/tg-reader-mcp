@@ -8,6 +8,7 @@ Keys of the recognition services live apart, in the table "secrets": the panel c
 """
 import copy
 import json
+import re
 from dataclasses import dataclass
 
 import asyncpg
@@ -28,6 +29,7 @@ IMG = {   # model: name, dollars per million tokens in and out
     "claude-sonnet-5-5": ("Claude Sonnet 5.5", 2.0, 10.0),
     "claude-opus-5-5": ("Claude Opus 5.5", 4.0, 20.0),
 }
+KEY_RE = re.compile(r"[A-Za-z0-9_.-]{20,300}")   # what the key of a service looks like
 PROVIDERS = {"elevenlabs": "ElevenLabs", "openai": "OpenAI", "groq": "Groq", "anthropic": "Anthropic (Claude)"}
 SCOPE = {"all": tr("all the saved chats", "усі збережені чати"), "work": tr("only the work folders", "лише робочі папки")}
 

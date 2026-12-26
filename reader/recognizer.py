@@ -3,6 +3,7 @@
 
 Off until the owner adds a key and turns it on in the panel. The only service that sends content of chats outside, so
 it gets little else: no Telegram session, no bot token, a database role without message text or names, media read-only.
+In the light edition it is a part of the program and hears voice only: turned on in a terminal, by a key or by Telegram itself.
 Addresses of the services are fixed here: a setting can choose among them, never point a key somewhere else.
 
 Newest first, within the month's limit. A key that is refused or has no money left stops its queue, not the service:
@@ -17,15 +18,13 @@ import logging
 import struct
 from collections import Counter
 from dataclasses import dataclass
-from datetime import date, datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
-import anthropic
 import asyncpg
 import httpx
 
 from . import accounts, parse_file, settings
+from .common import month
 from .config import Config, cfg
 from .lang import tr
 
@@ -34,7 +33,7 @@ VOICE, PHOTO = ("voice", "round"), ("photo",)
 TEXT_MAX = 20000
 PAUSE_MIN = 30
 QUIET = 250   # bytes a second: less than the quietest recording takes
-KINDS = ("voice", "photo")
+KINDS = ("voice",) if cfg.lite else ("voice", "photo")   # photos need anthropic, which the light edition does not install
 decoding = asyncio.Semaphore(1)   # one image at a time, however many accounts: the container's memory
 STT_URL = {"elevenlabs": "https://api.elevenlabs.io/v1/speech-to-text",
            "openai": "https://api.openai.com/v1/audio/transcriptions",
@@ -127,6 +126,7 @@ async def hear(c: Config, http: httpx.AsyncClient, key: str, data: bytes, is_vid
 
 
 async def look(c: Config, key: str, data: bytes) -> Result:
+    import anthropic
     try:   # an untrusted image is decoded in a child process without keys (parse_file)
         async with decoding:
             small = (await asyncio.to_thread(parse_file.run, ["image"], data, 60))["jpeg"]
@@ -150,20 +150,28 @@ async def look(c: Config, key: str, data: bytes) -> Result:
     return Result(text, (r.usage.input_tokens * p_in + r.usage.output_tokens * p_out) / 1e6)
 
 
-async def check_key(http: httpx.AsyncClient, name: str, key: str) -> str:
-    """A free request with the key: "ok" or why it does not work."""
+async def check_anthropic(key: str) -> str:
+    import anthropic
     try:
-        if name == "anthropic":
-            async with anthropic.AsyncAnthropic(api_key=key, max_retries=1, timeout=30) as client:
-                await client.models.list(limit=1)
-            return "ok"
-        auth = {"xi-api-key": key} if name == "elevenlabs" else {"Authorization": f"Bearer {key}"}
-        r = await http.get(CHECK_URL[name], headers=auth)
+        async with anthropic.AsyncAnthropic(api_key=key, max_retries=1, timeout=30) as client:
+            await client.models.list(limit=1)
     except anthropic.APIStatusError as e:
         why = refusal(e.status_code, json.dumps(e.body, default=str).encode())
         return str(why) if isinstance(why, Stop) else ""
-    except (anthropic.APIConnectionError, httpx.HTTPError):
-        return ""   # not known: tried again
+    except anthropic.APIConnectionError:
+        return ""
+    return "ok"
+
+
+async def check_key(http: httpx.AsyncClient, name: str, key: str) -> str:
+    """A free request with the key: "ok", why it does not work, or "": not known, tried again."""
+    if name == "anthropic":
+        return await check_anthropic(key)
+    auth = {"xi-api-key": key} if name == "elevenlabs" else {"Authorization": f"Bearer {key}"}
+    try:
+        r = await http.get(CHECK_URL[name], headers=auth)
+    except httpx.HTTPError:
+        return ""
     if r.status_code == 200:
         return "ok"
     if {"elevenlabs": b"missing_permissions", "openai": b"api.model.read"}.get(name, b"\0") in r.content:
@@ -172,12 +180,8 @@ async def check_key(http: httpx.AsyncClient, name: str, key: str) -> str:
     return str(why) if isinstance(why, Stop) else ""
 
 
-def month() -> date:
-    return datetime.now(ZoneInfo(cfg.tz)).date().replace(day=1)
-
-
 SCOPED = """m.media_kind = ANY($1) AND NOT m.deleted AND c.enabled
-  AND ($2 OR EXISTS (SELECT 1 FROM dialogs d, unnest(d.folders) f WHERE d.id = m.chat_id AND lower(f) = ANY($3)))"""
+  AND ($2 OR EXISTS (SELECT 1 FROM dialogs d, unnest(d.folders) AS f(value) WHERE d.id = m.chat_id AND lower(f.value) = ANY($3)))"""
 DUE = " AND (r.chat_id IS NULL OR r.status = 'error' AND r.tries < 3 AND r.at < now() - interval '1 hour')"
 TODO = " AND m.media_status = 'stored' AND m.media_path IS NOT NULL" + DUE
 # $4-$6: files with a longer pause than that hour, and its hours
