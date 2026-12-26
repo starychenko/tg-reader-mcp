@@ -12,7 +12,7 @@ import { tr } from "@/lib/lang"
 const ABOUT: { icon: LucideIcon; text: string }[] = [
   {
     icon: EyeIcon,
-    text: tr("The server gets full access to the account, but this service only reads.", "Сервер отримає повний доступ до акаунта, але цей сервіс лише читає."),
+    text: tr("The server gets full access to the account, but it only reads until you allow it more.", "Сервер отримає повний доступ до акаунта, але лише читає, поки ти не дозволиш більше."),
   },
   {
     icon: SmartphoneIcon,

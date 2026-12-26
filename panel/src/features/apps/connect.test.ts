@@ -4,7 +4,7 @@ import type { AppQuestion } from "@/lib/api"
 import { doubtsOf, givenBy } from "./connect"
 
 const question: AppQuestion = {
-  id: "q", name: "Чат", host: "chat.example", to: "chat.example", loopback: false, accounts: [{ title: "Робочий", writes: "off", direct: 0 }], closed: 0,
+  id: "q", name: "Чат", host: "chat.example", to: "chat.example", loopback: false, accounts: [{ title: "Робочий", writes: "off", direct: 0 }], closed: 0, chosen: null,
 }
 const work = (writes: "off" | "self" | "send", direct = 0) => ({ title: "Робочий", writes, direct })
 
@@ -15,6 +15,10 @@ it("says what the app gets with a yes", () => {
   expect(given.slice(2).map(([name]) => name)).toEqual(["У Telegram, Робочий", "У Telegram, Крамниця"])
   expect(given[2]![1]).toContain("у 4 чатах одразу, в решті після твого підтвердження")
   expect(given[3]![1]).not.toMatch(/писати/)   // a level the owner has gone back from: the chats he chose for it mean nothing
+})
+
+it("names only the chosen chats while agents see no others", () => {
+  expect([0, 5].map((chosen) => givenBy({ ...question, closed: 3, chosen })[1]![1])).toEqual(["читати лише вибрані тобою, зараз 0", "читати лише вибрані тобою, зараз 5"])
 })
 
 it("says one thing of all the accounts once", () => {

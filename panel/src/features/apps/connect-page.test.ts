@@ -30,7 +30,7 @@ vi.mock("@/components/load-error", () => ({ LoadError: (props: { text: string })
 
 const QUERY = "?response_type=code&state=a%26b%2Bc", BACK = "https://chat.example/callback?code=c"
 const question: AppQuestion = {
-  id: "q1", name: "Чат", host: "chat.example", to: "chat.example", loopback: false, accounts: [{ title: "Робочий", writes: "off", direct: 0 }], closed: 0,
+  id: "q1", name: "Чат", host: "chat.example", to: "chat.example", loopback: false, accounts: [{ title: "Робочий", writes: "off", direct: 0 }], closed: 0, chosen: null,
 }
 let sent: [path: string, body: unknown][], answers: (() => Response)[], went: string[], stop: () => void, client: QueryClient
 

@@ -190,10 +190,10 @@ it("asks before a change is undone, in the words of the server", () => {
 
 it("asks in whole sentences before an app is connected and before it is revoked", () => {
   const question: AppQuestion = {
-    id: "q", name: "Chat", host: "xn--80aqu.example", to: "localhost", loopback: true, closed: 3,
+    id: "q", name: "Chat", host: "xn--80aqu.example", to: "localhost", loopback: true, closed: 3, chosen: null,
     accounts: [{ title: "Work", writes: "send", direct: 1 }, { title: "Shop", writes: "send", direct: 0 }, { title: "Old", writes: "off", direct: 0 }],
   }
-  const html = [question, { ...question, to: "chat.example", loopback: false, closed: 0, accounts: [] }]
+  const html = [question, { ...question, to: "chat.example", loopback: false, closed: 0, chosen: null, accounts: [] }]
     .map((q) => renderToStaticMarkup(createElement(Question, { question: q, answering: null, onAnswer: vi.fn() }))).join("")
   expect(ukrainian(html)).toEqual([])
   for (const text of ["Any program on this computer can receive the access.", "read all of them, but not those closed to the agent (3)", "in 1 chat at once, in the rest after you have confirmed it",

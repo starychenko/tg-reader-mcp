@@ -890,13 +890,16 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
         for old in [k for k, (at, _) in asks.items() if now - at > ASK_SEC]:
             del asks[old]
         asks[number := secrets.token_urlsafe(16)] = now, it
-        accs = []
+        accs, chosen = [], None   # how many chats the owner has chosen, when agents see only those
         for a in await mine():
             db = await pools.get(a)
-            accs.append({"title": a.title, "writes": await permits.level(db), "direct": await db.fetchval(
-                "SELECT count(*) FROM direct_chats WHERE chat_id NOT IN (SELECT chat_id FROM closed_chats)")})
+            seen = await sight.now(db)
+            if seen.chosen is not None:
+                chosen = (chosen or 0) + (await sight.opens(db, a.id))["n"]
+            accs.append({"title": a.title, "writes": await permits.level(db),
+                         "direct": sum(seen.sees(r["chat_id"]) for r in await db.fetch("SELECT chat_id FROM direct_chats"))})
         return web.json_response({
-            "id": number, "name": it.name, "host": oauth.host_of(it.client_id), "to": it.redirect_host, "loopback": it.loopback, "accounts": accs,
+            "id": number, "name": it.name, "host": oauth.host_of(it.client_id), "to": it.redirect_host, "loopback": it.loopback, "accounts": accs, "chosen": chosen,
             "closed": await (await pools.user(user_id())).fetchval("SELECT count(*) FROM closed_chats")})
 
     async def answer_app(request: web.Request):

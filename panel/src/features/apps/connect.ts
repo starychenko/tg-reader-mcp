@@ -18,12 +18,13 @@ function mayDo({ writes, direct }: Account) {
 }
 
 /** What the app gets with a yes, in lines of a name and its text. */
-export function givenBy({ accounts, closed }: AppQuestion): [name: string, text: string][] {
+export function givenBy({ accounts, closed, chosen }: AppQuestion): [name: string, text: string][] {
   const does = [...new Set(accounts.map(mayDo))]
   const titles = accounts.map((a) => a.title).join(", "), all = tr("read all of them", "читати всі")
   return [
     [plural(accounts.length, tr("Account", "Акаунт"), tr("Accounts", "Акаунти")), titles || tr("none is connected yet", "ще жодного не підключено")],
-    [tr("Chats", "Чати"), !closed ? all
+    [tr("Chats", "Чати"), chosen != null ? tr(`read only those you have chosen, now ${count(chosen)}`, `читати лише вибрані тобою, зараз ${count(chosen)}`)
+      : !closed ? all
       : tr(`${all}, but not those closed to the agent (${count(closed)})`, `${all}, крім закритих для агента (${count(closed)})`)],
     ...(does.length < 2 ? does.map((text) => [tr("In Telegram", "У Telegram"), text] as [string, string])
       : accounts.map((a) => [tr(`In Telegram, ${a.title}`, `У Telegram, ${a.title}`), mayDo(a)] as [string, string])),

@@ -187,6 +187,8 @@ export interface AppQuestion {
   accounts: { title: string; writes: WritesLevel; direct: number }[]
   /** how many chats are closed to the agent */
   closed: number
+  /** how many he has chosen, when agents see only those; else null */
+  chosen: number | null
 }
 
 export interface ConnectedApp { id: number; host: string; name: string; connected_at: string; used_at: string }

@@ -221,8 +221,14 @@ async def whole(way: Way, pool) -> None:
     await pool.execute("INSERT INTO closed_chats (chat_id) VALUES (1), (2); INSERT INTO direct_chats (chat_id) VALUES (2), (3); "
                        "INSERT INTO owner_settings (key, value) VALUES ('tg_writes', 'self')")
     asked = await way.ask()
-    assert asked.pop("id") and asked == {"name": "Чат", "host": "chat.example", "to": "chat.example", "loopback": False, "closed": 2,
+    assert asked.pop("id") and asked == {"name": "Чат", "host": "chat.example", "to": "chat.example", "loopback": False, "closed": 2, "chosen": None,
                                          "accounts": [{"title": await pool.fetchval("SELECT title FROM core.account_titles"), "writes": "self", "direct": 1}]}, asked
+    # while agents see only what he has chosen, an app gets no more, whatever else he has allowed
+    await pool.execute("INSERT INTO dialogs (id, title, kind) VALUES (1, 'Архів', 'group'), (3, 'Склад', 'group'), (4, 'Дім', 'group'); "
+                       "INSERT INTO chosen_only (one) VALUES (true); INSERT INTO chosen_chats (chat_id, title) VALUES (1, 'Архів'), (4, 'Дім')")
+    asked = await way.ask()
+    assert (asked["chosen"], asked["closed"], asked["accounts"][0]["direct"]) == (1, 2, 0), asked
+    await pool.execute("DELETE FROM chosen_only; DELETE FROM chosen_chats; DELETE FROM dialogs WHERE id IN (1, 3, 4)")
     # the same in two pages, or in one opened again: neither takes the answer away from the other
     with patch.object(admin, "APP_SEC", 2):
         async def later() -> dict:
