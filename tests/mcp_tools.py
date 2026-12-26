@@ -1888,9 +1888,11 @@ async def chats_counted(pool) -> None:
         as_big = con.transaction()
         await as_big.start()
         await con.execute("INSERT INTO messages (chat_id, msg_id, date, text) SELECT 50000 + g % 300 + 1, g, now(), repeat('x', 500) FROM generate_series(1, 20000) g")
+        await con.execute("ANALYZE messages")
         await con.execute("SET LOCAL parallel_setup_cost = 0")   # of a bigger one it is a small part
         plan = "\n".join(r[0] for r in await con.fetch("EXPLAIN SELECT count(*) FROM v_messages"))
         await as_big.rollback()
+        await con.execute("ANALYZE messages")   # how big it is stays noted after the rollback
         assert "Finalize Aggregate" in plan and "Parallel Seq Scan on messages" in plan, plan
     [plan] = json.loads(await pool.fetchval("EXPLAIN (FORMAT JSON) SELECT * FROM v_decisions"))
     assert plan["Plan"]["Total Cost"] < float(await pool.fetchval("SHOW jit_above_cost")) / 10, plan
