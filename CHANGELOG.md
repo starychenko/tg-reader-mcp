@@ -22,8 +22,9 @@ repository are `tg-reader-mcp` as before.
   computers. If you turn OAuth on, also `/.well-known/oauth-protected-resource`, `/.well-known/oauth-protected-resource/mcp`,
   `/.well-known/oauth-authorization-server`, `/oauth/token` and `/oauth/revoke`.
 - Start the AI clients anew: they read the list of tools when they connect.
-- To go back to 1.1.0, take all the services back together: the new `mcp` with the old collector would send a scheduled message at once. Version
-  1.1.0 does not know of "Only chosen" and shows agents every chat but the closed ones. See [operations](docs/operations.md).
+- Before you go back to 1.1.0 read [how](docs/operations.md#going-back-to-110). It cannot cancel what is scheduled, does not know of "Only chosen" and
+  shows agents every chat but the closed ones, and its collector beside the new `mcp` would send a scheduled message at once: take all the
+  services back together.
 
 ### Added
 - **Only chosen chats.** As before, agents see all chats but the closed ones; now you can turn that round, and they see only the chats and the

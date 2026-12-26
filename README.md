@@ -69,7 +69,7 @@ much there is; until then the agent is told that the history is still being read
 | `tg-reader-mcp choose "Team"` | choose a chat for agents to see, `--folder "Work"`: a folder with all that is in it, `--no`: not any more |
 | `tg-reader-mcp writes self` | what agents may do in Telegram: `off`, `self` or `send`, see [below](#writing-in-telegram); without a level it shows the present one |
 | `tg-reader-mcp allow "Team"` | let agents write in this chat at once, `--no`: not any more; without a chat it lists such chats |
-| `tg-reader-mcp voice telegram` | voice messages and video notes as text: `telegram`, `elevenlabs`, `openai`, `groq` or `off`, see [recognition](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/recognition.md) |
+| `tg-reader-mcp voice telegram` | voice messages and video notes as text: `telegram`, `elevenlabs`, `openai`, `groq` or `off`, see [recognition](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/recognition.md#the-light-edition) |
 | `tg-reader-mcp approve` | answer what agents ask you to confirm |
 | `tg-reader-mcp serve` | the server over HTTP on 127.0.0.1 with a bearer token; keeps reading while no client is open |
 
