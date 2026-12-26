@@ -1,14 +1,20 @@
 // Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 import type { Directory, Person, PersonChange } from "@/lib/api"
+import { locale, tr } from "@/lib/lang"
 
 export type PeopleView = "all" | "team" | "fresh"
 
 export const PEOPLE_VIEWS: { id: PeopleView; name: string; test: (p: Person) => boolean; about: string }[] = [
-  { id: "all", name: "У довіднику", test: (p) => p.id != null, about: "Агент бачить роль і групи людини поруч з її повідомленнями. Щоб виправити, натисни олівець біля людини." },
-  { id: "team", name: "Моя команда", test: (p) => p.team, about: "Люди з твоєї команди." },
   {
-    id: "fresh", name: "Не підписані", test: (p) => p.id == null,
-    about: "Писали у збережених чатах за останній місяць, але агент не знає, хто це. Спершу ті, хто пише найбільше.",
+    id: "all", name: tr("Directory", "У довіднику"), test: (p) => p.id != null,
+    about: tr("The agent sees a person's role and groups next to their messages. To correct them, press the pencil next to the person.",
+      "Агент бачить роль і групи людини поруч з її повідомленнями. Щоб виправити, натисни олівець біля людини."),
+  },
+  { id: "team", name: tr("My team", "Моя команда"), test: (p) => p.team, about: tr("The people on your team.", "Люди з твоєї команди.") },
+  {
+    id: "fresh", name: tr("Not added", "Не підписані"), test: (p) => p.id == null,
+    about: tr("They wrote in the saved chats in the last month, but the agent does not know who they are. Those who write most come first.",
+      "Писали у збережених чатах за останній місяць, але агент не знає, хто це. Спершу ті, хто пише найбільше."),
   },
 ]
 
@@ -33,7 +39,7 @@ export function countPeople(people: Person[], query: string, group?: string) {
 
 export function peopleOf(people: Person[], view: PeopleView, query: string, group?: string) {
   const test = PEOPLE_VIEWS.find((v) => v.id === view)!.test
-  return people.filter((p) => test(p) && inGroup(p, group) && matchesPerson(p, query)).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, "uk"))
+  return people.filter((p) => test(p) && inGroup(p, group) && matchesPerson(p, query)).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, locale))
 }
 
 /** How many of those in the view each group would leave there: a person of two groups is in both. */
@@ -49,7 +55,7 @@ export const formOf = ({ name, role, groups, note, team, alert }: Person): Perso
 /** With what the window was opened with: the server saves only what differs from it. */
 export const changeOf = (p: Person, form: PersonForm): PersonChange => ({ id: p.id, person_id: p.person_id, ...form, was: formOf(p) })
 
-const byName = (a: string, b: string) => a.localeCompare(b, "uk")
+const byName = (a: string, b: string) => a.localeCompare(b, locale)
 
 /** The database sorts by the numbers of the letters: Ґ, Є, І and Ї would come after Я. */
 export const inAlphabet = ({ people, groups }: Directory): Directory => ({

@@ -2,9 +2,12 @@
 import type { Question } from "@/components/confirm-dialog"
 import type { PeopleGroup, Person } from "@/lib/api"
 import { count, plural } from "@/lib/format"
+import { tr } from "@/lib/lang"
 
 /** The same limits as on the server. */
 export const GROUP = { name: 60, perPerson: 20 }
+
+export const NEW_NAME = tr("Name of a new group", "Назва нової групи")
 
 export const tidy = (name: string) => name.trim().replace(/\s+/g, " ")
 const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
@@ -35,17 +38,26 @@ export function withTyped(groups: PeopleGroup[], chosen: string[], typed: string
   return known ? [...chosen, known.name] : null
 }
 
-export const persons = (n: number) => `${count(n)} ${plural(n, "людина", "людини", "людей")}`
+export const persons = (n: number) =>
+  tr(`${count(n)} ${plural(n, "person", "people")}`, `${count(n)} ${plural(n, "людина", "людини", "людей")}`)
 
 export function mergeQuestion(from: PeopleGroup, into: PeopleGroup, people: Person[]): Question {
   const all = people.filter((p) => p.groups.includes(from.name)), there = all.filter((p) => p.groups.includes(into.name)).length, n = all.length - there
-  const move = !all.length ? `У групі "${from.name}" нікого немає. Її`
-    : (n ? `У групу "${into.name}" ${plural(n, "перейде", "перейдуть", "перейдуть")} ${persons(n)} з групи "${from.name}"${there ? `, ще ${count(there)} уже там` : ""}.`
-      : `Усі з групи "${from.name}" вже є в групі "${into.name}".`) + ` Групи "${from.name}"`
-  return { title: "Обʼєднати групи людей?", text: `${move} більше не буде.`, yes: "Обʼєднати" }
+  const move = !n ? tr(`Everybody in the group "${from.name}" is in the group "${into.name}" already.`, `Усі з групи "${from.name}" вже є в групі "${into.name}".`)
+    : there ? tr(`${persons(n)} will move from the group "${from.name}" to the group "${into.name}", ${count(there)} more ${plural(there, "is", "are")} there already.`,
+      `У групу "${into.name}" ${plural(n, "перейде", "перейдуть", "перейдуть")} ${persons(n)} з групи "${from.name}", ще ${count(there)} уже там.`)
+      : tr(`${persons(n)} will move from the group "${from.name}" to the group "${into.name}".`,
+        `У групу "${into.name}" ${plural(n, "перейде", "перейдуть", "перейдуть")} ${persons(n)} з групи "${from.name}".`)
+  return {
+    title: tr("Merge the groups of people?", "Обʼєднати групи людей?"), yes: tr("Merge", "Обʼєднати"),
+    text: all.length ? move + tr(` The group "${from.name}" will be gone.`, ` Групи "${from.name}" більше не буде.`)
+      : tr(`There is nobody in the group "${from.name}". The group will be gone.`, `У групі "${from.name}" нікого немає. Її більше не буде.`),
+  }
 }
 
 export const deleteQuestion = (g: PeopleGroup): Question => ({
-  title: "Видалити групу людей?", yes: "Видалити",
-  text: `Групи "${g.name}" більше не буде. ${g.count ? `Її люди (${count(g.count)}) лишаться в довіднику.` : "У ній нікого немає."}`,
+  title: tr("Delete the group of people?", "Видалити групу людей?"), yes: tr("Delete", "Видалити"),
+  text: g.count ? tr(`The group "${g.name}" will be gone. Its people (${count(g.count)}) stay in the directory.`,
+    `Групи "${g.name}" більше не буде. Її люди (${count(g.count)}) лишаться в довіднику.`)
+    : tr(`The group "${g.name}" will be gone. There is nobody in it.`, `Групи "${g.name}" більше не буде. У ній нікого немає.`),
 })

@@ -12,7 +12,8 @@ import { SearchInput } from "./components/search-input"
 import { factsOf, originOf, purgeText, writeQuestion } from "./features/chats/describe"
 import { useChatActions, type ChatActions } from "./features/chats/use-chat-actions"
 import { sortChats } from "./features/chats/views"
-import { usageLines } from "./features/settings/draft"
+import { deleteQuestion, mergeQuestion } from "./features/people/groups"
+import { leaveQuestion, usageLines } from "./features/settings/draft"
 import { withLevel } from "./features/settings/level"
 import { PAGES, titleOf, type Page } from "./features/shell/use-page"
 import { healthOf } from "./features/status/health"
@@ -160,8 +161,25 @@ it("writes numbers and dates as the English do, the month as a word", () => {
   }
 })
 
-it.skipIf(LEFT.has("settings"))("counts what was spent with a point", () => {
-  expect(usageLines("voice", SETTINGS.used.voice!).join()).toMatch(/1\.25.*0\.50/)
+it("counts what was spent with a point", () => {
+  const { voice } = SETTINGS.used
+  expect(usageLines("voice", voice!)).toEqual(["This month: 1,200", "1.25 h, $0.50 at list prices", "3 in the queue"])
+  expect(usageLines("photo", { ...voice!, waiting: null })).toEqual(["This month: 1,200", "$0.50 at list prices"])
+})
+
+it("asks in whole sentences before groups of people are merged or deleted", () => {
+  const stock = { id: 1, name: "Stock", count: 3 }, shops = { id: 2, name: "Shops", count: 0 }
+  const text = (...groups: string[][]) => mergeQuestion(stock, shops, groups.map((g, i) => ({ ...PERSON, id: i + 1, groups: g }))).text
+  expect(text(["Stock"], ["Stock", "Shops"])).toBe('1 person will move from the group "Stock" to the group "Shops", 1 more is there already. The group "Stock" will be gone.')
+  expect(text(["Stock"], ["Stock"])).toBe('2 people will move from the group "Stock" to the group "Shops". The group "Stock" will be gone.')
+  expect(text(["Stock", "Shops"])).toBe('Everybody in the group "Stock" is in the group "Shops" already. The group "Stock" will be gone.')
+  expect(text(["Shops"])).toBe('There is nobody in the group "Stock". The group will be gone.')
+  expect([stock, shops].map((g) => deleteQuestion(g).text)).toEqual([
+    'The group "Stock" will be gone. Its people (3) stay in the directory.', 'The group "Shops" will be gone. There is nobody in it.'])
+})
+
+it("says what leaving the settings would lose, the pasted key too", () => {
+  expect(leaveQuestion({ lost: false, unsure: true, keys: true }).text).toMatch(/^The server did not answer, .* will show it\. The key you pasted is not saved yet, it will be lost too\.$/)
 })
 
 it("tells of a chat in whole sentences", () => {

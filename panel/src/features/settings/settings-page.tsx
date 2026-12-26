@@ -16,6 +16,7 @@ import { useLeaveGuard } from "@/features/shell/use-leave-guard"
 import { api, errorText, type ServiceKey, type SettingsGroup } from "@/lib/api"
 import { failed } from "@/lib/failed"
 import { keepFocus } from "@/lib/keep-focus"
+import { tr } from "@/lib/lang"
 import { useReturnFocus } from "@/lib/return-focus"
 import { leaveQuestion, scopeNote, usageLines } from "./draft"
 import { KeyRow } from "./key-row"
@@ -64,14 +65,14 @@ export function SettingsPage({ accounts, onConnect }: { accounts: AccountsState;
   const saveKey = async (k: ServiceKey, value: string) => {
     try {
       await api.saveKey(account!, k.name, value)
-      toast.success(`${k.title}: ключ збережено, перевіряю`)
+      toast.success(tr(`${k.title}: the key is saved, checking it now`, `${k.title}: ключ збережено, перевіряю`))
     } finally { void reload() }   // without an answer it may be saved too
   }
   const deleteKey = async (k: ServiceKey) => {
     try {
       await api.saveKey(account!, k.name, null)
-      toast.success(`${k.title}: ключ видалено`)
-    } catch (e) { failed(`Не вийшло: ${errorText(e)}`) }
+      toast.success(tr(`${k.title}: the key is deleted`, `${k.title}: ключ видалено`))
+    } catch (e) { failed(tr(`It did not work: ${errorText(e)}`, `Не вийшло: ${errorText(e)}`)) }
     void reload()
   }
 
@@ -99,17 +100,19 @@ export function SettingsPage({ accounts, onConnect }: { accounts: AccountsState;
   }
 
   return (
-    <Page title="Налаштування" about="Що агент може робити, розпізнавання, сповіщення, зберігання." action={<RefreshButton onClick={retry} busy={busy} />}>
+    <Page title={tr("Settings", "Налаштування")} action={<RefreshButton onClick={retry} busy={busy} />}
+      about={tr("What the agent may do, recognition, alerts, what is saved.", "Що агент може робити, розпізнавання, сповіщення, зберігання.")}>
       {list && !own ? <NoAccount list={list} onConnect={onConnect} /> : (
         <>
-          {failure && <LoadError title="Не вдалося отримати налаштування" text={failure.message} onRetry={retry} busy={busy} />}
+          {failure && <LoadError title={tr("Could not get the settings", "Не вдалося отримати налаштування")} text={failure.message} onRetry={retry} busy={busy} />}
           {ready ? (
             <div className="flex flex-col gap-8">
               {settings.groups.slice(0, 3).map(groupOf)}
-              <Section id="keys" title="Ключі" notes={
+              <Section id="keys" title={tr("Keys", "Ключі")} notes={
                 <>
                   {scopeNote(true, list, own) && <p>{scopeNote(true, list, own)}</p>}
-                  <p>Ключ зберігається на сервері, і адмінка більше його не показує, лише останні 4 символи.</p>
+                  <p>{tr("A key is kept on the server, and the panel never shows it again, only its last 4 characters.",
+                    "Ключ зберігається на сервері, і адмінка більше його не показує, лише останні 4 символи.")}</p>
                 </>
               }>
                 {settings.keys.map((k) => (
@@ -121,19 +124,24 @@ export function SettingsPage({ accounts, onConnect }: { accounts: AccountsState;
             </div>
           ) : !failure && <div className="flex flex-col gap-8"><Waiting /></div>}
           {changed && (
-            <FloatingBar label="Незбережені зміни" name="Змінено:" n={edit.changes.n} busy={edit.saving} keepName>
-              <BusyButton size="sm" variant="ghost" busy={edit.saving} onClick={() => { edit.undo(); keepFocus() }}>Скасувати</BusyButton>
-              <BusyButton size="sm" busy={edit.saving} onClick={save}>Зберегти</BusyButton>
+            <FloatingBar label={tr("Unsaved changes", "Незбережені зміни")} name={tr("Changed:", "Змінено:")} n={edit.changes.n} busy={edit.saving} keepName>
+              <BusyButton size="sm" variant="ghost" busy={edit.saving} onClick={() => { edit.undo(); keepFocus() }}>{tr("Cancel", "Скасувати")}</BusyButton>
+              <BusyButton size="sm" busy={edit.saving} onClick={save}>{tr("Save", "Зберегти")}</BusyButton>
             </FloatingBar>
           )}
         </>
       )}
       <ConfirmDialog open={allowing} question={WRITE_QUESTION} onYes={edit.save} onClose={() => setAllowing(false)} onCloseAutoFocus={focus.onCloseAutoFocus} />
       <ConfirmDialog open={!!edit.refused?.open} onClose={edit.disagree} onYes={edit.agree} onCloseAutoFocus={focus.onCloseAutoFocus}
-        question={edit.refused && { title: "Видалити частину збереженого?", text: edit.refused.text, yes: "Зменшити і видалити" }} />
+        question={edit.refused && {
+          title: tr("Delete a part of what is saved?", "Видалити частину збереженого?"), text: edit.refused.text, yes: tr("Reduce and delete", "Зменшити і видалити"),
+        }} />
       <ConfirmDialog open={!!deleting?.open} onClose={() => setDeleting((now) => now && { ...now, open: false })} onYes={() => void deleteKey(deleting!.key)}
         onCloseAutoFocus={focus.onCloseAutoFocus}
-        question={deleting && { title: "Видалити ключ?", text: `${deleting.key.title}: розпізнавання з цим ключем зупиниться.`, yes: "Видалити" }} />
+        question={deleting && {
+          title: tr("Delete the key?", "Видалити ключ?"), yes: tr("Delete", "Видалити"),
+          text: tr(`${deleting.key.title}: recognition with this key will stop.`, `${deleting.key.title}: розпізнавання з цим ключем зупиниться.`),
+        }} />
       <ConfirmDialog open={guard.asking} onClose={guard.stay} onYes={guard.leave} onCloseAutoFocus={focus.onCloseAutoFocus}
         question={leaveQuestion({ lost: edit.lost, unsure: edit.unsure, keys: typed.size > 0 })} />
     </Page>
