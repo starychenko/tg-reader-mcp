@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ T, TEAM, OLENA, ME, SAFE, GROUP, Telegram = C.T, C.TEAM, C.OLENA, C.ME, C.OTHER,
 import httpx  # noqa: E402
 from reader import confirm, journal, mcp_server as M, permits, scope  # noqa: E402
 from reader.config import cfg  # noqa: E402
-from reader.lite import cli, login, owner, reading, store  # noqa: E402
+from reader.lite import cli, clients, login, owner, reading, store  # noqa: E402
 
 NOW = datetime.now(timezone.utc)
 
@@ -1301,7 +1302,186 @@ async def files_of_the_program() -> None:
     assert len(names) == 4 and {"telegram", "telegram-work"} < names, names
 
 
-CHECKS = [one_owner, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
+def client(folder: str, kind: str, before: str | None, extra: dict | None = None):
+    """A client with these settings, alone in a folder of its own."""
+    path = Path(tempfile.mkdtemp(dir=home.HOME, prefix=folder)) / ("config.toml" if kind == "toml" else "config.json")
+    if before is not None:
+        path.write_bytes(before.encode())
+    return clients.Client("Some client", path, kind, extra or {})
+
+
+async def clients_changed() -> None:
+    """Their files hold other servers, with keys, and what the owner wrote by hand: only our entry changes, and a file where that is not
+    certain stays byte for byte."""
+    name, server = clients.entry("/new/tg-reader-mcp", "x")
+    here = {"TG_READER_HOME": str(home.HOME)}
+    assert name.startswith("telegram-") and server == {"command": "/new/tg-reader-mcp", "args": ["x"], "env": here}
+    # a folder of the same name is given to another server; one of ours keeps the archive of another account
+    others = {"theme": "тема", "mcpServers": {"files": {"command": "npx", "args": ["files", "/git/tg-reader-mcp", "C:\\git\\tg-reader-mcp"], "env": {"KEY": "k"}},
+                                              "work": {"command": "/old/tg-reader-mcp", "env": {"TG_READER_HOME": "/another"}}}, "last": 1.5}
+    toml = '# mine\nmodel = "gpt"  # keep\n\n[mcp_servers.files]\ncommand = "x"\n\n[mcp_servers.files.env]\nA = "тема"\n\n# about a\n[profiles.a]\nb = 1\n'
+    pretty = json.dumps(others, indent="\t", ensure_ascii=False)
+    extra = {"type": "stdio"}
+    for kind, before in (("json", None), ("json", ""), ("json", "{}"), ("json", pretty), ("json", pretty + "\n"), ("json", "\ufeff" + pretty.replace("\n", "\r\n")),
+                         ("json", json.dumps(others)), ("toml", None), ("toml", ""), ("toml", toml), ("toml", "\ufeff" + toml.replace("\n", "\r\n")), ("toml", 'a = 1')):
+        c = client("put", kind, before, extra)
+        key, parse = clients._KEY[kind], tomllib.loads if kind == "toml" else json.loads
+        old = parse((before or "").removeprefix("\ufeff") or ("{}" if kind == "json" else ""))
+        assert clients.put(c, name, extra | server) and not clients.put(c, name, extra | server), before
+        text = c.path.read_bytes().decode()
+        assert parse(text.removeprefix("\ufeff")) == {**old, key: {**old.get(key, {}), name: extra | server}}, text
+        assert not before or (text[0] == "\ufeff", "\r\n" in text, "тема" in text) == (before[0] == "\ufeff", "\r\n" in before, bool(old.get(key))), text
+        assert "\r\n" not in text or "\n" not in text.replace("\r\n", ""), text
+        assert before not in (pretty, pretty + "\n") or text.startswith('{\n\t"theme"') and text.endswith("\n") == before.endswith("\n"), text
+        assert kind != "toml" or text.removeprefix("\ufeff").startswith((before or "").removeprefix("\ufeff")), text
+        assert [p.name for p in c.path.parent.iterdir()] == [c.path.name], "the old one has keys in it and does not stay"
+        clients.put(c, name, None)
+        text = c.path.read_bytes().decode().removeprefix("\ufeff")
+        assert {k: v for k, v in parse(text).items() if v or k != key} == old and not clients.names(text, kind), text
+        assert not before or kind != "toml" or text.rstrip() == before.removeprefix("\ufeff").rstrip(), text
+    # ours, made by hand long ago under another name: the program changes, what the owner has set beside it does not
+    mine = {"type": "stdio", "command": "C:\\old\\TG-reader-mcp.EXE", "env": here | {"MEDIA_MAX_MB": "5"}, "timeout": 5, "disabled": True}
+    for was in (mine, mine | {"command": "uvx", "args": ["--from", "git+https://example.com/x", "tg-reader-mcp"]}, mine | {"command": "py", "args": ["-m", "reader.lite"]}):
+        c = client("ours", "json", json.dumps({"mcpServers": {"tg": was, "work": others["mcpServers"]["work"]}}))
+        assert clients.put(c, name, extra | server)
+        assert json.loads(c.path.read_bytes())["mcpServers"] == {"tg": was | {"command": server["command"], "args": ["x"]}, "work": others["mcpServers"]["work"]}
+    old = toml.replace("# about a\n", f'[mcp_servers.tg]  # by hand\nargs = ["y"]\ncommand = "/old/tg-reader-mcp"\nenv = {{ TG_READER_HOME = {json.dumps(str(home.HOME))} }}\n'
+                       'enabled = false\n\n[mcp_servers.tg.tools.sql]\napproval_mode = "ask"\n\n# about a\n')
+    c = client("ours", "toml", old)
+    assert clients.put(c, name, server)
+    text = c.path.read_text(encoding="utf-8")
+    want = tomllib.loads(old)
+    want["mcp_servers"]["tg"] |= {"command": server["command"], "args": ["x"]}
+    assert tomllib.loads(text) == want and "[mcp_servers.tg]  # by hand" in text and "# about a\n[profiles.a]" in text, text
+    assert clients.put(c, name, None) and c.path.read_text(encoding="utf-8") == toml
+    # not for us to change
+    taken = {"mcpServers": {name: {"type": "http", "url": "https://example.com/mcp"}}}
+    for kind, before in (("json", '{\n  // mine\n  "a": 1\n}'), ("json", '{"mcpServers": {}'), ("json", "[]"), ("json", '{"mcpServers": []}'), ("json", '{"a": 1, "a": 2}'),
+                         ("json", '{"a": "\\ud83d"}'), ("json", json.dumps(taken)), ("toml", 'mcp_servers = { x = { command = "y" } }'), ("toml", "a = "),
+                         ("toml", f'[mcp_servers.{name}]\ncommand = "x"\n'), ("toml", old.replace('args = ["y"]', 'args = [\n  "y",\n]'))):
+        c = client("left", kind, before)
+        try:
+            clients.put(c, name, server)
+            raise AssertionError(before)
+        except clients.Unfit as e:
+            assert (name in str(e)) == (before == json.dumps(taken) or f"[mcp_servers.{name}]" in before), e
+        assert c.path.read_bytes() == before.encode() and len(list(c.path.parent.iterdir())) == 1, before
+    c = client("left", "json", "")
+    c.path.write_bytes("{}".encode("utf-16"))
+    assert "UTF-8" in await failure(asyncio.to_thread(clients.put, c, name, server)) and c.path.read_bytes() == "{}".encode("utf-16")
+    # the client writes the file while we do: its change is not lost
+    write, c = home.write, client("busy", "json", '{"a": 1}')
+
+    def meanwhile(path, text) -> None:
+        write(path, text)
+        if path == clients.backup(c.path) and '"a": 1' in text:
+            c.path.write_text('{"a": 2}')
+    with patch.object(home, "write", meanwhile):
+        assert clients.put(c, name, server) and json.loads(c.path.read_bytes()) == {"a": 2, "mcpServers": {name: server}}
+
+    def refused(path, text) -> None:   # and holds it, so nothing can be written
+        if path == c.path:
+            raise PermissionError(13, "held")
+        write(path, text)
+    before = c.path.read_bytes()
+    with patch.object(home, "write", refused):
+        assert "held" in await failure(asyncio.to_thread(clients.put, c, "other", None))
+    assert c.path.read_bytes() == before == clients.backup(c.path).read_bytes() and (os.name == "nt" or clients.backup(c.path).stat().st_mode & 0o777 == 0o600)
+    if os.name != "nt":   # a link into a folder of settings that is kept in Git, for one
+        c = client("link", "json", '{"a": 1}')
+        link = c.path.with_name("link.json")
+        link.symlink_to(c.path)
+        assert clients.put(clients.Client("x", link, "json"), name, server) and link.is_symlink() and name in c.path.read_text()
+
+
+async def claude_code_changed() -> None:
+    """Its file is changed only by its own command; what has come of it is read from the file."""
+    name, server = clients.entry("/new/tg-reader-mcp", "x")
+    here, calls, works = server["env"], [], True
+
+    def run(call, **_):
+        calls.append(call)
+        (_, _, what, *rest), data = call, json.loads(c.path.read_text() or "{}")
+        there = data.setdefault("mcpServers", {})
+        if what == "remove":
+            assert there.pop(rest[-1])
+        elif works:
+            at = rest.index("--")
+            assert rest[at - 3:at - 1] == ["--scope", "user"] and rest[at - 1] not in there, call
+            there[rest[at - 1]] = {"type": "stdio", "command": rest[at + 1], "args": rest[at + 2:], "env": dict(x.split("=", 1) for x in rest[1:at - 3:2])}
+        c.path.write_text(json.dumps(data))
+    with patch.object(clients.subprocess, "run", run), patch.object(home, "program", lambda name: f"/bin/{name}"):
+        c = client("claude", "claude", '{"projects": {}}')
+        assert clients.put(c, name, server) and not clients.put(c, name, server)
+        assert calls == [["/bin/claude", "mcp", "add", "-e", f"TG_READER_HOME={home.HOME}", "--scope", "user", name, "--", "/new/tg-reader-mcp", "x"]], calls
+        assert clients.put(c, name, None) and len(calls) == 2 and json.loads(c.path.read_text()) == {"projects": {}, "mcpServers": {}}
+        # "add" refuses a name that is there: the old entry goes first, and what the owner has set in it for the program stays
+        c = client("claude", "claude", json.dumps({"mcpServers": {"tg": {"command": "/old/tg-reader-mcp", "env": here | {"MEDIA_MAX_MB": "5"}}}}))
+        assert clients.put(c, name, server)
+        assert json.loads(c.path.read_text())["mcpServers"] == {"tg": {"type": "stdio", "command": "/new/tg-reader-mcp", "args": ["x"], "env": here | {"MEDIA_MAX_MB": "5"}}}
+        calls.clear()
+        c = client("claude", "claude", json.dumps({"mcpServers": {name: {"command": "another"}}}))
+        assert name in await failure(asyncio.to_thread(clients.put, c, name, server)) and not calls
+        works, c = False, client("claude", "claude", None)
+        c.path.write_text("")
+        assert "has not done it" in await failure(asyncio.to_thread(clients.put, c, name, server))
+
+
+@contextlib.contextmanager
+def computer(*folders: str):
+    """Another home folder, with these in it, and a PATH of its own."""
+    at = Path(tempfile.mkdtemp(dir=home.HOME, prefix="pc"))
+    for folder in ("bin", *folders):
+        (at / folder).mkdir(parents=True)
+    given = {"HOME": str(at), "USERPROFILE": str(at), "LOCALAPPDATA": str(at / "Local"), "APPDATA": str(at / "Roaming"), "PATH": str(at / "bin")}
+    with patch.dict(os.environ, given):
+        for k in ("XDG_CONFIG_HOME", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+            os.environ.pop(k, None)
+        yield at
+
+
+def make_program(folder: Path, name: str) -> Path:
+    path = folder / (name + ".cmd" * (os.name == "nt"))
+    path.write_text("exit 1")
+    path.chmod(0o755)
+    return path
+
+
+async def clients_found() -> None:
+    desktop = {"nt": "Roaming/Claude", "posix": "Library/Application Support/Claude" if sys.platform == "darwin" else ".config/Claude"}[os.name]
+    with computer():
+        assert clients.found() == []
+    with computer(".cursor", ".codex", desktop) as pc:
+        claude = make_program(pc / "bin", "claude")
+        assert [(c.title, c.path, c.kind) for c in clients.found()] == [
+            ("Claude Code", pc / ".claude.json", "claude"), ("Claude Desktop", pc / desktop / "claude_desktop_config.json", "json"),
+            ("Cursor", pc / ".cursor/mcp.json", "json"), ("Codex", pc / ".codex/config.toml", "toml")], clients.found()
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(pc / "a"), "CODEX_HOME": str(pc / "bin")}):
+            assert [c.path for c in clients.found() if c.title in ("Claude Code", "Codex")] == [pc / "a" / ".claude.json", pc / "bin" / "config.toml"]
+        # a program of that name in the folder where setup is run is somebody else's, however PATH leads there
+        foreign = pc / "cloned"
+        foreign.mkdir()
+        make_program(foreign, "claude")
+        make_program(foreign, "uv")
+        was = os.getcwd()
+        os.chdir(foreign)
+        try:
+            for first in ("", ".", "../cloned"):
+                with patch.dict(os.environ, {"PATH": os.pathsep.join([first, str(pc / "bin"), first])}):
+                    assert Path(home.program("claude")).samefile(claude) and home.program("uv") is None, first
+        finally:
+            os.chdir(was)
+    if os.name == "nt":   # the folder has moved twice, and the old ones stay with a note in them
+        new, store_, old = "Local/Claude-Data/claude_x", "Local/Packages/Claude_x/LocalCache/Roaming/Claude", "Roaming/Claude"
+        with computer(new, store_, old) as pc:
+            assert clients._desktop().parent == pc / new
+            (pc / new / ".user-data-left.x").write_text("")
+            assert clients._desktop().parent == pc / store_
+            (pc / old / "claude_desktop_config.json").write_text("{}")
+            assert clients._desktop().parent == pc / old
+
+
+CHECKS = [one_owner, clients_changed, claude_code_changed, clients_found, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
           closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
           begun_anew, of_another_version, missed_while_closed]
 
