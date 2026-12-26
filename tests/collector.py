@@ -4595,6 +4595,11 @@ async def write_scheduled() -> None:
     failing(tg, "messages.SendMessageRequest", LOST_ON_THE_WAY[0], taken=True)
     r = await w.act({"action": "send", "chat": OLENA, "text": "одне", "at": day})
     assert [x.id for x in tg.queue[OLENA] if x.message == "одне"] == [r["scheduled"]] and (await journal_of(r["change"]))["ref"], r
+    # nor found there: it waits all the same, and nobody hears that it was sent
+    failing(tg, "messages.SendMessageRequest", LOST_ON_THE_WAY[0], taken=True)
+    with patch.object(w, "_queue", AsyncMock(side_effect=PermissionError)):
+        r = await w.act({"action": "send", "chat": OLENA, "text": "без номера", "at": day})
+    assert r["text"] == f"відкладено, повідомлення на {permits.clock(day)}" and r["change"] is None and tg.queue[OLENA][-1].message == "без номера", r
     # Telegram has sent it at once, and one of which it says nothing is none of both kinds
     for more, want in (([T.UpdateNewMessage(message(OLENA, 77), 1, 1)], (77, None)), ([], (None, None))):
         assert writes._number(tg._updates(T.UpdateMessageID(id=77, random_id=3), *more), 3, True) == want
@@ -4680,7 +4685,7 @@ async def write_scheduled_confirmed() -> None:
         return confirm.text(await DB.fetchrow("SELECT * FROM requests WHERE id = $1", n))
     n, result = await done("send", text="Добрий ранок", at=day)
     m = tg.queue[OLENA][0]
-    assert result == "[s5]" and m.date.isoformat() == day and len(tg.chats[OLENA]) == 1
+    assert result == "відкладено [s5]" and m.date.isoformat() == day and len(tg.chats[OLENA]) == 1
     assert (await words(n)).endswith(f" {permits.clock(day)}\n\nДобрий ранок") and (await words(n)).startswith("Написати в"), await words(n)
     j = await DB.fetchrow("SELECT * FROM audit ORDER BY id DESC LIMIT 1")
     assert j["made_by"] == "owner" and "[s5]" in j["text"], tuple(j)
