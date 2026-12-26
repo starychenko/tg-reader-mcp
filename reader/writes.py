@@ -24,16 +24,17 @@ from telethon.tl.functions import account, channels, folders, messages, upload
 from telethon.tl.types import (
     DialogFilter, DialogFilterChatlist, DocumentAttributeFilename, DraftMessage, InputChannel, InputFile, InputFolderPeer, InputMediaUploadedDocument,
     InputMediaUploadedPhoto, InputMessageEntityMentionName, InputNotifyPeer, InputPeerChannel, InputPeerNotifySettings, InputPeerSelf, InputReplyToMessage,
-    MessageEntityBankCard, MessageEntityBlockquote, MessageEntityBold, MessageEntityBotCommand,
+    MessageEmpty, MessageEntityBankCard, MessageEntityBlockquote, MessageEntityBold, MessageEntityBotCommand,
     MessageEntityCashtag, MessageEntityCode, MessageEntityEmail, MessageEntityHashtag, MessageEntityItalic, MessageEntityMention, MessageEntityMentionName,
     MessageEntityPhone, MessageEntityPre, MessageEntityStrike, MessageEntityTextUrl, MessageEntityTonAddress, MessageEntityUrl, MessageMediaPoll, MessageMediaToDo,
-    MessageMediaWebPage, ReactionCustomEmoji, ReactionEmoji, UpdateMessageID, UpdateShortSentMessage,
+    MessageMediaWebPage, ReactionCustomEmoji, ReactionEmoji, UpdateMessageID, UpdateNewChannelMessage, UpdateNewMessage, UpdateNewScheduledMessage,
+    UpdateShortSentMessage,
 )
 
-from . import confirm, content, journal, markup, outgoing, permits
+from . import ahead, confirm, content, journal, markup, outgoing, permits
 from .collect import CHANNELS, FLOOD, LOST, NotYet, away, flood_wait, media_id, media_info, permit, person_name
 from .lang import tr
-from .scope import NOT_CHOSEN
+from .scope import NOT_CHOSEN, OWNER_CLOSED
 
 log = logging.getLogger("writes")
 LOOK = 2.0            # seconds between two looks for what the owner has confirmed
@@ -45,12 +46,13 @@ TRIES, BREATH = 3, 1.0
 PART = 512 * 1024     # bytes of a file in one request: the most Telegram takes
 PACE, WINDOW = 30, 600.0   # as many changes in so many seconds: far below what Telegram takes for a robot. Of agents, and as many of the owner
 LATE_MIN = 10         # a yes that nobody could act on for so long is about another moment
-SEEN = ("message", "text", "reaction")   # the things other people see
+SEEN = ("message", "text", "reaction", "scheduled")   # the things other people see
 FOREVER = datetime(2038, 1, 19, tzinfo=timezone.utc)
 SETTLE = 10.0         # seconds for what was on its way when the connection ended
 QUOTED = 200          # characters of what was written without his yes, for the journal and the bot
 OPENS = tr("this would put the chat into a folder whose chats the owner lets agents see: only the owner does that, in Telegram itself",
            "так чат потрапив би в теку, чати якої власник дозволив бачити агентам: це робить лише він, у самому Telegram")
+GONE = tr("there is no such message among the scheduled ones any more: it was sent or cancelled", "серед відкладених такого повідомлення вже немає: його надіслано або скасовано")
 CONFIRMED = ("send", "edit", "delete", "react", "forward", "undo")   # the kinds of requests done here (the others: confirm.HERE)
 
 NO_FILES = tr("files are not allowed in this chat", "у цьому чаті не можна надсилати файли")
@@ -71,6 +73,9 @@ WORDS = {
     errors.TopicDeletedError: tr("there is no such topic any more", "такої теми вже немає"),
     errors.MediaCaptionTooLongError: tr("the text under the file is too long", "текст під файлом задовгий"),
     errors.EntitiesTooLongError: tr("there is too much formatting in the text", "у тексті забагато форматування"),
+    errors.ScheduleTooMuchError: tr("a hundred messages are scheduled in this chat already, and Telegram takes no more", "у цьому чаті вже сто відкладених повідомлень, більше Telegram не приймає"),
+    errors.ScheduleDateTooLateError: tr("Telegram does not schedule a message so far ahead", "так далеко наперед Telegram повідомлень не відкладає"),
+    errors.ScheduleDateInvalidError: tr("Telegram does not take this time", "Telegram не приймає цього часу"),
     errors.ChatSendMediaForbiddenError: NO_FILES,
     errors.ChatSendPhotosForbiddenError: tr("pictures are not allowed in this chat", "у цьому чаті не можна надсилати зображення"),
     errors.PhotoInvalidDimensionsError: tr("Telegram does not take a picture of this size, send it as a file", "Telegram не приймає зображення такого розміру, надішли його файлом"),
@@ -122,14 +127,16 @@ def _under(links: str) -> str:
     return tr(f"[links: {links}]", f"[посилання: {links}]") if links else ""
 
 
-def line_of(m, me_id: int, most: int) -> str:
-    """In one line: the number, whose it is and what is in it, a file and the addresses under its words too."""
+def line_of(m, me_id: int, most: int, later: bool = False) -> str:
+    """In one line: the number, whose it is and what is in it, a file and the addresses under its words too. later: it waits for its time,
+    which is said instead of whose it is."""
     who = tr("the owner's own", "власника") if m.out else confirm.name(permits.plain(person_name(m.sender) or "")[:60])   # in quotation marks: anybody may be called "the owner's own"
+    head = f"s{m.id}, {permits.clock(m.date.isoformat())}" + (tr(", repeated", ", повторюється") if m.schedule_repeat_period else "") if later else f"{m.id} ({who})"
     text, links = content.text_links(m)
     parts = [_file(m, me_id), _under(", ".join(line.split(" ", 1)[0] for line in links.split("\n") if line)), text]
     words = permits.plain(" ".join(x for x in parts if x))
     left = len(words) - most
-    return f'{m.id} ({who}): "{words[:most]}' + ('"' if left <= 0 else tr(f'…" ({left} characters more)', f'…" (і ще символів: {left})'))
+    return f'{head}: "{words[:most]}' + ('"' if left <= 0 else tr(f'…" ({left} characters more)', f'…" (і ще символів: {left})'))
 
 
 def mark_of(m) -> str:
@@ -164,11 +171,17 @@ def _reply(topic: int | None, to: int | None) -> InputReplyToMessage | None:
     return InputReplyToMessage(reply_to_msg_id=to or topic, top_msg_id=topic) if to or topic else None
 
 
-def _number(answer, random_id: int) -> int | None:
-    """Of the message just made."""
+def _number(answer, random_id: int, timed: bool) -> tuple:
+    """Of the message just made, and the message itself if it waits for its time: those have numbers of their own, and which of the two it
+    is the answer says, not what was asked for."""
     if isinstance(answer, UpdateShortSentMessage):
-        return answer.id
-    return next((u.id for u in getattr(answer, "updates", ()) if isinstance(u, UpdateMessageID) and u.random_id == random_id), None)
+        return answer.id, None
+    there = getattr(answer, "updates", ())
+    if waits := next((u.message for u in there if isinstance(u, UpdateNewScheduledMessage)), None):
+        return waits.id, waits
+    if timed and not any(isinstance(u, (UpdateNewMessage, UpdateNewChannelMessage)) for u in there):
+        return None, None   # a number, and nothing says of which kind
+    return next((u.id for u in there if isinstance(u, UpdateMessageID) and u.random_id == random_id), None), None
 
 
 def _random(request_id: int, at: datetime) -> int:
@@ -221,6 +234,27 @@ def _new_text(text: str, found: list, now: dict) -> dict:
     return {"text": text, "plain": not found, **_marks(entities), "raw": {"entities": [_kept(e) for e in entities], "page": False, "above": now["raw"]["above"]}}
 
 
+def _wording(text: str, entities) -> str:
+    return _sum(json.dumps([text, _marks(entities)]))
+
+
+def _waiting(m) -> dict:
+    """A scheduled message as a state."""
+    return {"said": _wording(m.message or "", m.entities), "at": m.date.isoformat(), "raw": {
+        "text": m.message or "", "entities": [_kept(e) for e in m.entities or ()], "page": isinstance(m.media, MessageMediaWebPage),
+        "above": bool(m.invert_media), "repeat": m.schedule_repeat_period}}
+
+
+def _anew(p: dict, now: dict) -> dict:
+    """The same with the text or the time an agent has given."""
+    to = dict(now)
+    if "text" in p:
+        text, found = markup.of(p)
+        entities = _entities(found)
+        to |= {"said": _wording(text, entities), "raw": {**now["raw"], "text": text, "entities": [_kept(e) for e in entities], "page": False}}
+    return to | ({"at": permits.still(p["at"]).isoformat()} if "at" in p else {})
+
+
 def _with_file(p: dict, text: str):
     """Whether a message is the one with this file. Telegram makes a photo of its own of a picture, without a name."""
     def same(m) -> bool:
@@ -229,14 +263,19 @@ def _with_file(p: dict, text: str):
     return same
 
 
+def _plain_layout(m) -> None:
+    if m.rich_message is not None:
+        raise PermissionError(tr("a message laid out as a page is edited only in Telegram itself", "повідомлення, зверстане як сторінка, правлять лише в самому Telegram"))
+
+
 def _copy_of(source):
     """Whether a message is this one, forwarded."""
     return lambda m: m.fwd_from is not None and (m.message, media_id(m)) == (source.message, media_id(source))
 
 
-async def open_peer(col, chat, owner: bool = False):
+async def open_peer(col, chat, owner: bool = False, closed: bool = False):
     """Where to send a request about the chat. One hidden from agents is refused here; read on every call: without the list nothing is
-    read or written. owner: his own click, to which a chat that he has not chosen for agents is as good as any."""
+    read or written. owner: his own click, to which a chat that he has not chosen for agents is as good as any; closed: one he has closed too."""
     if isinstance(chat, str) and chat.startswith("@"):
         await col.dialog()
         peer = await col.client.get_input_entity(chat)
@@ -250,7 +289,7 @@ async def open_peer(col, chat, owner: bool = False):
                 if col.all_peers:
                     raise
                 raise NotYet from None
-    if (why := (await col.sight()).why(col.peer_id(peer))) and not (owner and why == NOT_CHOSEN):
+    if (why := (await col.sight()).why(col.peer_id(peer))) and not (owner and why == NOT_CHOSEN or closed and why == OWNER_CLOSED):
         raise PermissionError(why)
     return peer
 
@@ -376,13 +415,20 @@ class Writer:
 
     async def _saying(self, p: dict, peer, text: str, found: list, **more) -> tuple:
         """The request that sends the words, with their file if there is one; how to know its message again; what it is called. No page an
-        address leads to: the owner has seen none."""
+        address leads to: the owner has seen none. Its time is looked at last: a file takes a while."""
         entities = _entities(found) or None
+
+        def timed(what: str) -> str:
+            if "at" in p:
+                more["schedule_date"] = permits.still(p["at"])
+            return what + (tr(f" for {permits.clock(p['at'])}", f" на {permits.clock(p['at'])}") if "at" in p else "")
         if "sha256" not in p:
-            return messages.SendMessageRequest(peer, text, no_webpage=True, entities=entities, **more), lambda m: m.message == text, tr("a message", "повідомлення")
+            what = timed(tr("a message", "повідомлення"))
+            return messages.SendMessageRequest(peer, text, no_webpage=True, entities=entities, **more), lambda m: m.message == text, what
         file = await self._upload(p)
         media, what = (InputMediaUploadedPhoto(file), tr("a picture", "зображення")) if p["picture"] else \
             (InputMediaUploadedDocument(file, p["mime"], [DocumentAttributeFilename(p["file_name"])], force_file=True), tr("a file", "файл"))
+        what = timed(what)
         return messages.SendMediaRequest(peer, media, text, entities=entities, **more), _with_file(p, text), what
 
     # ---------- the things ----------
@@ -570,8 +616,7 @@ class Writer:
 
     async def _is_text(self, ref: dict, peer) -> dict:
         m = await self._message(peer, ref["msg"], own=True)
-        if m.rich_message is not None:
-            raise PermissionError(tr("a message laid out as a page is edited only in Telegram itself", "повідомлення, зверстане як сторінка, правлять лише в самому Telegram"))
+        _plain_layout(m)
         page = isinstance(m.media, MessageMediaWebPage)
         return {"text": m.message or "", "plain": not page and all(isinstance(e, FOUND) for e in m.entities or ()), **_marks(m.entities),
                 "raw": {"entities": [_kept(e) for e in m.entities or ()], "page": page, "above": bool(m.invert_media)}}
@@ -582,6 +627,48 @@ class Writer:
         entities = [e for kept in raw["entities"] if (e := _thing(kept))]
         await self.write(messages.EditMessageRequest(peer, ref["msg"], no_webpage=None if raw["page"] else True, invert_media=raw["above"] or None, message=to["text"],
                                                      entities=await self._sent_so(entities)), "send")
+
+    async def _queue(self, peer) -> list:
+        """What waits for its time in the chat, the first to go on top. Not iter_messages(scheduled=True): that one ends where the numbers
+        do not go down, and they stand here in no order."""
+        try:
+            got = await self.client(messages.GetScheduledHistoryRequest(peer, 0))
+        except ValueError as e:   # as in _message()
+            raise PermissionError(tr("Telegram does not show the scheduled messages now, try again later", "Telegram зараз не показує відкладених повідомлень, спробуй пізніше")) from e
+        people, out = {utils.get_peer_id(e): e for e in (*got.users, *got.chats)}, [m for m in got.messages if not isinstance(m, MessageEmpty)]
+        for m in out:
+            m._finish_init(self.client, people, None)
+        return sorted(out, key=lambda m: (m.date, m.id))
+
+    async def queue(self, peer) -> list[tuple]:
+        """The same, each with whether an agent changes it at once: only what it has scheduled itself and nobody has touched since."""
+        there, chat = await self._queue(peer), self.col.peer_id(peer)
+        own = {json.loads(r["ref"])["msg"]: json.loads(r["became"]) for r in (await ahead.found(self.pool) if there else ())
+               if r["own"] and (r["account_id"], r["chat_id"]) == (self.account_id, chat)}
+        return [(m, _same(own.get(m.id), _waiting(m))) for m in there]
+
+    async def _scheduled(self, peer, n: int, edit: bool = False) -> tuple:
+        """One of them."""
+        found = next((x for x in await self.queue(peer) if x[0].id == n), None)
+        if found is None:
+            raise ValueError(GONE)
+        if edit:
+            _plain_layout(found[0])
+        return found
+
+    async def _is_scheduled(self, ref: dict, peer) -> dict | None:
+        return next((_waiting(m) for m in await self._queue(peer) if m.id == ref["msg"]), None)
+
+    async def _put_scheduled(self, ref: dict, peer, to: dict | None) -> None:
+        """Without its time Telegram would take the number for that of an ordinary message. What the owner cancels is not counted: he may
+        cancel all there is at once."""
+        if to is None:
+            await self.write(messages.DeleteScheduledMessagesRequest(peer, [ref["msg"]]), "send", again=self.owners)
+            return
+        raw, at = to["raw"], permits.still(to["at"])
+        entities = [e for kept in raw["entities"] if (e := _thing(kept))]
+        await self.write(messages.EditMessageRequest(peer, ref["msg"], no_webpage=None if raw["page"] else True, invert_media=raw["above"] or None, message=raw["text"],
+                                                     entities=await self._sent_so(entities), schedule_date=at, schedule_repeat_period=raw["repeat"]), "send")
 
     async def _is_reaction(self, ref: dict, peer) -> dict:
         r = (await self._message(peer, ref["msg"])).reactions
@@ -643,6 +730,8 @@ class Writer:
 
     async def record(self, ref: dict, was, became, text: str, owner: bool = False, about: int | None = None) -> int:
         """about: the chat it tells of, when that is not where the thing is."""
+        if ref["what"] == "scheduled" and became:   # its words are kept only where they are needed to be put back
+            became = {k: became[k] for k in ("said", "at")}
         return await journal.write(self.pool, f"Telegram, {await self.title(ref['chat'])}: {text}", "telegram", json.dumps(ref, ensure_ascii=False, sort_keys=True),
                                    was, became, account_id=self.account_id, chat_id=about or ref["chat"], owner=owner, by_collector=True)
 
@@ -679,7 +768,7 @@ class Writer:
         """What an agent does without a question: {"text": what was done, "change": its number in the journal, "msg_id"}."""
         do = {"note": self._note, "draft": self._draft, "archive": self._organize, "unarchive": self._organize, "mute": self._organize,
               "unmute": self._organize, "add_to_folder": self._organize, "remove_from_folder": self._organize, "send": self._say, "edit": self._mend,
-              "react": self._mend, "forward": self._pass, "read": self._read, "undo": self._undo}.get(b.get("action"))
+              "cancel": self._mend, "react": self._mend, "forward": self._pass, "read": self._read, "undo": self._undo}.get(b.get("action"))
         if do is None:
             raise ValueError(f"action: {b.get('action')}")
         async with self.turn():
@@ -744,11 +833,15 @@ class Writer:
 
     @staticmethod
     def _sent(done: dict, chat: int) -> dict:
+        if done.get("scheduled"):
+            return {**done, "text": tr(f"scheduled, {done['text']} [s{done['scheduled']}]", f"відкладено, {done['text']} [s{done['scheduled']}]")}
         where = f" [{chat}/{done['msg_id']}]" if done["msg_id"] else ""
         return {**done, "text": tr(f"sent, {done['text']}{where}", f"надіслано, {done['text']}{where}")}
 
     async def _mend(self, b: dict) -> dict:
         """The owner's own message gets another text, or any message his reaction."""
+        if "later" in b:
+            return await self._remake(b)
         text, found = markup.of(b) if b["action"] == "edit" else ("", [])
         peer, chat = await self._direct(b["chat"])
         n = int(b["msg_id"])
@@ -760,34 +853,72 @@ class Writer:
             words, to = tr(f"reaction {emoji or '-'} to message {n}", f"реакція {emoji or '-'} на повідомлення {n}"), {"emoji": [emoji] if emoji else []}
         return self._told(words, await self.change(ref, peer, to, words + (_quoted(text, found) if text else "")))
 
+    async def _remake(self, b: dict) -> dict:
+        """Another text or time for a scheduled message, or it is cancelled."""
+        peer, chat = await self._direct(b["chat"])
+        ref = {"what": "scheduled", "chat": chat, "msg": int(b["later"])}
+        m, own = await self._scheduled(peer, ref["msg"], edit=b["action"] == "edit")
+        if not own:
+            raise PermissionError(tr("an agent changes at once only what it has scheduled itself: ask again, for the owner to confirm it",
+                                     "одразу агент міняє лише те, що відклав сам: попроси ще раз, щоб підтвердив власник"))
+        if b["action"] == "cancel":
+            return {"text": await self._cancel(ref, peer), "change": None}
+        words = self._remade(ref, b)
+        return self._told(words, await self.change(ref, peer, _anew(b, _waiting(m)), words + (_quoted(*markup.of(b)) if "text" in b else "")))
+
+    @staticmethod
+    def _remade(ref: dict, p: dict) -> str:
+        moved = tr(f", now for {permits.clock(p['at'])}", f", тепер на {permits.clock(p['at'])}") if "at" in p else ""
+        return tr(f"scheduled message s{ref['msg']} edited{moved}", f"змінено відкладене повідомлення s{ref['msg']}{moved}")
+
+    async def _cancel(self, ref: dict, peer, note: str = "", owner: bool = False) -> str:
+        """It does not come back, and the entry of its scheduling has nothing more to undo."""
+        words = tr(f"scheduled message s{ref['msg']} cancelled{note}", f"скасовано відкладене повідомлення s{ref['msg']}{note}")
+        async with self.doubtful(ref["chat"], words):
+            await self.put(ref, peer, None)
+        await self.tell(ref["chat"], words, owner)
+        await self.pool.execute("UPDATE audit SET undone_at = now(), undone_by = $2 WHERE id = $1 AND undone_at IS NULL", await self._entry(ref), "owner" if owner else "agent")
+        return words
+
+    async def _entry(self, ref: dict) -> int:
+        """Of its scheduling, if an agent did that: 0 otherwise."""
+        return await self.pool.fetchval(f"SELECT max(id) FROM audit WHERE account_id = $1 AND {ahead.ENTRY} AND ref = $2 AND was = 'null'",
+                                        self.account_id, json.dumps(ref, sort_keys=True)) or 0
+
     async def _new(self, peer, request, random_id: int, chat: int, same, text: str, *, said: str, needed: str = "self", owner: bool = False,
                    since: datetime | None = None, about: int | None = None, quote: str = "") -> dict:
         """same: whether a message is the one this request makes; since: it cannot be older; said: its words; quote: _quoted()."""
         async with self.doubtful(chat, text + quote):
-            mid = await self._made(peer, request, random_id, same, needed, since or datetime.now(timezone.utc))
+            mid, waits = await self._made(peer, request, random_id, same, needed, since or datetime.now(timezone.utc))
         if not mid:   # made, and Telegram has not said which one it is
             await self.tell(chat, text + quote, owner)
             return {"text": text, "change": None, "msg_id": None}
+        if waits:
+            done = await self.record({"what": "scheduled", "chat": chat, "msg": mid}, None, _waiting(waits), f"{text} [s{mid}]{quote}", owner, about)
+            return {"text": text, "change": done, "msg_id": None, "scheduled": mid}
         done = await self.record({"what": "message", "chat": chat, "msg": mid}, None, {"id": mid, "said": _sum(said)}, f"{text} [{mid}]{quote}", owner, about)
         return {"text": text, "change": done, "msg_id": mid}
 
-    async def _made(self, peer, request, random_id: int, same, needed: str, since: datetime) -> int | None:
-        """The number of the new message. When something fails inside Telegram it may have been taken all the same: repeated under the same
+    async def _made(self, peer, request, random_id: int, same, needed: str, since: datetime) -> tuple:
+        """What _number() says of the new message. When something fails inside Telegram it may have been taken all the same: repeated under the same
         random number it is not made twice. What is done at once is repeated here, once, and what the owner has confirmed by answer()."""
+        at = getattr(request, "schedule_date", None)
         first = None   # how the first time ended, when it may have been taken
         for last in (self.confirmed is not None, True):
             try:
-                return _number(await self.write(request, needed, again=first is not None), random_id)
+                return _number(await self.write(request, needed, again=first is not None), random_id, at is not None)
             except errors.RandomIdDuplicateError:
                 try:
+                    if at and (waits := next((m for m in reversed(await self._queue(peer)) if m.date == at and same(m)), None)):
+                        return waits.id, waits
                     async for m in self.client.iter_messages(peer, limit=20):
                         if (m.out or isinstance(peer, InputPeerSelf)) and m.date > since - timedelta(minutes=1) and same(m):
-                            return m.id
+                            return m.id, None
                 except LOST:
                     raise
                 except Exception as e:  # noqa: BLE001 - it is there, that is what matters
                     log.warning("the number of a message: %r", e)
-                return None
+                return None, None
             except LOST:
                 raise
             except Exception as e:  # noqa: BLE001
@@ -881,10 +1012,15 @@ class Writer:
         if ref["chat"] == self.me_id:
             peer = InputPeerSelf()
         elif owner or ref["what"] not in SEEN:
-            peer = await open_peer(self.col, ref["chat"], owner)
+            peer = await open_peer(self.col, ref["chat"], owner, closed=ref["what"] == "scheduled")   # it would be sent all the same
         else:
             peer, _ = await self._direct(ref["chat"])
         was, became, now = json.loads(r["was"]), json.loads(r["became"]), await self.state(ref, peer)
+        # and not "so already": it may have been sent, and its number given to another one
+        if ref["what"] == "scheduled" and (now is None or change_id < await self._entry(ref)):
+            raise ValueError(f"#{change_id}: {GONE}")
+        if ref["what"] == "scheduled" and was is None and owner:   # he takes it back whatever it says by now
+            became = now
         if ref["what"] == "message" and now and (owner or "said" not in became):   # the owner knows what he has written in it since
             now, became = {"id": now["id"]}, {"id": became["id"]}
         if not _same(now, became) and not _same(now, was):
@@ -900,10 +1036,10 @@ class Writer:
                     await self.put(ref, peer, was)
         finally:
             self.owners = False
-        if ref["what"] == "message":   # one that is gone does not come back
-            await journal.told(self.pool, words, owner)
+        if was is None and ref["what"] in ("message", "scheduled"):   # one that is gone does not come back
+            await journal.told(self.pool, words, owner, account_id=self.account_id, chat_id=ref["chat"])
         else:
-            await self.record(ref, became, was, words, owner)
+            await self.record(ref, now if ref["what"] == "scheduled" else became, was, words, owner)
         await self.pool.execute("UPDATE audit SET undone_at = now(), undone_by = $2 WHERE id = $1", change_id, "owner" if owner else "agent")
         return r["text"]
 
@@ -925,6 +1061,8 @@ class Writer:
             try:
                 if r["kind"] in ("send", "forward"):
                     return await self._send(r, p, peer, chat, note)
+                if "later" in p:
+                    return await self._later(r["kind"], p, peer, {"what": "scheduled", "chat": chat, "msg": p["later"]}, note)
                 return await self._change(r["kind"], p, peer, {"chat": chat, "msg": int(p["msg_id"])}, note)
             finally:
                 self.confirmed, self.again = None, False
@@ -955,7 +1093,7 @@ class Writer:
             request = messages.ForwardMessagesRequest(source, [m.id], peer, random_id=[random_id])
             said_there, same, words = m.message, _copy_of(m), tr(f"a forwarded message, {note}", f"переслане повідомлення, {note}")
         done = await self._new(peer, request, random_id, chat, same, words, said=said_there, needed="send", owner=True, since=r["at"])
-        return f"[{chat}/{done['msg_id']}]" if done["msg_id"] else ""
+        return f"[s{done['scheduled']}]" if done.get("scheduled") else f"[{chat}/{done['msg_id']}]" if done["msg_id"] else ""
 
     async def _change(self, kind: str, p: dict, peer, ref: dict, note: str) -> str:
         """A program that was stopped in the middle may have done it: what is so already is not done again."""
@@ -987,6 +1125,23 @@ class Writer:
             await journal.told(self.pool, f"Telegram, {await self.title(ref['chat'])}: {words}", owner=True)
         return ""
 
+    async def _later(self, kind: str, p: dict, peer, ref: dict, note: str) -> str:
+        """The same of a scheduled message. One that is not there any more may have been sent, so that is never "done", nor the second time."""
+        m, _ = await self._scheduled(peer, ref["msg"], edit=kind == "edit")
+        now = _waiting(m)
+        words, to = f"{self._remade(ref, p)}, {note}", _anew(p, now) if kind == "edit" else None
+        if _same(now, to):
+            if self.again:   # done the first time, and what was before is not known any more
+                await self.tell(ref["chat"], words, owner=True)
+            return ""
+        if (p["said"], p["mark"]) != (line_of(m, self.me_id, confirm.quoted(kind), later=True), mark_of(m)):
+            raise ValueError(confirm.CHANGED)
+        if kind == "delete":
+            await self._cancel(ref, peer, f", {note}", owner=True)
+        else:
+            await self.change(ref, peer, to, words, owner=True)
+        return ""
+
     async def answer(self) -> bool:
         """What the owner has confirmed since the last look. False: something of it waits until Telegram can do it."""
         done = True
@@ -995,13 +1150,14 @@ class Writer:
                 "WHERE account_id = $1 AND status = 'approved' AND kind = ANY($2::text[]) ORDER BY id", self.account_id, list(CONFIRMED), LATE_MIN):
             status, result = "done", ""
             try:
-                if r["late"]:
+                if r["late"] and confirm.PATIENT not in r["payload"]:
                     raise PermissionError(confirm.UNSURE if r["tried_at"] else tr("confirmed too long ago, so it was not done: ask again", "підтверджено надто давно, тому не виконано: попроси ще раз"))
                 result = await self.perform(r)
             except LOST:
                 raise
             except Exception as e:  # noqa: BLE001 - told to the agent and the owner
-                if away(e) or isinstance(e, (NotYet, *UNKNOWN)):   # tried again: a message sent twice under one number is one message
+                # tried again: a message sent twice under one number is one message, and taking back many at once Telegram may put off
+                if away(e) or isinstance(e, (NotYet, *UNKNOWN)) or r["kind"] == "undo" and isinstance(e, FLOOD):
                     log.warning("request %s: %r", r["id"], e)
                     if not isinstance(e, UNKNOWN):
                         return False

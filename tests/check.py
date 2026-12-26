@@ -55,9 +55,9 @@ from reader.connector import LoginClient
 assert LoginClient.allowed == LOGIN_REQUESTS | {
     "auth.ExportLoginTokenRequest", "auth.ImportLoginTokenRequest", "auth.LogOutRequest", "updates.GetStateRequest",
     "updates.GetDifferenceRequest", "users.GetUsersRequest", "help.GetConfigRequest"} <= known
-assert ReadOnlyClient.allowed is ALLOWED and len(ALLOWED) == 27 and len(LOGIN_REQUESTS) == 5
+assert ReadOnlyClient.allowed is ALLOWED and len(ALLOWED) == 28 and len(LOGIN_REQUESTS) == 5
 # what changes something is a list of its own, passes only by a permit (tests/collector.py: write_guard), and not at all in the connector
-assert WRITES <= known and len(WRITES) == 15 and len(QUIET) == 4 and not WRITES & ALLOWED and ReadOnlyClient.writes and not LoginClient.writes
+assert WRITES <= known and len(WRITES) == 16 and len(QUIET) == 4 and not WRITES & ALLOWED and ReadOnlyClient.writes and not LoginClient.writes
 cfg.tg_api_id, cfg.tg_api_hash = 12345, "0" * 32   # from .env; data/session.api is not needed
 async def refused_by_login_client():
     c = make_client(cls=LoginClient, flood_sleep=0)

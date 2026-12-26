@@ -23,7 +23,7 @@ from telethon.tl.types import (
     InputMessagesFilterRoundVoice, InputMessagesFilterUrl, InputMessagesFilterVideo, InputPeerChannel, InputPeerEmpty, InputPeerSelf, MessageEmpty, User,
 )
 
-from . import content
+from . import content, permits
 from .collect import FLOOD, LOST, Collector, NotYet, away, chat_kind, flood_wait, for_agent, forward_name, media_info, person_name, reply_fields
 from .config import cfg, internal_port
 from .lang import tr
@@ -120,12 +120,12 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
                 return web.json_response({"error": tr("the owner has just closed a chat to the agent, repeat the request",
                                                       "власник щойно закрив чат для агента, повтори запит")}, status=409)
             return answer
+        except PermissionError as e:   # one of them is a ValueError too: permits.Denied
+            return web.json_response({"error": str(e)}, status=403)
         except NotYet as e:
             return web.json_response({"error": str(e)}, status=400)
         except (ValueError, TypeError, KeyError) as e:
             return web.json_response({"error": f"{type(e).__name__}: {e}"}, status=400)
-        except PermissionError as e:
-            return web.json_response({"error": str(e)}, status=403)
         except FLOOD as e:   # 502, as any trouble of the account: another one of the user is tried then (scope._first)
             log.warning("internal %s: flood wait %s s", request.path, e.seconds)
             return web.json_response({"error": flood_wait(e) + tr(", repeat the request then", ", повтори запит після цього")}, status=502)
@@ -505,6 +505,16 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
         said = {"said": line_of(msg, me_id, int(b["quote"])), "mark": mark_of(msg)} if b.get("quote") else {}
         return web.json_response({"message": (await with_topics([msg_dict(msg, id_of(peer), me_id=me_id)]))[0], **said})
 
+    async def scheduled(request):
+        """What waits for its time in a chat, the owner's own too, the first to go on top. said, mark: as in message(). own: an agent has
+        scheduled it itself and nobody has touched it since."""
+        b = await request.json()
+        peer = await peer_for(b["chat"])
+        await permits.check(col.pool, "send")
+        return web.json_response({"messages": [
+            {**msg_dict(m, id_of(peer), me_id=me_id), "own": own} | ({"said": line_of(m, me_id, int(b["quote"]), later=True), "mark": mark_of(m)} if b.get("quote") else {})
+            for m, own in await writer.queue(peer)]})
+
     async def act(request):
         try:
             return web.json_response(await writer.act(await request.json()))
@@ -514,7 +524,7 @@ async def serve_internal(col: Collector, me_id: int, account_id: int, user_id: i
     app = web.Application(middlewares=[auth], client_max_size=64 * 1024)
     app.add_routes([web.post("/search", search), web.post("/public", public), web.post("/history", history), web.post("/media", media),
                     web.post("/message", message), web.post("/topics", topics), web.post("/unread", unread),
-                    *([web.post("/act", act)] if writer else [])])
+                    *([web.post("/act", act), web.post("/scheduled", scheduled)] if writer else [])])
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=0.3)   # taken twice, and 0 is no limit: a held read does not hold the next connection
     await runner.setup()
     try:
