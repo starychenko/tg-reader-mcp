@@ -236,6 +236,19 @@ async def namesakes(pool) -> None:
         for r in (await M.search_files("накладна", chat=chat, sender=who), await M.search_files(chat=chat, sender=who)):
             assert [n for n in (40, 41) if f"[{n}] " in r] == [n for n in (40, 41) if n in his], (who, r)
     assert "Нічого не знайдено" in await M.search_saved(chat=chat, sender=f"Ірина (id {10 ** 30})")
+    # a username or an id is one person, whatever letters the name is in; and when it is the name that does not match, that is said
+    await pool.execute("INSERT INTO people (id, name, username) VALUES ($1, 'Ірина', 'Iryna_Buh')", her)
+    for who in ("@iryna_buh", "iryna_BUH ", str(her)):
+        r = await M.search_saved(chat=chat, sender=who)
+        assert [n for n in (1, 3, 20, 40, 41) if f"[{n}] " in r] == ([1, 3, 40] + [41] * (who == str(her))), (who, r)   # 41 has this id in the name
+        assert "[40] " in await M.search_files("накладна", chat=chat, sender=who), who
+    for call in (M.search_saved("рахунок", sender="Iryna"), M.search_saved(chat=other, sender="@iryna_buh"), M.search_files(sender="@iryna"),
+                 M.search_files("накладна", chat=chat, sender="Iryna")):
+        assert "Автора, якому відповідав би цей sender, там немає" in (r := await call), r
+    for call in (M.search_saved("бегемотик", sender="Ірина"), M.search_saved("бегемотик", sender="@iryna_buh"), M.search_saved("бегемотик", sender="я"),
+                 M.search_files("бегемотик", chat=chat, sender="Ірина"), M.search_saved("бегемотик")):
+        assert "Автора" not in (r := await call) and "не знайдено" in r, r
+    await pool.execute("DELETE FROM people WHERE id = $1", her)
     # and in the directory: this very person, not a namesake and not who has the id in his note
     await pool.execute("UPDATE directory SET note = $2 WHERE person_id = $1", alone, f"замість {her}")
     r = await M.who(f"Ірина (id {her})")

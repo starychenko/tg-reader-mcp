@@ -679,12 +679,34 @@ def person_shown(expr: str) -> str:
 
 
 def sent_by(sender: str, arg) -> str:
-    """SQL for the sender filter: the owner, a part of a name, or a name with the id a list has put next to it."""
-    if sender.strip().lower() in OWNER_NAMES:
+    """SQL for the sender filter: the owner, a part of a name, a name with the id a list has put next to it, a username or an id."""
+    sender = sender.strip()
+    if sender.lower() in OWNER_NAMES:
         return "m.out"
     if (known := shown_id(sender)) is not None:
         return f"m.sender_id = {arg(known)}"
-    return f"{person_shown('m.sender_name')} ILIKE '%' || {person_shown(arg(like_escape(sender)))} || '%'"
+    ways = [f"{person_shown('m.sender_name')} ILIKE '%' || {person_shown(arg(like_escape(sender)))} || '%'"]
+    if re.fullmatch(r"-?\d{1,18}", sender):
+        ways.append(f"m.sender_id = {arg(int(sender))}")
+    elif re.fullmatch(r"@?\w{3,32}", sender, re.A):
+        ways.append(f"m.sender_id IN (SELECT id FROM people WHERE lower(username) = {arg(sender.lstrip('@').lower())})")
+    return f"({' OR '.join(ways)})"
+
+
+async def no_author(pool, sender: str | None, chat_id: int | None) -> str:
+    """After an answer that nothing was found: it is the name that does not match, whatever else was asked."""
+    if not sender or sender.strip().lower() in OWNER_NAMES:
+        return ""
+    args = []
+
+    def arg(v) -> str:
+        args.append(v)
+        return f"${len(args)}"
+    if await pool.fetchval(f"SELECT 1 FROM messages m JOIN open_chats c ON c.id = m.chat_id WHERE NOT m.deleted AND {sent_by(sender, arg)} "
+                           f"AND ({arg(chat_id)}::bigint IS NULL OR m.chat_id = {arg(chat_id)}) LIMIT 1", *args):
+        return ""
+    return tr(" No author matches this sender there: give a part of the name in the letters the messages show it in, @username or an id.",
+              " Автора, якому відповідав би цей sender, там немає: дай частину імені тими літерами, якими його показують повідомлення, @username або id.")
 
 
 DOC_EXT_RE = r"\.(xlsx|xlsm|xltx|xltm|xls|csv|tsv|docx|pdf|txt|md|log|json|xml|html?)$"
@@ -1492,8 +1514,8 @@ def parse_cursor(s: str) -> tuple[int, int]:
     з голосових та фото, не в цитатах; усередині файлів (Excel, PDF, Word) - search_files.
     Форми слів і укр/рос написання враховуються (подарунки -> подарунок, акція -> акции), англійські теж (company -> companies,
     paid -> pay), але не похідні слова; "фраза в лапках" - точно.
-    chat - один чат; topic - тема форуму в ньому (назва або id); sender - частина імені автора або ім'я з "(id ...)" зі списку
-    ("я" - власник);
+    chat - один чат; topic - тема форуму в ньому (назва або id); sender - частина імені автора, як його показано, @username
+    або id ("я" - власник);
     since/until - дати (2026-12-17 або 17.12.2026; until-дата включно, until з часом "2026-12-17 14:30" - до цього часу);
     to_me - лише де власника згадали чи відповіли йому; with_files - лише з вкладеннями.
     context=1..5 - кожна знахідка з N сусідніми повідомленнями тієї ж теми, повідомленням, на яке вона відповідає, і
@@ -1512,8 +1534,8 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
     not as other words of the same root: "supply" does not find "supplier", the shared "suppl" finds both. Ukrainian and
     Russian words are found in all their forms and in the spelling of either language. A "phrase in quotes": these words
     together, in this order.
-    chat: one chat; topic: a forum topic in it (title or id); sender: a part of the author's name,
-    or a name with "(id ...)" from a list ("me" is the owner);
+    chat: one chat; topic: a forum topic in it (title or id); sender: a part of the author's name as
+    messages show it, @username or an id ("me" is the owner);
     since/until: dates (2026-12-17 or 17.12.2026; the until day is included, until with a time "2026-12-17 14:30": up to it);
     to_me: only where the owner is mentioned or answered; with_files: only with attachments.
     context=1..5: each hit with N messages before and after it in the same topic, the message it answers and the
@@ -1583,7 +1605,8 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
         if offset or older_than:
             return note + tr("Nothing more found.", "Більше нічого не знайдено.")
         return note + tr("Nothing found in the saved archive. Try other words, \" | \" between them or search_live.",
-                         "Нічого не знайдено у збереженому. Спробуй інші слова, \" | \" між ними або search_live.") + await some_only()
+                         "Нічого не знайдено у збереженому. Спробуй інші слова, \" | \" між ними або search_live.") \
+            + await no_author(pool, sender, chat_id) + await some_only()
     head = ""
     if chat_id is not None:
         head = chat_head(title, chat_id) + (tr(f'Topic: {topic_name}\n', f'Тема: {topic_name}\n') if topic_name else "")
@@ -2202,7 +2225,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
             f"ORDER BY m.date DESC, m.chat_id DESC, m.msg_id DESC LIMIT {arg(limit)}", *args)
         if not rows:
             return note + head + (tr("No more files.", "Більше файлів немає.") if older_than else
-                                  tr("No files found.", "Файлів не знайдено.") + await some_only())
+                                  tr("No files found.", "Файлів не знайдено.") + await no_author(pool, sender, one and one[0]) + await some_only())
         lines, owner = [], await owner_names(pool, rows)
         for r in rows:
             size = r["media_size"] or 0
@@ -2268,7 +2291,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
         return note + (tr("Nothing found in the parsed files. Try other words or \" | \" between them; "
                           "names of files and text of messages are searched by search_saved.",
                           "У розібраних файлах нічого не знайдено. Спробуй інші слова або \" | \" між ними; "
-                          "назви файлів і текст повідомлень шукає search_saved.")) + await some_only()
+                          "назви файлів і текст повідомлень шукає search_saved.")) + await no_author(pool, sender, one and one[0]) + await some_only()
     nf, owner = rows[0]["nf"], await owner_names(pool, rows)
     blocks, cur, hdr_done = [], None, set()     # one block of lines per file: files are shown whole or not at all
     for r in rows:
