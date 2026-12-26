@@ -10,6 +10,7 @@ import { AppsSection } from "@/features/apps/apps-section"
 import { NoAccount } from "@/features/accounts/no-account"
 import type { AccountsState } from "@/features/accounts/use-accounts"
 import { useAnswer } from "@/hooks/use-answer"
+import { useReturns } from "@/hooks/use-returns"
 import { useSettled } from "@/hooks/use-settled"
 import { api, type AgentRequest } from "@/lib/api"
 import { keepFocus } from "@/lib/keep-focus"
@@ -35,7 +36,7 @@ export function AgentPage({ accounts, onConnect }: { accounts: AccountsState; on
 
   const cards = cardsOf(data?.requests ?? [], held), answered = answeredOf(data?.requests ?? [], held), open = cards.filter(isOpen).length
   if (cards.some((r) => !held.has(r.id))) setHeld(new Set(cards.map((r) => r.id)))
-  const above = cards.map((r) => [r.id, isOpen(r), r.status, r.result].join()).join(";")
+  const above = [useReturns(), ...cards.map((r) => [r.id, isOpen(r), r.status, r.result].join())].join(";")
   const cardsStill = !useSettled(above)
   const rowsStill = !useSettled([above, !!error, answered.map((r) => r.id + r.status), apps.data?.apps.length, !!apps.error, data?.journal[0]?.id].join(";"))
 

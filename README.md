@@ -333,7 +333,7 @@ uv run --with anthropic==2.17.0 python tests/lite_suites.py tools   # the server
 same code; what is said to Postgres is translated on the way (`translate.py`), and an unknown word is an error, not a guess.
 
 How much context the tools take, and whether the answers are right, beside two other MCP servers for Telegram:
-[bench/README.md](bench/README.md), one command of Docker. After a change of what the tools say of themselves `bench/choose.py` asks a model
+[bench/README.md](https://github.com/starychenko/tg-reader-mcp/blob/main/bench/README.md), one command of Docker. After a change of what the tools say of themselves `bench/choose.py` asks a model
 whether it still takes the right one (50 questions; paid, by hand).
 
 CI runs all the tests for every pull request and again on a push to `main` (`.github/workflows/check.yml`); in a private repository
