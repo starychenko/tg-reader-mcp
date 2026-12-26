@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -37,7 +38,7 @@ import asyncpg  # noqa: E402
 import httpx  # noqa: E402
 from reader import collect, confirm, journal, mcp_server as M, permits, recognizer, scope, settings  # noqa: E402
 from reader.config import cfg  # noqa: E402
-from reader.lite import cli, login, owner, reading, store  # noqa: E402
+from reader.lite import cli, db, login, owner, reading, store  # noqa: E402
 
 NOW = datetime.now(timezone.utc)
 OGG = b"OggS" + b"\0\0" + struct.pack("<q", 48000 * 12) + bytes(6000)   # a voice message of 12 seconds
@@ -1102,6 +1103,97 @@ async def voice_by_key() -> None:
     await pool.close()
 
 
+async def voice_command() -> None:
+    """voice: the owner agrees to where the sound goes and types the key, which is shown nowhere and is gone when it is not needed."""
+    pool, said, words = await fresh(), [], []
+    good, bad, last = "gsk_" + "g" * 40, "gsk_" + "b" * 40, "sk_" + "0" * 48
+    network, real = [True], httpx.AsyncClient
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if not network[0]:
+            raise httpx.ConnectError("away")
+        return httpx.Response(401 if bad in request.headers.get("Authorization", "") else 200, json={})
+
+    async def typed(prompt, hidden=False):
+        assert hidden == prompt.startswith("The key of"), prompt
+        said.append(prompt)
+        return words.pop(0)
+
+    async def refused(source, hours=None) -> str:
+        try:
+            await voice(source, hours)
+        except login.Stop as e:
+            assert not words, words
+            return str(e)
+        raise AssertionError("done")
+
+    async def now() -> tuple:
+        c, keys = await settings.values(pool), await pool.fetch("SELECT name, value, hint, status FROM secrets")
+        return c.stt_on, c.stt_model.split("/")[0], c.stt_month_hours, [tuple(r) for r in keys]
+
+    def kept(key: str) -> list[str]:
+        return [p.name for p in home.HOME.glob("reader.db*") if key.encode() in p.read_bytes()]
+    voice = lambda source=None, hours=None: cli.cmd_voice(SimpleNamespace(source=source, hours=hours))   # noqa: E731
+    untouched = await now()
+    with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), patch.object(login, "typed", typed), \
+            patch.object(recognizer.httpx, "AsyncClient", lambda **_: real(transport=httpx.MockTransport(answer))):
+        with patch.object(cli.sys, "stdin", SimpleNamespace(isatty=lambda: False)):
+            for source in ("telegram", "groq"):
+                assert "terminal" in await refused(source)
+            await voice()   # to look is no harm, nor to turn it off
+            assert "voice: off" in said[-1] and "tg-reader-mcp voice" in said[-1], said
+            await voice("off")
+        assert await now() == untouched and not await pool.fetchval("SELECT count(*) FROM audit")
+        with patch.object(login, "person", lambda: True):
+            assert "--hours" in await refused("telegram", 5) and "--hours" in await refused("off", 5) and "from 1 to 200" in await refused("groq", 500)
+            for answers, why in ((["n"], "Nothing"), (["y", ""], "look like a key"), (["y", "gsk_"], "look like a key"),
+                                 (["y", bad], "Groq: the key is not accepted")):
+                words += answers
+                assert why in await refused("groq") and await now() == untouched, (why, said)
+            said.clear()
+            words += ["y", good]
+            await voice("groq", 2)
+            assert await now() == (True, "groq", 2, [("groq", good, "gggg", "ok")]) and not words
+            asked = next(s for s in said if "will leave this computer for Groq" in s)
+            assert "0.11 $ an hour, up to 2 h a month, about 0.22 $" in asked and str(home.DATABASE) in asked, asked
+            assert "on, Groq Whisper large v3; this month 0, 0 h of 2" in said[-2] and "serve" in said[-1], said
+            words += ["y", ""]   # another limit needs no key anew
+            await voice("groq", 3)
+            assert (await now())[2:] == (3, [("groq", good, "gggg", "ok")])
+            network[0] = False
+            words += ["y", last]
+            await voice("elevenlabs")
+            assert await now() == (True, "elevenlabs", 3, [("elevenlabs", last, "0000", "")]) and any("no connection" in s for s in said), said
+            assert not kept(good) and kept(last)
+            await pool.execute("INSERT INTO state (key, value) VALUES ('hear:until', '9999999999'), "
+                               "('recognizer', '{\"voice\": {\"waiting\": 0, \"note\": \"old\"}}')")
+            said.clear()
+            words.append("y")
+            await voice("telegram")
+            assert await now() == (True, "telegram", 3, []) and not kept(last) and not await pool.fetchval("SELECT count(*) FROM state WHERE key = 'hear:until'")
+            assert "Google" in said[0] and said[-2] == "Recognition, voice: on, Telegram; this month 0", said
+            said.clear()
+            await cli.cmd_status(None)
+            assert any("voice: on, Telegram" in s for s in said), said
+            # somebody reads the archive just then: the old key goes when he is done
+            network[0] = True
+            words += ["y", good]
+            await voice("openai")
+            reader = sqlite3.connect(home.DATABASE, isolation_level=None)
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM secrets").fetchone()
+            with patch.object(db, "BUSY_SEC", 0.1):
+                await voice("off")
+            assert await now() == (False, "openai", 3, []) and any("old key" in s for s in said) and kept(good), said
+            reader.close()
+    assert not any(key in s for key in (good, bad, last) for s in said), said
+    told = [r["text"] for r in await pool.fetch("SELECT text FROM audit WHERE made_by = 'owner' ORDER BY id")]
+    assert [t.split(": ", 1)[1] for t in told] == ["Groq Whisper large v3, up to 2 h a month", "Groq Whisper large v3, up to 3 h a month",
+                                                   "ElevenLabs Scribe v3, up to 3 h a month", "Telegram", "OpenAI gpt-transcribe, up to 3 h a month", "off"], told
+    await pool.close()
+    assert not kept(good)
+
+
 async def voice_needs_no_more() -> None:
     """Neither the library for photos, which this edition does not install, nor a proxy that httpx knows."""
     code = "import sys; sys.modules['anthropic'] = None; from reader.lite import home; home.load(); import reader.lite.reading, reader.recognizer as r; print(r.KINDS)"
@@ -1492,7 +1584,8 @@ async def files_of_the_program() -> None:
 
 
 CHECKS = [one_owner, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
-          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, voice_by_telegram, voice_while_connected, voice_by_key, voice_needs_no_more, state_told, history, interruptions, not_before_the_list, settings_changed,
+          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
+          voice_by_telegram, voice_while_connected, voice_by_key, voice_command, voice_needs_no_more,
           begun_anew, of_another_version, missed_while_closed]
 
 

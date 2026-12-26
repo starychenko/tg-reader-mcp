@@ -1254,6 +1254,15 @@ async def state_of_service(pool) -> None:
                            "(date_trunc('month', now())::date, 'voice', 'groq/whisper-large-v3', 3, 5400, 0.17)")
         assert "1,5 год з 4" in (r := await M.service_status()) and "0,17" in r, r
         await pool.execute("DELETE FROM recognition_usage")
+        return
+    # an agent sees whether voice becomes text, and who turns it on; photos are not looked at here
+    assert "Розпізнавання, голосові: вимкнено; вмикає власник у терміналі: tg-reader-mcp voice" in r and "фото:" not in r, r
+    await pool.execute("INSERT INTO user_settings (key, value) VALUES ('stt_on', 'true'), ('stt_model', '\"telegram/premium\"')")
+    await pool.execute("INSERT INTO recognition_usage (month, kind, model, n, seconds, usd) VALUES ($1, 'voice', 'telegram/premium', 42, 0, 0)", common.month())
+    await pool.execute("SELECT recognizer_report($1)", json.dumps({"voice": {"waiting": 3, "note": "Telegram просить зачекати"}}))
+    assert "Розпізнавання, голосові: увімкнено, Telegram; за місяць 42; чекають 3; Telegram просить зачекати\n" in (r := await M.service_status() + "\n"), r
+    await pool.execute("UPDATE user_settings SET value = '\"groq/whisper-large-v3\"' WHERE key = 'stt_model'")
+    assert "увімкнено, Groq Whisper large v3; за місяць 42, 0 год з 4, 0 $; чекають 3" in (r := await M.service_status()), r
 
 
 async def agreements(pool) -> None:
