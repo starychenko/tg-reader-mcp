@@ -1518,7 +1518,7 @@ async def state_of_service(pool) -> None:
     await pool.execute("DELETE FROM state WHERE key = 'problems'")
     if not cfg.lite:
         await pool.execute("INSERT INTO recognition_usage (month, kind, model, n, seconds, usd) VALUES "
-                           "(date_trunc('month', now())::date, 'voice', 'groq/whisper-large-v3', 3, 5400, 0.17)")
+                           "($1, 'voice', 'groq/whisper-large-v3', 3, 5400, 0.17)", common.month())
         assert "1,5 год з 4" in (r := await M.service_status()) and "0,17" in r, r
         await pool.execute("DELETE FROM recognition_usage")
         return
