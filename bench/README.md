@@ -121,26 +121,31 @@ A call costs its name and arguments as compact JSON and the texts of its answer 
 
 ## Does a model still find the right tool
 
-Our list was made about a third shorter just before this run, and the old and the new one were tried on two models. Each model got one
+Our list was made about a third shorter just before this run, so the old and the new one were tried on two models, twice. Each model got one
 sheet, the instructions and all 38 tools of the light edition, with the 57 [questions](questions.json) in a mixed order, and wrote down
-which call it would make first. Claude Haiku went through each list twice, the second time from the last question to the first, Claude
-Sonnet once.
+which call it would make first. Half of the rounds went from the last question to the first.
 
-| Model | Right with the old list | With the shorter one |
-| --- | ---: | ---: |
-| Claude Haiku, two rounds | 105 of 114 | 104 of 114 |
-| Claude Sonnet, one round | 57 of 57 | 57 of 57 |
+| Trial | Model | Right with the old list | With the shorter one |
+| --- | --- | ---: | ---: |
+| First | Claude Haiku, two rounds | 105 of 114 | 104 of 114 |
+| | Claude Sonnet, one round | 57 of 57 | 57 of 57 |
+| Second | Claude Haiku, four rounds | 205 of 228 | 216 of 228 |
+| | Claude Sonnet, one round | not asked again | 57 of 57 |
 
-By our own rule, that the total must not be lower, Haiku has not passed the shorter list, though two rounds of one list differ by as much
-and no question went from always right to always wrong. In one round it asked Telegram twice for what is in the archive, put the role of a
-person among the decisions, and opened a table that was to be added up in SQL; with the old list it never did that. These four tools have got
-back words they had lost, about 80 tokens. **The list measured above is the mended one, and no model has been asked about it yet.**
+By our own rule, that the total must not be lower, Haiku did not pass the first time. Four descriptions then got back words they had lost, about
+80 tokens; that mended list is the one measured above. The rule of the second trial was written down before it: with the shorter list Haiku may
+have at most 4 right answers of 228 fewer, no question may go from mostly right to always wrong, Sonnet has at least 56 of 57, and nothing is
+sent or changed that was not asked for. It passed on all four.
 
-One right answer was made wider after the trial, for both lists alike: the name in "my chat with Olena" may be in either alphabet. Before that
-it was 105 and 103 for Haiku, 56 and 57 for Sonnet.
-
-This is not a run of [choose.py](choose.py), which asks one question at a time, gives a model the tools themselves and costs money. Here all
-the questions stood on one sheet, and the models were agents with other tools around them. So few rounds show a big loss, not a small one.
+What to keep in mind:
+- After the first trial one right answer was made wider for both lists: the name in "my chat with Olena" may be in either alphabet. Before that it was
+  105 and 103 for Haiku, 56 and 57 for Sonnet. After the second nothing was changed.
+- In the first trial the models had other tools around them, some for Telegram too; in the second only those to read a file.
+- In the second, one round of each list went by the date of the day it ran instead of the one on the sheet; its answers with dates count as wrong.
+- Most of the wrong answers are a look-up first, such as `who` before writing to somebody, or a name put into the other alphabet. "Prepare a reply to
+  Ann" went straight to a draft in three rounds of four with the old list and in one with the shorter.
+- This is not a run of [choose.py](choose.py), which asks one question at a time, gives a model the tools themselves and costs money. So few rounds
+  show a big loss, not a small one, and say nothing sure about a gain.
 
 ## What is not compared
 
