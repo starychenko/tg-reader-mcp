@@ -9,9 +9,13 @@ import { LoadError } from "./components/load-error"
 import { LongText } from "./components/long-text"
 import { RefreshButton } from "./components/refresh-button"
 import { SearchInput } from "./components/search-input"
+import { factsOf, originOf, purgeText, writeQuestion } from "./features/chats/describe"
+import { useChatActions, type ChatActions } from "./features/chats/use-chat-actions"
+import { sortChats } from "./features/chats/views"
 import { usageLines } from "./features/settings/draft"
 import { withLevel } from "./features/settings/level"
 import { PAGES, titleOf, type Page } from "./features/shell/use-page"
+import { healthOf } from "./features/status/health"
 import { api, type Account, type AgentRequest, type AgentWork, type Chat, type Decision, type Person, type Settings, type Status } from "./lib/api"
 import { failedAway } from "./lib/failed"
 import { calendarDay, count, day, messages, moment, showTimesOf, size } from "./lib/format"
@@ -158,6 +162,53 @@ it("writes numbers and dates as the English do, the month as a word", () => {
 
 it.skipIf(LEFT.has("settings"))("counts what was spent with a point", () => {
   expect(usageLines("voice", SETTINGS.used.voice!).join()).toMatch(/1\.25.*0\.50/)
+})
+
+it("tells of a chat in whole sentences", () => {
+  const chat = { ...CHATS[0]!, since: "2026-07-01T09:05:00Z", last: "2026-12-24T09:05:00Z" }
+  expect(factsOf(chat)).toEqual([["1,200 messages", "5 MB", "since 1 Jul 2026"], ["12 days a month", "last on 24 Dec 2026"]])
+  expect([{ days: 1 }, { days: 8, capped: true }].map((c) => factsOf({ ...chat, ...c })[1]![0])).toEqual(["1 day a month", "8+ days a month"])
+  expect([chat, { ...chat, kind: "user", in_folder: false }].map(originOf)).toEqual(["group, from a saved folder", "private chat, added by hand"])
+  const backups = " The daily backups keep the text until they expire, usually for about two weeks."
+  expect(purgeText(chat)).toBe(`"Chat 1": 1,200 messages and files, 5 MB. This is deleted from the database for good, nothing changes in Telegram itself.${backups}`)
+  expect(purgeText({ ...chat, n: 1, files: 0, gone: true }))
+    .toBe(`"Chat 1": 1 message. This is deleted from the database for good and cannot be downloaded again: the chat is no longer in Telegram.${backups}`)
+  expect(writeQuestion(chat, true).text).toMatch(/^"Chat 1": when you ask, .* at once\. For now this changes nothing: messages are turned off, you can allow them on the "Settings" page\.$/)
+})
+
+it("sorts names as the English do, Latin before Cyrillic", () => {
+  const names = (down: boolean) => sortChats(["Склад", "zoe", "Alex", "Їжа"].map((title) => ({ ...CHAT, title })), { key: "title", down }).map((c) => c.title).join(" ")
+  expect([names(false), names(true)]).toEqual(["Alex zoe Їжа Склад", "Склад Їжа zoe Alex"])
+})
+
+it("tells how the collector is", () => {
+  const at = Date.parse("2026-07-01T10:05:00Z"), heartbeat = "2026-07-01T10:05:00Z"
+  const text = (s: Partial<Status>, several = false) => healthOf({ ...STATUS, session_at: heartbeat, heartbeat, problems: [], ...s }, several, at).text
+  expect([text({}), text({ problems: ["x"] }), text({ heartbeat: null }), text({ heartbeat: null }, true), text({ heartbeat: "2026-07-01T09:05:00Z" }), text({ session: "revoked" })]).toEqual([
+    "Collector is working", "Collector works, with problems", "Collector has not started yet", "The account is starting", "Collector silent since 1 Jul, 12:05", "New sign-in needed",
+  ])
+})
+
+it("tells what is done with the chats, with their number in the right form", async () => {
+  const done = vi.spyOn(toast, "success")
+  vi.stubGlobal("fetch", async () => Response.json({ ok: true }))
+  const actionsOf = (noLogin: boolean) => {
+    let actions: ChatActions | undefined
+    const Probe = () => { actions = useChatActions("1", noLogin); return null }
+    renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(Probe)))
+    return actions!
+  }
+  const off = [1, 2].map((id): Chat => ({ ...CHAT, id: String(id), saved: false })), closed = { ...CHAT, id: "3", closed: true }
+  await actionsOf(false).saveMany([off[0]!, closed], true)
+  await actionsOf(false).saveMany([CHAT, { ...CHAT, id: "4" }], false)
+  await actionsOf(true).saveMany(off, true)
+  await actionsOf(false).save(off[0]!)
+  await actionsOf(false).save(CHAT)
+  expect(done.mock.calls.map(([text]) => text)).toEqual([
+    "Turning on 1 chat. Closed chats skipped: 1", "Turning off 2 chats", "2 chats will be saved once you sign in",
+    '"Team": turning on, the history will load by itself',
+    '"Team": new messages are no longer saved. What is already saved stays, you can delete it in the menu next to the chat',
+  ])
 })
 
 it("tells what did not work", async () => {
