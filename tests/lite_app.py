@@ -677,6 +677,151 @@ async def answers_in_a_terminal() -> None:
     await pool.close()
 
 
+async def what_agents_see() -> None:
+    """sees and choose: to show agents more takes the owner at his keyboard, to show less takes nobody."""
+    pool = await fresh()
+    await pool.execute("INSERT INTO dialogs (id, title, kind, folders, last_date) VALUES (-5, 'Family', 'group', '[\"Home\"]', now()), "
+                       "(-6, 'Work', 'group', '[\"Team\"]', now() - interval '1 hour'), (-7, 'Safe', 'group', '[\"Team\", \"Home\"]', now() - interval '2 hours'), "
+                       "(-8, 'Neighbours', 'group', '[]', now() - interval '3 hours')")
+    await pool.execute("INSERT INTO closed_chats (chat_id, title) VALUES (-7, 'Safe')")
+    said, words = [], []
+
+    async def typed(prompt, hidden=False):
+        said.append(prompt)
+        return words.pop(0)
+
+    async def refused(call) -> str:
+        try:
+            await call
+        except login.Stop as e:
+            return str(e)
+        raise AssertionError("done")
+
+    async def told(call) -> str:
+        said.clear()
+        await call
+        assert not words, words
+        return "\n".join(said)
+
+    async def seen() -> set[str]:
+        return {r["title"] for r in await pool.fetch("SELECT d.title FROM dialogs d WHERE d.id NOT IN (SELECT chat_id FROM closed_chats) AND "
+                                                     "(NOT EXISTS (SELECT 1 FROM chosen_only) OR d.id IN (SELECT id FROM chosen_now))")}
+    sees = lambda what=None: cli.cmd_sees(cli.parser().parse_args(["sees", *([what] if what else [])]))   # noqa: E731
+    choose = lambda *args: cli.cmd_choose(cli.parser().parse_args(["choose", *args]))   # noqa: E731
+    owners = lambda: pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'")   # noqa: E731
+    pipe, terminal = (patch.object(login, "person", lambda is_one=is_one: is_one) for is_one in (False, True))
+    everything = {"Family", "Work", "Neighbours"}
+    with patch("builtins.print", lambda *a, **_: said.append(" ".join(map(str, a)))), patch.object(login, "typed", typed), contextlib.redirect_stderr(io.StringIO()):
+        for wrong in (["choose", "Family", "--folder", "Home"], ["sees", "some"]):
+            try:
+                cli.parser().parse_args(wrong)
+                raise AssertionError(wrong)
+            except SystemExit:
+                pass
+        with terminal:
+            assert "not known yet" in await refused(choose("--folder", "Home"))
+        await pool.execute("INSERT INTO state (key, value) VALUES ('folders', $1)", '["Home", "Team"]')
+        with pipe:   # an agent that runs commands: it may look, and show itself less
+            r = await told(sees())
+            assert "all the chats but the closed ones" in r and "Nothing is chosen" in r and "sees chosen" in r and r.splitlines() == (await told(choose())).splitlines(), r
+            for call in (choose("Family"), choose("--folder", "Home"), choose("-5")):
+                assert "terminal" in await refused(call)
+            r = await told(sees("chosen"))
+            assert "chats: 0." in r and "Nothing is chosen" in r and not await seen()
+            for call in (choose("Family"), choose("--folder", "Home"), sees("all")):
+                assert "terminal" in await refused(call)
+            assert not await seen() and await owners() == 1 and "chats: 0." in await told(sees("chosen")) and await owners() == 1
+        with terminal:
+            for word in ("", "n", "sure"):   # typed, not only run
+                for call in (sees("all"), choose("family"), choose("--folder", "home")):
+                    words.append(word)
+                    assert "Nothing is changed" in await refused(call) and not await seen(), word
+            assert "is closed" in await refused(choose("Safe")) and "no such chat" in await refused(choose("Nobody"))
+            assert "Home, Team" in await refused(choose("--folder", "Nowhere"))
+            words.append("y")
+            r = await told(choose("family"))
+            assert '"Family" is chosen' in r and "chats: 1." in r and await seen() == {"Family"}
+            # what the folder shows is named first, without what is closed or chosen already; what an agent has moved is marked
+            await pool.execute("INSERT INTO audit (text, kind, ref, account_id, chat_id, was, became, by_collector) VALUES ('x', 'telegram', $1, 1, -6, $2, $3, true)",
+                               json.dumps({"what": "folder", "folder": "Team", "chat": -6}), '{"in": false}', '{"in": true}')
+            words.append("y")
+            r = await told(choose("--folder", "TEAM"))
+            assert re.search(r"-6  Work \(an agent", r) and r.index("Work") < r.index("Agents will see") and "Safe" not in r and '"Team" is chosen' in r, r
+            assert await seen() == {"Family", "Work"}
+            r = await told(sees())
+            assert "chats: 2." in r and "Chosen folders: Team" in r and "-5  Family" in r and "Neighbours" not in r and "sees chosen" not in r, r
+            words.append("y")
+            assert "-5" not in await told(choose("--folder", "Home"))   # chosen already
+            assert "Agents see only what you have chosen, chats: 2." in await told(cli.cmd_status(None)), said
+        with pipe:
+            r = await told(choose("Family", "--no"))
+            assert "not chosen any more" in r and "all the same" in r and await seen() == {"Family", "Work"}, r
+            assert "not chosen any more" in await told(choose("--folder", "home", "--no")) and await seen() == {"Work"}
+            assert "was not chosen" in await told(choose("--folder", "home", "--no")) and "was not chosen" in await told(choose("Family", "--no"))
+            # a folder that is gone from Telegram, and a chat the owner has left
+            await pool.execute("UPDATE state SET value = '[\"Home\"]' WHERE key = 'folders'")
+            await pool.execute("INSERT INTO chosen_chats (chat_id, title) VALUES (-77, 'Old one')")
+            r = await told(choose())
+            assert "Team (not in Telegram)" in r and "-77  Old one" in r, r
+            await told(choose("--folder", "Team", "--no"))
+            await told(choose("Old one", "--no"))
+            assert not await pool.fetchval("SELECT count(*) FROM chosen_folders") + await pool.fetchval("SELECT count(*) FROM chosen_chats")
+        with terminal:   # nothing is chosen: he is asked for the folders at once
+            await pool.execute("UPDATE state SET value = '[\"Home\", \"Team\"]' WHERE key = 'folders'")
+            words += ["3", "2, 1", "y"]
+            r = await told(sees("chosen"))
+            assert "from 1 to 2" in r and "-5  Family" in r and "chats: 2." in said[-1] and await seen() == {"Family", "Work"}, r
+            assert re.search(r"-5  Family\n.*-6  Work", await told(sees("chosen"))), said
+            words.append("y")
+            assert "all the chats but" in await told(sees("all")) and await seen() == everything
+            assert "sees chosen" in await told(choose()) and "all the chats but" in await told(sees("all"))   # it is so: no question
+            # the first question of a setup: all the chats, or some folders
+            words += ["", "2"]
+            assert await login.ask_sight(pool) is None and await login.ask_sight(pool) == ["Team"] and "for all the chats" in said[-1]
+            words.append("")
+            assert await login.ask_sight(pool, every=False) == []
+        # a copy of an older version would show its agent every chat: he is told what to close, and that it is not so yet
+        lock = owner.take(home.LOCK)
+        home.write(home.OWNER, json.dumps({"pid": 4321, "port": 9, "token": "x", "db": store.VERSION - 1}))
+        with patch.object(owner, "WAIT", 0.5):
+            err = await refused(sees("chosen"))
+        assert "4321" in err and "not so yet" in err and "Close all AI clients" in err and await seen() == {"Family", "Work"}, err
+        os.close(lock)   # it has ended, and only its file is left
+        assert "chats: 2." in await told(sees("chosen"))
+        # the others of it have the database without a lock: they need a moment after the upgrade
+        await pool.execute("INSERT INTO state (key, value) VALUES ('upgraded', '4')")
+        t = time.monotonic()
+        with patch.object(owner, "SETTLED", 1.5):
+            assert "chats: 2." in await told(sees("chosen"))
+        assert time.monotonic() - t > 1, "said too early"
+        owner.forget()
+    texts = [r["text"] for r in await pool.fetch("SELECT text FROM audit WHERE made_by = 'owner' ORDER BY id")]
+    assert texts[:3] == ["agents see only the chosen chats", 'chat "Family": chosen for agents to see', 'folder "Team": chosen for agents to see'], texts
+    await pool.close()
+
+
+async def only_the_chosen() -> None:
+    """A copy that runs takes it from the next question on, live and saved."""
+    pool = await fresh()
+    async with programs() as start:
+        p = start()
+        await p.hello()
+        await p.until("plan number 5", "search_saved", query="plan")
+        assert "private question" in await p.tool("read_live", chat=str(OLENA)) and "code of" in await p.tool("read_saved", chat=str(SAFE))
+        with patch("builtins.print", lambda *a, **_: None), patch.object(login, "person", lambda: False):
+            await cli.cmd_sees(SimpleNamespace(what="chosen"))
+        for tool, chat in (("read_live", OLENA), ("read_live", TEAM), ("read_saved", SAFE), ("read_unread", OLENA)):
+            r = await p.tool(tool, chat=str(chat))
+            assert "chosen" in r and "tg-reader-mcp choose" in r and "private question" not in r and "code of" not in r, r
+        with patch("builtins.print", lambda *a, **_: None), patch.multiple(login, person=lambda: True, typed=lambda *_a, **_k: asyncio.sleep(0, "y")):
+            await cli.cmd_choose(SimpleNamespace(chat=str(TEAM), folder=None, no=False))
+            assert "plan number 5" in await p.tool("read_live", chat=str(TEAM)) and "chosen" in await p.tool("read_saved", chat=str(SAFE))
+            await cli.cmd_choose(SimpleNamespace(chat=None, folder=FOLDER, no=False))
+        assert "code of" in await p.tool("read_saved", chat=str(SAFE)) and "chosen" in await p.tool("read_live", chat=str(OLENA))
+        assert "private question" not in await p.tool("search_live", query="question")
+    await pool.close()
+
+
 async def answered_before_the_question() -> None:
     """What was typed before a question is shown is no answer to it."""
     keys = list("y\r")
@@ -1302,7 +1447,7 @@ async def files_of_the_program() -> None:
 
 
 CHECKS = [one_owner, files_of_the_program, files_swept, whose_port, from_start_to_end, several_copies, not_signed_in, over_http,
-          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
+          closed_to_the_agent, commands, owners_yes, owners_yes_by_the_new_protocol, answers_in_a_terminal, what_agents_see, only_the_chosen, answered_before_the_question, broken_in_the_middle, signing_in, mistakes, interrupted, held_read, state_told, history, interruptions, not_before_the_list, settings_changed,
           begun_anew, of_another_version, missed_while_closed]
 
 

@@ -218,6 +218,22 @@ async def ask_folders(pool, names: list[str]) -> list[str]:
     return picked
 
 
+async def ask_sight(pool, every: bool = True) -> list[str] | None:
+    """The folders whose chats agents will see, and no others. every: or all the chats, if he presses Enter; None then."""
+    names = json.loads(await pool.fetchval("SELECT value FROM state WHERE key = 'folders'") or "[]")
+    if not names:
+        return None if every else []
+    print(tr("Which chats do agents see? All but those you close, or only the chats of the folders you name here.",
+             "Які чати бачать агенти? Усі, крім закритих, або лише чати папок, які ти тут назвеш.") if every else
+          tr("The chats of which folders do agents see?", "Чати яких папок бачать агенти?"))
+    for i, name in enumerate(names, 1):
+        print(f"  {i}. {name}")
+    while (picked := chosen(await typed(tr("Numbers separated by commas, or Enter for all the chats: ", "Номери через кому або Enter, якщо всі чати: ") if every else
+                                        tr("Numbers separated by commas, or Enter for none: ", "Номери через кому або Enter, якщо жодної: ")), names)) is None:
+        print(tr(f"Numbers from 1 to {len(names)}.", f"Номери від 1 до {len(names)}."))
+    return picked or (None if every else [])
+
+
 async def titles(client) -> list[str]:
     res = await client(GetDialogFiltersRequest())
     out = [str(getattr(f.title, "text", f.title) or "").strip() for f in getattr(res, "filters", res) if hasattr(f, "title")]
