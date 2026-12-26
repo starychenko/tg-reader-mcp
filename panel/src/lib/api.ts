@@ -81,11 +81,13 @@ export interface Sight {
 }
 export interface ChatList { chats: Chat[]; sight: Sight }
 
-/** What the agent is about to see. by_agent: it is there because of something the agent has done in Telegram; all of these are named, and first. */
-export interface Opens { n: number; by_agent: number; chats: { id: string; title: string; by_agent: boolean }[] }
+/** What the agent is about to see. by_agent: it is there because of something the agent has done in Telegram; all of these are named, and first.
+ *  scheduled: of the mode, how many messages agents have scheduled in what it hides, still to be sent. */
+export interface Opens { n: number; by_agent: number; scheduled: number; chats: { id: string; title: string; by_agent: boolean }[] }
 
-/** The answer to what changes what the agent sees. direct_off: in how many chats it wrote at once and may do so no more. */
-export interface SightChanged { direct_off?: number }
+/** The answer to what changes what the agent sees, or where it writes at once. direct_off: in how many chats it did that and may do so no more;
+ *  cancelled: how many messages it has scheduled there are being cancelled. */
+export interface SightChanged { direct_off?: number; cancelled?: number }
 
 export interface Person {
   /** the entry of the directory; null for somebody who writes in the saved chats and is not in it */
@@ -297,16 +299,17 @@ export const api = {
   chats: (account: string) => request<ChatList>("/api/chats", undefined, account),
   saveChat: (account: string, chat: Chat, save: boolean) =>
     request(`/api/chats/${chat.id}`, { save, regular: chat.hint === "add" }, account),
-  /** this and the three below are called through changeSight() alone (features/chats/change-sight.ts). `cancel`, here and in the others
+  /** this and the four below are called through changeSight() alone (features/chats/change-sight.ts). `cancel`, here and in the others
    *  that have it: what to do with messages scheduled there, see stillAhead() */
   closeChat: (account: string, chat: Chat, closed: boolean, cancel?: boolean) => request<SightChanged>(`/api/chats/${chat.id}/close`, { closed, cancel }, account),
-  showChat: (account: string, chat: Chat, on: boolean) => request<SightChanged>(`/api/chats/${chat.id}/chosen`, { on }, account),
-  showFolder: (account: string, name: string, on: boolean) => request<SightChanged>("/api/sight/folder", { name, on }, account),
-  showOnlyChosen: (account: string, only: boolean) => request<SightChanged>("/api/sight", { only }, account),
+  /** all of them or none */
+  showChats: (account: string, chats: Chat[], on: boolean, cancel?: boolean) => request<SightChanged>("/api/sight/chats", { ids: chats.map((c) => c.id), on, cancel }, account),
+  showFolder: (account: string, name: string, on: boolean, cancel?: boolean) => request<SightChanged>("/api/sight/folder", { name, on, cancel }, account),
+  showOnlyChosen: (account: string, only: boolean, cancel?: boolean) => request<SightChanged>("/api/sight", { only, cancel }, account),
+  allowWriting: (account: string, chat: Chat, on: boolean, cancel?: boolean) => request<SightChanged>(`/api/chats/${chat.id}/direct`, { on, cancel }, account),
   /** what the agent would see by this folder, or by the mode being turned on */
   opens: (account: string, folder?: string) =>
     request<Opens>(`/api/sight/opens${folder == null ? "" : `?folder=${encodeURIComponent(folder)}`}`, undefined, account),
-  allowWriting: (account: string, chat: Chat, on: boolean, cancel?: boolean) => request(`/api/chats/${chat.id}/direct`, { on, cancel }, account),
   purgeChat: (account: string, chat: Chat) => request(`/api/chats/${chat.id}/purge`, {}, account),
   people: (account: string) => request<Directory>("/api/people", undefined, account),
   savePerson: (account: string, person: PersonChange) => request("/api/people", person, account),

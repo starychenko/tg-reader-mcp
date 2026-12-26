@@ -447,30 +447,34 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
                     n = await ahead.settle(con, [r for r in await ahead.found(con, mine_at()) if r["account_id"] == request["id"] and r["chat_id"] in ids], cancel, "panel")
         return web.json_response({"ok": True, "cancelled": n})
 
-    async def put_chosen(request: web.Request):
-        """Whether agents see the chat while they see only chosen ones. By a folder it may be seen all the same."""
+    async def put_sight_chats(request: web.Request):
+        """Whether agents see these chats while they see only chosen ones: all of them or, when one cannot be shown or he has to be asked
+        first, none, so that he is asked once. By a folder a chat may be seen all the same."""
         try:
-            chat_id, body = int(request.match_info["id"]), await request.json()
-            on, cancel = body["on"], told(body)
-            if not isinstance(on, bool):
+            body = await request.json()
+            chat_ids, on, cancel = body["ids"], body["on"], told(body)
+            if not (isinstance(on, bool) and isinstance(chat_ids, list) and chat_ids and all(isinstance(i, str) and re.fullmatch("-?[0-9]{1,18}", i) for i in chat_ids)):
                 raise TypeError
         except (ValueError, KeyError, TypeError):
             raise web.HTTPBadRequest(reason=BAD) from None
-        d = await find(request["db"], chat_id)
-        if on and (d["closed"] or d["gone"]):
-            return web.json_response({"error": tr("the chat is closed to the agent: open it first", "чат закритий для агента: спершу відкрий його")
-                                      if d["closed"] else tr("the chat is no longer in Telegram", "чату вже немає в Telegram")}, status=409)
+        those = [await find(request["db"], int(i)) for i in chat_ids]
+        for d in those if on else ():
+            if d["closed"] or d["gone"]:
+                why = tr("closed to the agent, open it first", "закрито для агента, спершу відкрий його") if d["closed"] else tr("no longer in Telegram", "вже немає в Telegram")
+                return web.json_response({"error": f'"{shown(d["title"]) or d["id"]}": {why}'}, status=409)
         async with request["db"].acquire() as con, con.transaction():
-            before = await ahead.found(con, mine_at())
-            if (off := await sight.choose(con, await chat_actions.ids(con, chat_id), d["title"], on)) is not None:
-                await audit(con, request["account"] + of_chat(d["title"], chat_id) + (
-                    tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
-                    tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
+            before, off = await ahead.found(con, mine_at()), 0
+            for d in those:
+                if (less := await sight.choose(con, await chat_actions.ids(con, d["id"]), d["title"], on)) is not None:
+                    off += less
+                    await audit(con, request["account"] + of_chat(d["title"], d["id"]) + (
+                        tr("added to the chats that agents see", "додано до вибраних для агентів") if on else
+                        tr("taken off the chats that agents see", "прибрано з вибраних для агентів")))
             n = await ahead.settle(con, await ahead.hidden(con, before, mine_at()), cancel, "panel")
-        return web.json_response({"ok": True, "direct_off": off or 0, "cancelled": n})
+        return web.json_response({"ok": True, "direct_off": off, "cancelled": n})
 
     async def put_sight(request: web.Request):
-        """All the chats but the closed ones, or only the chosen: for every agent and every account. direct_off, here and in the two others that
+        """All the chats but the closed ones, or only the chosen: for every agent and every account. direct_off, here and in the three others that
         change what agents see: in how many chats they wrote at once and do so no more, because he has hidden those."""
         try:
             body = await request.json()
@@ -1047,12 +1051,12 @@ def build_app(emails: set[str], origin: str, connector_url: str = "", connector_
     async def close_pools(_app):
         await pools.close()
 
-    app = web.Application(middlewares=[gate], client_max_size=16384)   # 40 urgent words of 60 letters are 5 KB
+    app = web.Application(middlewares=[gate], client_max_size=65536)   # the numbers of 3000 chats; 40 urgent words of 60 letters are 5 KB
     app.on_cleanup.append(close_pools)
     app.add_routes([web.get(p, page) for p in pages])
     app.add_routes([web.get("/healthz", page), web.get("/api/status", status), web.get("/api/chats", chats),
                     web.post("/api/chats/{id:-?[0-9]{1,18}}", switch), web.post("/api/chats/{id:-?[0-9]{1,18}}/purge", purge),
-                    web.post("/api/chats/{id:-?[0-9]{1,18}}/close", close), web.post("/api/chats/{id:-?[0-9]{1,18}}/chosen", put_chosen),
+                    web.post("/api/chats/{id:-?[0-9]{1,18}}/close", close), web.post("/api/sight/chats", put_sight_chats),
                     web.post("/api/sight", put_sight), web.post("/api/sight/folder", put_sight_folder), web.get("/api/sight/opens", opens),
                     web.get("/api/people", people), web.post("/api/people", person),
                     web.post("/api/groups", group), web.post("/api/groups/{id:[0-9]{1,9}}", group),

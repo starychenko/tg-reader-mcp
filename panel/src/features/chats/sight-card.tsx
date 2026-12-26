@@ -2,16 +2,15 @@
 import { BotIcon, InfoIcon } from "lucide-react"
 import { RadioGroup as Radio } from "radix-ui"
 import { useId, useRef } from "react"
-import { ConfirmDialog } from "@/components/confirm-dialog"
 import { FolderPicks } from "@/components/folder-picks"
 import { RadioItem } from "@/components/radio-item"
 import { Badge } from "@/components/ui/badge"
 import type { AccountsState } from "@/features/accounts/use-accounts"
+import type { Ask } from "@/hooks/use-ask"
 import type { Chat, Sight } from "@/lib/api"
 import { count } from "@/lib/format"
 import { keepFocus } from "@/lib/keep-focus"
 import { tr } from "@/lib/lang"
-import { useReturnFocus } from "@/lib/return-focus"
 import { foldersOf, type OpensList } from "./sight"
 import { useSight } from "./use-sight"
 
@@ -35,11 +34,10 @@ export function OpensNames({ opens: { n, chats } }: { opens: OpensList }) {
 }
 
 /** What the agent sees: one line while that is every chat but the closed ones, and the chosen folders when it is only what the owner has chosen. */
-export function SightCard({ sight, chats, accounts }: { sight: Sight; chats: Chat[]; accounts: AccountsState }) {
+export function SightCard({ sight, chats, accounts, ask }: { sight: Sight; chats: Chat[]; accounts: AccountsState; ask: Ask }) {
   const id = useId(), card = useRef<HTMLElement>(null)
   const mode = () => card.current?.querySelector<HTMLElement>("[role=radio][aria-checked=true]")
-  const focus = useReturnFocus(mode)
-  const { doing, asking, take, yes, no } = useSight(accounts, chats, focus.remember)
+  const { doing, take } = useSight(accounts, chats, (question) => ask(question, mode), (opens) => opens.chats.length > 0 && <OpensNames opens={opens} />)
   const only = doing && doing.folder == null ? doing.on : sight.only
   const folders = foldersOf(sight).map((f) => (doing?.folder === f.name ? { ...f, picked: doing.on, n: undefined } : f))
   const pick = async (folder: string, on: boolean) => {
@@ -80,9 +78,6 @@ export function SightCard({ sight, chats, accounts }: { sight: Sight; chats: Cha
           </p>
         </>
       )}
-      <ConfirmDialog question={asking?.question ?? null} open={!!asking?.open} onClose={no} onYes={yes} onCloseAutoFocus={focus.onCloseAutoFocus}>
-        {!!asking?.opens?.chats.length && <OpensNames opens={asking.opens} />}
-      </ConfirmDialog>
     </section>
   )
 }

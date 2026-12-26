@@ -2,7 +2,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { toast } from "sonner"
 import { afterEach, expect, it, vi } from "vitest"
 import type { ConfirmDialog } from "@/components/confirm-dialog"
 import type { AccountsState } from "@/features/accounts/use-accounts"
@@ -12,7 +11,7 @@ import type { ChatItemProps } from "./chat-parts"
 import { ChatsPage } from "./chats-page"
 import type { ChatActions } from "./use-chat-actions"
 
-const seen = vi.hoisted(() => ({ items: [] as ChatItemProps[], focused: [] as string[], html: "", state: [] as unknown[], at: 0, here: true, asked: {} as Parameters<typeof ConfirmDialog>[0] }))
+const seen = vi.hoisted(() => ({ items: [] as ChatItemProps[], focused: [] as string[], html: "", state: [] as unknown[], at: 0, asked: {} as Parameters<typeof ConfirmDialog>[0] }))
 // As in groups-dialog.test.ts: the state lives outside, and every look at the page is a new drawing.
 vi.mock("react", async (original) => ({
   ...await original<typeof import("react")>(),
@@ -21,9 +20,9 @@ vi.mock("react", async (original) => ({
     if (!(i in seen.state)) seen.state[i] = first
     return [seen.state[i], (next: unknown) => { seen.state[i] = typeof next === "function" ? (next as (now: unknown) => unknown)(seen.state[i]) : next }]
   },
+  useRef: (first: unknown) => (seen.state[seen.at++] ??= { current: first }),
 }))
-vi.mock("sonner", () => ({ toast: { error: vi.fn() } }))
-vi.mock("@/hooks/use-shown", () => ({ useShown: () => ({ current: seen.here }) }))
+vi.mock("@/hooks/use-shown", () => ({ useShown: () => ({ current: true }) }))
 vi.mock("@/components/confirm-dialog", () => ({ ConfirmDialog: (props: typeof seen.asked) => { seen.asked = props; return null } }))
 vi.mock("./chats-list", () => ({ ChatsList: ({ items }: { items: ChatItemProps[] }) => { seen.items = items; return null } }))
 vi.mock("@/components/page", () => ({ Page: ({ children }: { children: ReactNode }) => children }))
@@ -38,8 +37,8 @@ afterEach(() => { vi.unstubAllGlobals() })
 const chat = (id: string, last: string) => ({ id, title: id, saved: true, kind: "group", last }) as Chat
 const ALL: Sight = { only: false, folders: [], all: [] }
 function draw(chats: Chat[], status = {} as StatusQuery, save = vi.fn(async () => {}),
-  close: ChatActions["close"] = vi.fn(async () => 0), allow: ChatActions["allow"] = vi.fn(async () => 0), sight = ALL, show = vi.fn(async () => {})) {
-  Object.assign(seen, { state: [], at: 0, here: true })
+  close: ChatActions["close"] = vi.fn(async () => {}), allow: ChatActions["allow"] = vi.fn(async () => {}), sight = ALL, show = vi.fn(async () => {})) {
+  Object.assign(seen, { state: [], at: 0 })
   const client = new QueryClient()
   client.setQueryData(["chats", "1"], { chats, sight })
   again = () => {
@@ -64,27 +63,27 @@ it("never leaves the keyboard on the switch of another chat when the one turned 
 })
 
 it("closes the chat of its own row and leaves the keyboard in the list: the row may move to another tab", async () => {
-  const close = vi.fn(async () => 0), body = {}
+  const close = vi.fn(async () => {}), body = {}
   draw([chat("a", "2026-12-03"), chat("b", "2026-12-02")], undefined, undefined, close)
   vi.stubGlobal("document", { body, activeElement: body })
   vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f() })
   seen.focused.length = 0
   seen.items[1]!.onClose()
   await vi.waitFor(() => expect(seen.focused).toEqual(["[role=checkbox] of row 1"]))
-  expect(close).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }), false, undefined)
+  expect(close).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }), false, expect.any(Function))
 })
 
 it("shows and hides the chat of its own row, and tells the rows and the texts that the agent sees only what is chosen", async () => {
-  const close = vi.fn(async () => 0), show = vi.fn(async () => {}), body = {}
+  const close = vi.fn(async () => {}), show = vi.fn(async () => {}), body = {}
   draw([chat("a", "2026-12-03"), { ...chat("b", "2026-12-02"), sees: true, chosen: true }], undefined, undefined, close, undefined, { ...ALL, only: true }, show)
   vi.stubGlobal("document", { body, activeElement: body })
   vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f() })
   seen.focused.length = 0
   seen.items[1]!.onShow()
   await vi.waitFor(() => expect(seen.focused).toEqual(["[role=checkbox] of row 1"]))
-  expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }))
+  expect(show).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }), expect.any(Function))
   seen.items[0]!.onClose()
-  expect(close).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "a" }), true, undefined)
+  expect(close).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "a" }), true, expect.any(Function))
   expect(seen.items.map((i) => i.only)).toEqual([true, true])
   expect(seen.html).toContain("Агент шукає лише в тих чатах, які бачить")
 })
@@ -96,51 +95,39 @@ it("has the card of what the agent sees above the views", () => {
 })
 
 it("asks before the agent may write at once, takes that back without a question, and leaves the keyboard in the list", async () => {
-  const allow = vi.fn(async () => 0), body = { closest: () => null }
+  const allow = vi.fn(async () => {}), body = { closest: () => null }
   draw([chat("a", "2026-12-03"), { ...chat("b", "2026-12-02"), direct: true }], undefined, undefined, undefined, allow)
   vi.stubGlobal("document", { body, activeElement: body })
   vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f() })
   seen.focused.length = 0
-  seen.items[0]!.onWrite()
+  seen.items[0]!.onWrite(); again()
+  expect([allow.mock.calls, seen.asked.open, seen.asked.question?.title]).toEqual([[], true, "Дозволити писати сюди одразу?"])
+  seen.asked.onClose()
+  await vi.waitFor(() => { again(); expect(seen.asked.open).toBe(false) })
   expect(allow).not.toHaveBeenCalled()
   seen.items[1]!.onWrite()
   await vi.waitFor(() => expect(seen.focused).toEqual(["[role=checkbox] of row 1"]))
-  expect(allow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }), false, undefined)
+  expect(allow).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "b" }), false, expect.any(Function))
+  seen.items[0]!.onWrite(); again(); seen.asked.onYes()
+  await vi.waitFor(() => expect(allow).toHaveBeenCalledTimes(2))
 })
 
-it("tells how many scheduled messages are still to be sent before it takes a chat from the agent, and passes the answer on", async () => {
-  const close = vi.fn(async (_chat: Chat, _only: boolean, cancel?: boolean) => (cancel == null ? 3 : 0)), allow = vi.fn(async (_chat: Chat, _noSend: boolean, cancel?: boolean) => (cancel == null ? 2 : 0))
-  const chats = [chat("a", "2026-12-03"), { ...chat("b", "2026-12-02"), direct: true }], body = { closest: () => null }
-  draw(chats, undefined, undefined, close, allow)
+it("puts the question of an action into its window, and goes on in the list after the answer", async () => {
+  const said: unknown[] = [], question = { title: "Закрити чат для агента?", text: "", yes: "Закрити", tick: "Скасувати ці повідомлення" }, body = { closest: () => null }
+  draw([chat("a", "2026-12-03")], undefined, undefined, async (_chat, _only, ask) => { said.push(await ask(question)) })
   vi.stubGlobal("document", { body, activeElement: body })
   vi.stubGlobal("requestAnimationFrame", (f: () => void) => { f() })
   seen.focused.length = 0
-  seen.items[0]!.onClose()
-  await vi.waitFor(() => { again(); expect(seen.asked.open).toBe(true) })
-  expect(seen.asked.question).toMatchObject({ title: "Закрити чат для агента?", calm: true, tick: "Скасувати ці повідомлення" })
-  expect(seen.asked.question!.text).toMatch(/^Агенти відклали повідомлення в чат "a", ще не надіслано: 3\. /)
-  expect(seen.focused).toEqual([])   // the window has the keyboard
-  seen.asked.onClose(); seen.asked.onYes(true)
-  await vi.waitFor(() => expect(seen.focused).toEqual(["[role=checkbox] of row 0"]))
-  expect(close.mock.calls.map(([, , cancel]) => cancel)).toEqual([undefined, true])
-
-  seen.items[1]!.onWrite()
-  await vi.waitFor(() => { again(); expect(seen.asked.open).toBe(true) })
-  expect([seen.asked.question!.title, /: \d+/.exec(seen.asked.question!.text)![0]]).toEqual(["Зняти дозвіл писати одразу?", ": 2"])
-  seen.asked.onYes(false)
-  await vi.waitFor(() => expect(allow).toHaveBeenCalledTimes(2))
-  expect(allow.mock.calls[1]).toEqual([expect.objectContaining({ id: "b" }), false, false])
-})
-
-it("says that nothing is changed when the page with the question was left", async () => {
-  const close = vi.fn(async () => 3)
-  draw([chat("a", "2026-12-03")], undefined, undefined, close)
-  seen.here = false; again()
-  seen.items[0]!.onClose()
-  await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce())
-  expect(vi.mocked(toast.error).mock.calls[0]![0]).toMatch(/^"a": не змінено, .* 3$/)
-  again()
-  expect(seen.asked.open).toBe(false)
+  for (const answer of [true, false, null]) {
+    seen.items[0]!.onClose(); again()
+    expect(seen.asked).toMatchObject({ open: true, question })
+    expect(seen.focused).toEqual([])   // the window has the keyboard
+    if (answer == null) seen.asked.onClose(); else seen.asked.onYes(answer)
+    await vi.waitFor(() => expect(seen.focused).toEqual(["[role=checkbox] of row 0"]))
+    again(); seen.focused.length = 0
+    expect(seen.asked.open).toBe(false)
+  }
+  expect(said).toEqual([true, false, null])
 })
 
 it("tells the rows that the account needs a new login", () => {

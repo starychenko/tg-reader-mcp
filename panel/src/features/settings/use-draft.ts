@@ -88,7 +88,7 @@ export function useDraft(account: string | null, settings: Settings | undefined,
       if (wrong) { setTried(true); document.getElementById(controlId(wrong.key))?.focus(); return }
       void send(() => saveSettings(account!, changes.values), changes.values)
     },
-    agree(tick: boolean) { if (refused) void send(() => refused.agree(tick), refused.values) },
+    agree(tick?: boolean) { if (refused) void send(() => refused.agree(tick), refused.values) },
     disagree() { setRefused((now) => now && { ...now, open: false }) },
   }
 }

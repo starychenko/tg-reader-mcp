@@ -253,12 +253,14 @@ it("tells of a chat in whole sentences", () => {
 
 it("asks what to do with scheduled messages before it takes something from the agent", () => {
   const then = " Unless they are cancelled, Telegram will send them at their time."
-  expect((["close", "take"] as const).map((what) => takeQuestion(what, CHAT, 3))).toMatchObject([
+  expect((["close", "take", "hide"] as const).map((what) => takeQuestion(what, [CHAT], 3))).toMatchObject([
     { title: "Close the chat to the agent?", yes: "Close", no: "Leave as is", tick: "Cancel these messages",
-      text: `Agents have scheduled messages in "Team" that are not sent yet: 3.${then}` },
-    { title: "Take back writing at once?", yes: "Take back" },
+      text: `Agents have scheduled messages in "Team", not sent yet: 3.${then}` },
+    { title: "Take back writing at once?", yes: "Take back" }, { title: "Hide the chat from the agent?", yes: "Hide" },
   ])
-  expect(lessQuestion(1)).toMatchObject({ title: "Stop the agent from writing messages?", yes: "Save", text: `Agents have scheduled messages that are not sent yet: 1.${then}` })
+  expect(takeQuestion("hide", [CHAT, CHAT], 5)).toMatchObject({ title: "Hide the selected chats from the agent?",
+    text: `Agents have scheduled messages in the chats that will be hidden, not sent yet: 5.${then}` })
+  expect(lessQuestion(1)).toMatchObject({ title: "Stop the agent from writing messages?", yes: "Save", text: `Agents have scheduled messages, not sent yet: 1.${then}` })
 })
 
 it("sorts names as the English do, Latin before Cyrillic", () => {

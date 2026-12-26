@@ -7,12 +7,14 @@ import { tr } from "@/lib/lang"
  *  nothing then, it asks whether to cancel them. 0: it is another error. */
 export const stillAhead = (e: unknown) => (e instanceof ApiError && e.status === 409 && typeof e.data.scheduled === "number" ? e.data.scheduled : 0)
 
-/** `chat`: the title of the only chat it is about. */
-export function aheadQuestion(title: string, yes: string, n: number, chat?: string): Question {
-  const where = chat == null ? "" : tr(` in "${chat}"`, ` в чат "${chat}"`)
-  return {
-    title, yes, no: tr("Leave as is", "Лишити як є"), calm: true, tick: tr("Cancel these messages", "Скасувати ці повідомлення"),
-    text: tr(`Agents have scheduled messages${where} that are not sent yet: ${n}. Unless they are cancelled, Telegram will send them at their time.`,
-      `Агенти відклали повідомлення${where}, ще не надіслано: ${n}. Якщо їх не скасувати, Telegram надішле їх у призначений час.`),
-  }
+/** The same question, which also tells of `n` such messages and asks what to do with them. `where` they are: inChat() or IN_HIDDEN. */
+export const withAhead = (question: Question, n: number, where = ""): Question => !n ? question : {
+  ...question, no: tr("Leave as is", "Лишити як є"), tick: tr("Cancel these messages", "Скасувати ці повідомлення"),
+  text: [question.text, tr(`Agents have scheduled messages${where}, not sent yet: ${n}. Unless they are cancelled, Telegram will send them at their time.`,
+    `Агенти відклали повідомлення${where}, ще не надіслано: ${n}. Якщо їх не скасувати, Telegram надішле їх у призначений час.`)].filter(Boolean).join(" "),
 }
+export const inChat = (title: string) => tr(` in "${title}"`, ` в чат "${title}"`)
+export const IN_HIDDEN = tr(" in the chats that will be hidden", " у чати, які сховаються")
+
+/** The question of them alone. */
+export const aheadQuestion = (title: string, yes: string, n: number, where?: string) => withAhead({ title, text: "", yes, calm: true }, n, where)

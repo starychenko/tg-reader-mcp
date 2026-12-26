@@ -12,10 +12,12 @@ export interface Question {
   calm?: boolean
   /** something more to be done with it unless the owner takes this mark away; the yes tells whether it is there */
   tick?: string
+  /** what it is about, when that takes more than a text */
+  more?: ReactNode
 }
 
 /** Anew each time the window opens. */
-function Body({ question, onYes, children }: { question: Question | null; onYes: (tick: boolean) => void; children?: ReactNode }) {
+function Body({ question, onYes }: { question: Question | null; onYes: (tick?: boolean) => void }) {
   const [tick, setTick] = useState(true)
   return (
     <>
@@ -23,7 +25,7 @@ function Body({ question, onYes, children }: { question: Question | null; onYes:
         <AlertDialogTitle>{question?.title}</AlertDialogTitle>
         <AlertDialogDescription className="wrap-anywhere">{question?.text}</AlertDialogDescription>
       </AlertDialogHeader>
-      {children}
+      {question?.more}
       {question?.tick && (
         <label className="flex items-center gap-2.5 text-sm max-sm:justify-center touch:min-h-10">
           <Checkbox checked={tick} onCheckedChange={(v) => setTick(v === true)} />{question.tick}
@@ -31,23 +33,21 @@ function Body({ question, onYes, children }: { question: Question | null; onYes:
       )}
       <AlertDialogFooter>
         <AlertDialogCancel>{question?.no ?? tr("Cancel", "Скасувати")}</AlertDialogCancel>
-        <AlertDialogAction variant={question?.calm ? "default" : "destructive"} onClick={() => onYes(tick)}>{question?.yes}</AlertDialogAction>
+        <AlertDialogAction variant={question?.calm ? "default" : "destructive"} onClick={() => onYes(question?.tick ? tick : undefined)}>{question?.yes}</AlertDialogAction>
       </AlertDialogFooter>
     </>
   )
 }
 
 /** Asks before something that cannot be taken back or opens a door. The question stays while the window fades out. */
-export function ConfirmDialog({ question, open, onYes, onClose, onCloseAutoFocus, children }: {
-  question: Question | null; open: boolean; onYes: (tick: boolean) => void; onClose: () => void; onCloseAutoFocus: (e: Event) => void
-  /** what the question is about, when it takes more than a text */
-  children?: ReactNode
+export function ConfirmDialog({ question, open, onYes, onClose, onCloseAutoFocus }: {
+  question: Question | null; open: boolean; onYes: (tick?: boolean) => void; onClose: () => void; onCloseAutoFocus: (e: Event) => void
 }) {
   return (
     <AlertDialog open={open} onOpenChange={(v) => { if (!v) onClose() }}>
       <AlertDialogContent onCloseAutoFocus={onCloseAutoFocus}>
         {/* fading out, it still takes presses: a double click is one yes */}
-        <Body question={question} onYes={(tick) => { if (open) onYes(tick) }}>{children}</Body>
+        <Body question={question} onYes={(tick) => { if (open) onYes(tick) }} />
       </AlertDialogContent>
     </AlertDialog>
   )

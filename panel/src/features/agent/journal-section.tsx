@@ -129,7 +129,7 @@ export function JournalSection({ journal, requests, actions, still }: { journal:
         </p>}
       </div>
       <ConfirmDialog open={!!asking?.open} onClose={() => setAsking((now) => now && { ...now, open: false })} onCloseAutoFocus={focus.onCloseAutoFocus}
-        onYes={(tick) => void undo(asking!.entry, true, asking!.about.scheduled ? tick : undefined)}
+        onYes={(tick) => void undo(asking!.entry, true, tick)}
         question={asking && undoQuestion(asking.about)} />
     </section>
   )

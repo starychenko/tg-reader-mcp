@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { createElement } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 import type { AccountsState } from "@/features/accounts/use-accounts"
 import type { Chat, Sight } from "@/lib/api"
 import { BulkBar } from "./bulk-bar"
@@ -13,7 +13,7 @@ import type { ViewId } from "./views"
 const nothing = () => {}
 const texts = (html: string) => html.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, "|").split("|").map((s) => s.trim()).filter(Boolean)
 const card = (sight: Partial<Sight>, sees: boolean[] = [true], several = false) => renderToStaticMarkup(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(SightCard, {
-  sight: { only: false, folders: [], all: ["Робота", "Дім"], ...sight }, chats: sees.map((s, i) => ({ id: String(i), sees: s }) as Chat), accounts: { current: "1", list: [], several } as unknown as AccountsState,
+  sight: { only: false, folders: [], all: ["Робота", "Дім"], ...sight }, chats: sees.map((s, i) => ({ id: String(i), sees: s }) as Chat), accounts: { current: "1", list: [], several } as unknown as AccountsState, ask: vi.fn(),
 })))
 const radios = (html: string) => [...html.matchAll(/role="radio" aria-checked="(\w+)"/g)].map(([, checked]) => checked)
 
@@ -44,7 +44,7 @@ it("says with several accounts what is common to them", () => {
 })
 
 it("names the chats the agent is about to see, marks those it has moved itself and counts the rest", () => {
-  const html = renderToStaticMarkup(createElement(OpensNames, { opens: { n: 25, by_agent: 1, chats: [{ id: "1", title: "Склад", by_agent: true, account: "Робочий" }, { id: "2", title: "Дім", by_agent: false }] } }))
+  const html = renderToStaticMarkup(createElement(OpensNames, { opens: { n: 25, by_agent: 1, scheduled: 0, chats: [{ id: "1", title: "Склад", by_agent: true, account: "Робочий" }, { id: "2", title: "Дім", by_agent: false }] } }))
   expect(texts(html)).toEqual(["Склад", "(Робочий)", "через агента", "Дім", "і ще 23"])
   expect(html).toMatch(/tabindex="0" role="group" aria-label="Чати, які побачить агент"/)   // a long list scrolls with the keyboard too
 })
