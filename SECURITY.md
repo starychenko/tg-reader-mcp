@@ -27,8 +27,8 @@ Everything that breaks one of these promises:
 - nobody but the collector can open a stored Telegram session, and no copy of the database is enough to use it;
 - the agent's `sql` reads only its views, changes nothing and cannot take the database down;
 - a file from a chat cannot run code, read secrets or stop the server;
-- without the bearer token, or the key of an app the owner has allowed and not revoked, nobody gets to `/mcp`; without the authenticating proxy
-  nobody gets to the panel.
+- without the bearer token, or the key of an app the owner has allowed and not revoked, nobody gets to `/mcp`, and without the token itself
+  nobody gets to `/upload`; without the authenticating proxy nobody gets to the panel.
 
 Of the light edition (`tg-reader-mcp` on one computer) the same holds with these differences: the session is a file in
 `~/.tg-reader` that only your user can read, not a sealed one; a file from a chat is parsed in a process of its own with limits, but

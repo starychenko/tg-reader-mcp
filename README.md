@@ -258,6 +258,9 @@ What it does not protect from is written down too: [docs/security.md](https://gi
 - The server is eleven containers on Linux with Docker Compose 2.21+, whose memory limits add up to about 7 GB, plus your own
   reverse proxy with TLS. Agents connect to it with one bearer token, or by OAuth after you allow them in the panel:
   that is built to the published pages of OpenAI and Anthropic and not tried with ChatGPT and Claude yet.
+- Not tried on the real Telegram yet, only on a stand-in for it: messages to other people with all that goes with them (formatting, files, a set
+  time, edits, deletions, reactions, read marks), folders and the archive, voice messages as text in the light edition. The list is in the
+  [roadmap](https://github.com/starychenko/tg-reader-mcp/blob/main/docs/roadmap.md#what-the-agent-can-do).
 - The light edition reads Telegram only while it runs. It is for one computer: do not put its folder in a synced one.
 - Stickers, videos and GIFs are only marked, not read. Reactions and votes in the archive are as of the last time a message was read; `read_live` has the present ones.
 - Telegram sees one more device in your account. You use your own API id from [my.telegram.org](https://my.telegram.org)

@@ -8,7 +8,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 You can now show agents only the chats you choose. Messages may have formatting, a file and a time to be sent. The light edition is set up by one
 command and turns voice messages into text. ChatGPT, Claude and other apps connect to the server by OAuth, and a new message can wake them.
 The panel, the digest and the documents are in English too. The program is called **Unofficial Telegram MCP** now; the command and the
-repository are `tg-reader-mcp` as before.
+repository are `tg-reader-mcp` as before. What is new in sending messages, voice messages in the light edition, OAuth and events have passed tests with
+stand-ins, but have not been tried on the real Telegram, ChatGPT and Claude: the [roadmap](docs/roadmap.md#what-the-agent-can-do) has the list.
 
 **When updating**
 
@@ -48,11 +49,10 @@ repository are `tg-reader-mcp` as before.
   many are still to go, and they are cancelled unless you say to leave them.
 - **ChatGPT, Claude and other apps by OAuth** (server), without `MCP_TOKEN`: set `MCP_ORIGIN` in `.env`. You allow each app on a page of the panel that
   shows which site asks and what it would get; "Connected apps" on the Agent page tells when each was last used and has a button to revoke it,
-  which works from the next call. Keys are stored only as hashes and change at every refresh. Built to the published pages of OpenAI and
-  Anthropic, not tried with the real ones yet.
+  which works from the next call. Keys are stored only as hashes and change at every refresh. Built to the published pages of OpenAI and Anthropic.
 - **A new message can wake a connected app** (server; MCP Events by webhook, after the draft SEP-3415). You choose the chats. The event has only the
   numbers of the account, the chat and the message and the time: no text, title or name. Such an app writes nothing at once: each of its
-  messages waits for your yes, in every chat, until a day after its last subscription. Not tried with the real ChatGPT yet.
+  messages waits for your yes, in every chat, until a day after its last subscription.
 - **English everywhere**: the panel, the daily digest, the reasons why a sign-in or recognition stopped, and the documents (`docs/`; the Ukrainian ones
   are in `docs/uk/`).
 - A benchmark beside two other Telegram servers, in one Docker image without network: [bench/README.md](bench/README.md) has the numbers and says
