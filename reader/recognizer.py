@@ -180,7 +180,8 @@ async def check_key(http: httpx.AsyncClient, name: str, key: str) -> str:
     return str(why) if isinstance(why, Stop) else ""
 
 
-SCOPED = """m.media_kind = ANY($1) AND NOT m.deleted AND c.enabled
+# a chat just closed to the agent may still be a saved one, until the collector looks at the rules
+SCOPED = """m.media_kind = ANY($1) AND NOT m.deleted AND c.enabled AND m.chat_id <> ALL (ARRAY(SELECT chat_id FROM closed_chats))
   AND ($2 OR EXISTS (SELECT 1 FROM dialogs d, unnest(d.folders) AS f(value) WHERE d.id = m.chat_id AND lower(f.value) = ANY($3)))"""
 DUE = " AND (r.chat_id IS NULL OR r.status = 'error' AND r.tries < 3 AND r.at < now() - interval '1 hour')"
 TODO = " AND m.media_status = 'stored' AND m.media_path IS NOT NULL" + DUE

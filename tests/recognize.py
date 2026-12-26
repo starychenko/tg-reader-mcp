@@ -686,6 +686,11 @@ async def main() -> None:
     await step(q)
     assert q.waiting == 0 and not seen
     await pool.execute("UPDATE chats SET enabled = true")
+    # closed to the agent a moment ago: the collector has not stopped saving them yet
+    await pool.execute("INSERT INTO closed_chats (chat_id) SELECT id FROM chats")
+    await step(q)
+    assert q.waiting == 0 and not seen
+    await pool.execute("DELETE FROM closed_chats")
     # only work folders: a folder that is saved but was not chosen as work stays on the server
     await put(stt_scope="work", folders=["Work", "Family"], work_folders=["Family"])
     await step(q)
