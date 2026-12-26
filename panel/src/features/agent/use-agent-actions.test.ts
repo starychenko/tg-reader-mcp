@@ -78,7 +78,7 @@ it("says why an answer was not taken, and asks how things stand before the butto
   const stop = new QueryObserver(client, { queryKey: KEY, staleTime: Infinity, queryFn: () => new Promise<AgentWork>((ok) => { load = () => ok(work()) }) }).subscribe(() => {})
   const done = now().answer(request, true)
   answer({ error: "на цей запит уже відповіли" }, 409)
-  await vi.waitFor(() => expect(said(toast.error)).toEqual(["Запит #7: не підтверджено, на цей запит уже відповіли"]))
+  await vi.waitFor(() => expect(said(toast.error)).toEqual(["Запит r7: не підтверджено, на цей запит уже відповіли"]))
   expect(now().answering.has(7)).toBe(true)
   load()
   await done
@@ -89,7 +89,7 @@ it("says why an answer was not taken, and asks how things stand before the butto
 it("does not know after a lost answer whether the request is confirmed", async () => {
   vi.stubGlobal("fetch", () => Promise.reject(new TypeError("Failed to fetch")))
   await now().answer(request, false)
-  expect(said(toast.error)[0]).toMatch(/^Запит #7: невідомо, чи відхилено/)
+  expect(said(toast.error)[0]).toMatch(/^Запит r7: невідомо, чи відхилено/)
 })
 
 it("undoes a change once", async () => {

@@ -149,8 +149,8 @@ async def allow(con, ask: Ask) -> str:
     await con.execute("DELETE FROM core.app_grants WHERE client_id = $1 AND redirect_host = $2", ask.client_id, ask.redirect_host)
     grant = await con.fetchval("INSERT INTO core.app_grants (client_id, name, redirect_host, resource) VALUES ($1, $2, $3, $4) RETURNING id",
                                ask.client_id, ask.name, ask.redirect_host, RESOURCE)
-    await con.execute("INSERT INTO core.app_tokens (hash, grant_id, redirect_uri, challenge, expires_at) VALUES ($1, $2, $3, $4, now() + $5::interval)",
-                      _hash(code), grant, ask.redirect_uri, ask.challenge, CODE)
+    await con.execute("INSERT INTO core.app_tokens (hash, grant_id, redirect_uri, challenge, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))",
+                      _hash(code), grant, ask.redirect_uri, ask.challenge, CODE.total_seconds())
     return code
 
 
@@ -181,8 +181,8 @@ async def issue(con, grant: int) -> dict:
     out = {}
     for kind, prefix, lives in (("access", "tga_", ACCESS), ("refresh", "tgr_", REFRESH)):
         out[kind] = prefix + secrets.token_urlsafe(32)
-        await con.execute("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ($1, $2, $3, now() + $4::interval)",
-                          _hash(out[kind]), grant, kind, lives)
+        await con.execute("INSERT INTO core.app_tokens (hash, grant_id, kind, expires_at) VALUES ($1, $2, $3, now() + make_interval(secs => $4))",
+                          _hash(out[kind]), grant, kind, lives.total_seconds())   # days would be an hour longer or shorter over a change of the clocks
     await con.execute("UPDATE core.app_grants SET used_at = now() WHERE id = $1", grant)
     await con.execute("DELETE FROM core.app_tokens WHERE grant_id = $1 AND expires_at <= now()", grant)
     await con.execute("DELETE FROM core.app_grants g WHERE NOT EXISTS (SELECT 1 FROM core.app_tokens WHERE grant_id = g.id AND expires_at > now())")

@@ -10,7 +10,6 @@ import asyncio
 import base64
 import hashlib
 import json
-from datetime import timedelta
 
 from mcp.server.extension import Extension, MethodBinding
 from mcp.shared.exceptions import MCPError
@@ -153,7 +152,7 @@ class Events(Extension):
         if not await self._wakes(chat):
             raise MCPError(FORBIDDEN, tr("the owner has not chosen this for waking an app: only the owner does, in the panel, in the menu of a chat",
                                          "власник не вибрав цього, щоб будити застосунок: вибирає лише він, в адмінці, у меню чату"))
-        lives = timedelta(milliseconds=LONGEST if p.ttl_ms is None else min(max(p.ttl_ms, SHORTEST), LONGEST))
+        lives = (LONGEST if p.ttl_ms is None else min(max(p.ttl_ms, SHORTEST), LONGEST)) / 1000
         pool = await self.db()
         async with pool.acquire() as con, con.transaction():
             its = await con.fetchrow("SELECT client_id, name FROM core.app_grants WHERE id = $1 FOR UPDATE", app)   # of two calls at once one waits here
@@ -164,9 +163,9 @@ class Events(Extension):
             await con.execute("DELETE FROM core.app_events WHERE id = $1 AND verified_at IS NULL", sub)
             # one that is over begins anew: of what was written meanwhile it does not hear
             until = await con.fetchval("UPDATE core.app_events SET secret = $2, created_at = CASE WHEN expires_at > now() THEN created_at ELSE now() END, "
-                                       "expires_at = now() + $3::interval WHERE id = $1 RETURNING expires_at", sub, p.delivery.secret, lives)
+                                       "expires_at = now() + make_interval(secs => $3) WHERE id = $1 RETURNING expires_at", sub, p.delivery.secret, lives)
             if new := until is None:
-                until = await con.fetchval("INSERT INTO core.app_events (id, grant_id, url, chat_id, secret, expires_at) VALUES ($1, $2, $3, $4, $5, now() + $6::interval) "
+                until = await con.fetchval("INSERT INTO core.app_events (id, grant_id, url, chat_id, secret, expires_at) VALUES ($1, $2, $3, $4, $5, now() + make_interval(secs => $6)) "
                                            "RETURNING expires_at", sub, app, p.delivery.url, chat, p.delivery.secret, lives)
                 if host != oauth.host_of(its["client_id"]):
                     await self._elsewhere(con, app, its, host)

@@ -123,9 +123,7 @@ def _file(p: dict) -> str:
     """What goes with the words, told by its bytes and not by its name alone. path: where the owner can open it, in the light edition."""
     what, about = tr("Picture", "Зображення") if p["picture"] else tr("File", "Файл"), f"{name(p['file_name'])}, {outgoing.weight(p['size'])}, {p['mime']}"
     lines = [f"{what}: {about}", tr(f"From: {plain(p['path'])}", f"Звідки: {plain(p['path'])}") if p.get("path") else ""]
-    if outgoing.unlike(p):
-        looks = outgoing.LOOKS[p["looks"]]
-        lines.append(tr(f"Attention, by its contents it is {looks}", f"Увага, за вмістом це {looks}"))
+    lines.append(outgoing.unlike(p))
     if p["looks"] == "text":
         lines.append(tr(f"It begins: {name(p['head'])}", f"Початок: {name(p['head'])}"))
     return "".join(f"\n{line}" for line in lines if line)
@@ -269,7 +267,7 @@ async def _settings(con, r, payload: dict) -> None:
     if {k: v[0] for k, v in new.items()} != now:   # he said yes to "365 -> 200"
         raise ValueError(tr("the setting has changed since it was asked for", "налаштування відтоді змінилось"))
     for key, (was, then) in new.items():
-        await journal.change_setting(con, key, was, then, tr(f" (request #{r['id']})", f" (запит #{r['id']})"), account_id=r["account_id"], owner=True)
+        await journal.change_setting(con, key, was, then, tr(f" (request r{r['id']})", f" (запит r{r['id']})"), account_id=r["account_id"], owner=True)
 
 
 async def _purge(con, r, payload: dict) -> None:
@@ -278,7 +276,7 @@ async def _purge(con, r, payload: dict) -> None:
             await con.fetchval("SELECT count(*) FROM messages WHERE chat_id = $1", chat) > payload["n"]:
         raise ValueError(CHANGED)
     await chats.forget(con, chat)
-    await journal.told(con, f"{text(r)} ({tr('request', 'запит')} #{r['id']})", owner=True)
+    await journal.told(con, f"{text(r)} ({tr('request', 'запит')} r{r['id']})", owner=True)
 
 
 HERE = {"setting": _settings, "purge": _purge}   # done at once, in the database
@@ -290,7 +288,7 @@ async def decide(con, request_id: int, yes: bool, by: str) -> str:
     r = await con.fetchrow("SELECT id, account_id, kind, payload, status, at <= now() - make_interval(hours => $2) AS late FROM requests "
                            "WHERE id = $1 FOR UPDATE", request_id, HOURS)
     if r is None:
-        raise ValueError(tr(f"there is no request #{request_id}", f"запиту #{request_id} немає"))
+        raise ValueError(tr(f"there is no request r{request_id}", f"запиту r{request_id} немає"))
     if r["status"] != "waiting":
         return r["status"]
     status, result = "expired" if r["late"] else "approved" if yes else "declined", ""

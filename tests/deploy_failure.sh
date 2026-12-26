@@ -80,7 +80,7 @@ whole() {   # name, wanted exit code, commands run in the server's folder before
     # the repository: every file says "new"; what must not travel is there too
     (cd "$T/repo" && mkdir -p reader mcp tests schema panel/src panel/node_modules/x panel/dist/assets \
         && for f in reader/admin.py mcp/m tests/check.py schema/s panel/src/app.tsx panel/node_modules/x/i.js \
-                    panel/dist/index.html Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore LICENSE NOTICE; do
+                    panel/dist/index.html Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore LICENSE NOTICE pyproject.toml; do
                echo new > "$f"; done; sed "s|/tmp/|$T/tmp/|g" "$HERE/deploy.sh" > deploy.sh)
     # the server: the old version, the owner's files
     (cd "$T/server" && mkdir -p reader/web mcp panel/src data secrets \
@@ -110,6 +110,8 @@ ran() { grep -qx -- "docker $1" "$LOG"; }            # this very command
 called() { grep -q -- "$1" "$LOG"; }                 # a command with these words
 says() { grep -q -- "$1" "$T/err"; }
 new_code() {   # the new version is in place, nothing of the old one or of the panel's build is left, the owner's files are
+    local f   # and all that the image is made of has travelled: without one of them it is not built there
+    for f in $(awk '/^COPY / && !/--from=/ { for (i = 2; i < NF; i++) print $i }' "$HERE/Dockerfile"); do [ -e "$T/server/${f%%/*}" ] || return 1; done
     [ "$(cd "$T/server" && find reader mcp tests schema panel data -type f | sort | tr '\n' ' ')" \
       = "data/session mcp/m panel/src/app.tsx reader/admin.py schema/s tests/check.py " ] \
         && [ "$(cat "$T/server/docker-compose.yml" "$T/server/reader/admin.py" "$T/server/data/session" | tr '\n' ' ')" = "new new old " ]

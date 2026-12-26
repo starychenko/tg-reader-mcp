@@ -704,6 +704,8 @@ async def files() -> None:
     tg, col = await fresh(TEAM)
     tg.chats[TEAM] = [message(TEAM, 1, "прайс", media=doc(5)), message(TEAM, 2, media=doc(51 * 1024 ** 2))]
     await col.catch_up(TEAM, peer(TEAM))
+    # until it is here only the label has its name: search_files counts by it what is still to come
+    assert tuple(await row(TEAM, 1, "media_status, media, media_name")) == ("pending", "файл: ціни.csv", None)
     await until_sleep(col.media_loop())
     path = await file(TEAM, 1)
     assert path.read_bytes() == b"xxxxx"
@@ -3432,6 +3434,8 @@ async def write_for_oneself() -> None:
     on = await w.act({"action": "unmute", "chat": OLENA})
     assert on["change"] and (await dialog(OLENA)).dialog.notify_settings.mute_until.year == 1970
     assert (await w.act({"action": "unmute", "chat": OLENA}))["change"] is None
+    for hours in (0, -1.0, 8761, float("nan")):   # one that is over would be told to the owner as a quiet chat
+        await refused(w.act({"action": "mute", "chat": OLENA, "hours": hours}), "unmute")
     forever = await w.act({"action": "mute", "chat": OLENA})
     assert (await dialog(OLENA)).dialog.notify_settings.mute_until.year == 2038
     await back(forever)
@@ -4085,7 +4089,7 @@ async def write_broken_off() -> None:
     failing(tg, "messages.GetHistoryRequest", errors.FloodWaitError(None, 300), times=9)
     await w.answer()
     tg.fail = lambda *_: None
-    assert await ended(n) == ("done", "") and "повідомлення, запит" in await DB.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1"), await ended(n)
+    assert await ended(n) == ("done", "") and f"повідомлення, запит r{n}" in await DB.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1"), await ended(n)
     # what is the same done twice is repeated at once, and looked at when Telegram goes on failing
     own = tg.chats[OLENA][-1]
     with patch.object(writes, "BREATH", 0), patch.object(writes, "PACE", 1000):

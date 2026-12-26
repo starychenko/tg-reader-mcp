@@ -2,6 +2,7 @@
 """What agents may do in Telegram itself: the level of writing and the chats where they write at once. Only the owner changes
 either, in the panel or, in the light edition, in his terminal; an agent cannot even ask for it. Read from the database at the
 moment of every act, never from memory: what he takes back is taken back at once."""
+import contextlib
 import re
 import unicodedata
 from datetime import datetime, timedelta, timezone
@@ -15,6 +16,7 @@ LEVELS = WRITES   # each may do what the one before it may
 MESSAGE = 3000    # characters: the owner reads the whole of it before he confirms it
 CAPTION = 1024    # as many Telegram takes under a file
 AHEAD_SEC, AHEAD_DAYS = 60, 365   # how far ahead a message is scheduled: at least, at most
+FORMS = ("%Y-%m-%d %H:%M", "%d.%m.%Y %H:%M", "%d.%m.%y %H:%M")   # of its time, as an agent gives it: the later ones are those of the answers in Ukrainian
 NEAR_SEC = 15     # what comes nearer than ten seconds Telegram sends at once
 ONLINE = datetime.fromtimestamp(0x7FFFFFFE, timezone.utc)   # in the place of a time: when the other side comes online. Only the owner sets it, in Telegram
 # what is not drawn at all (Default_Ignorable_Code_Point of Unicode): words can be hidden in it from him who reads
@@ -104,16 +106,19 @@ def body(p: dict) -> str:
 
 # ---------- the time of a scheduled message ----------
 def when(value: str) -> str:
-    """As an agent gives it, YYYY-MM-DD HH:MM of the owner's time zone; as it goes to the collector and into a request."""
-    try:
-        there = datetime.strptime(str(value).strip(), "%Y-%m-%d %H:%M")
-    except ValueError:
-        raise ValueError(tr(f"at: YYYY-MM-DD HH:MM is needed, {cfg.tz} time", f"at: потрібно РРРР-ММ-ДД ГГ:ХХ, час {cfg.tz}")) from None
+    """As an agent gives it, one of FORMS in the owner's time zone; as it goes to the collector and into a request."""
+    there = None
+    for form in FORMS:
+        with contextlib.suppress(ValueError):
+            there = there or datetime.strptime(str(value).strip().replace("T", " "), form)
+    if there is None:
+        raise ValueError(tr(f"at: YYYY-MM-DD HH:MM is needed, {cfg.tz} time", f"at: потрібно РРРР-ММ-ДД ГГ:ХХ, час {cfg.tz}"))
     it = there.replace(tzinfo=ZoneInfo(cfg.tz))   # an hour that comes twice: the first of them
     if it.astimezone(timezone.utc).astimezone(it.tzinfo).replace(tzinfo=None) != there:
         raise ValueError(tr(f"at: there is no such time in {cfg.tz}, the clocks are put forward then", f"at: такого часу в {cfg.tz} немає, тоді переводять годинник"))
-    if not timedelta(seconds=AHEAD_SEC) <= it - datetime.now(timezone.utc) <= timedelta(days=AHEAD_DAYS):
-        raise ValueError(tr(f"at: from a minute to {AHEAD_DAYS} days ahead", f"at: від хвилини до {AHEAD_DAYS} днів наперед"))
+    if not timedelta(seconds=AHEAD_SEC) <= it - (now := datetime.now(timezone.utc)) <= timedelta(days=AHEAD_DAYS):
+        here = clock(now.isoformat())   # a model may be wrong about today
+        raise ValueError(tr(f"at: from a minute to {AHEAD_DAYS} days ahead, and now it is {here}", f"at: від хвилини до {AHEAD_DAYS} днів наперед, а зараз {here}"))
     return it.isoformat()
 
 
@@ -134,7 +139,9 @@ def still(at: str) -> datetime:
 def clock(at: str) -> str:
     """The same in words."""
     it = _moment(at)
-    return tr("when they come online", "коли адресат буде в мережі") if it == ONLINE else f"{it.astimezone(ZoneInfo(cfg.tz)):%d.%m.%Y %H:%M} ({cfg.tz})"
+    if it == ONLINE:
+        return tr("when they come online", "коли адресат буде в мережі")
+    return f"{it.astimezone(ZoneInfo(cfg.tz)):{tr('%Y-%m-%d', '%d.%m.%Y')} %H:%M} ({cfg.tz})"   # 03.02 is the 2nd of March to some
 
 
 async def direct(con, chat_id: int) -> bool:

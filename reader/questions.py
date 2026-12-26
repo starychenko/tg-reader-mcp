@@ -32,7 +32,7 @@ def _text(r) -> tuple[str, bool]:
     what = unlinked(confirm.text(r))
     whole = len(what) <= MOST - 200   # the rest is for what is said around it
     what = html.escape(what if whole else what[:MOST - 200] + "…")
-    return tr(f"<b>The agent asks for your confirmation</b>, #{r['id']}\n\n{what}", f"<b>Агент просить підтвердження</b>, #{r['id']}\n\n{what}"), whole
+    return tr(f"<b>The agent asks for your confirmation</b>, r{r['id']}\n\n{what}", f"<b>Агент просить підтвердження</b>, r{r['id']}\n\n{what}"), whole
 
 
 def _buttons(user_id: int, request_id: int) -> dict:

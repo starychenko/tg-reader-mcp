@@ -266,9 +266,9 @@ async def files(pool) -> None:
                         sender_name="Ann")
         await pool.execute("INSERT INTO doc_files (chat_id, msg_id, source, name, error) VALUES ($1, $2, 's', $3, $4)", FILES, 20 + n, name, error)
     for n, status in enumerate(("too_big", "failed", "evicted", "expired", "gone", "pending", "other")):
-        await T.message(pool, FILES, 30 + n, media="file: x.xlsx", media_kind="doc", media_status=status, media_name="x.xlsx", sender_name="Ann",
-                        media_size=3 * 1048576)
-    r = await says(M.search_files(chat=FILES), "Files not parsed yet: ", "| 3.0 MB | too big, not saved", "deleted in Telegram",
+        await T.message(pool, FILES, 30 + n, media="file: x.xlsx", media_kind="doc", media_status=status, sender_name="Ann", media_size=3 * 1048576,
+                        media_name="x.xlsx" if status == "evicted" else None)   # as the collector does: only a file that was here has it
+    r = await says(M.search_files(chat=FILES), "Files not downloaded or parsed yet: 4 ", "| 3.0 MB | too big, not saved", "deleted in Telegram",
                    '| 1.csv | 0 KB | sheets (1): "a" (rows: 30)', "| 4.xlsx | 0 KB | not parsed yet")
     for name, _, shown in states:
         assert re.search(rf"\| {re.escape(name)} \| .*{re.escape(shown)}", r), (name, r)
@@ -320,7 +320,9 @@ async def live(pool) -> None:
         await says(M.search_live("price", before_msg_id=5, chat=TEAM), "Telegram found nothing (nothing older).")
         await says(M.read_live(TEAM), "No messages match.")
     async for _ in answers(400, {"error": "no such chat"}):
-        await refuses(M.read_live("@nobody"), "Telegram: no such chat")
+        assert await T.failure(M.read_live("@nobody")) == "no such chat"   # it is ours to say, not a refusal of Telegram
+    async for _ in answers(502, {"error": "asks to wait 28 s"}):
+        await refuses(M.read_live("@nobody"), "Telegram: asks to wait 28 s")
     async for _ in answers(200, {"topics": [[1, "General"], [7, "Prices"]]}):
         await refuses(M.read_live(FILES, topic="Sales"), 'no topic "Sales"', "General (1); Prices (7)")
     async for _ in answers(200, {"topics": []}):

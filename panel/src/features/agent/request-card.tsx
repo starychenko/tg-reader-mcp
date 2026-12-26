@@ -40,7 +40,7 @@ export function RequestCard({ request: r, busy, onAnswer }: {
     <li id={id} tabIndex={-1} aria-labelledby={`${id}-name`} className="rounded-xl border bg-card outline-none focus-visible:ring-[3px] focus-visible:ring-ring">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 pt-3.5 @xl:px-5">
         <h3 id={`${id}-name`} className="flex items-center gap-2 text-sm font-medium"><Icon aria-hidden className="size-4 shrink-0 text-muted-foreground" />{name}</h3>
-        <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">#{r.id}, {moment(r.at)}</span>
+        <span className="text-xs whitespace-nowrap text-muted-foreground tabular-nums">r{r.id}, {moment(r.at)}</span>
         <AccountBadge title={r.account} />
       </div>
       <p className="max-w-[90ch] px-4 pt-2 pb-4 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap @xl:px-5">{r.text}</p>
@@ -49,9 +49,9 @@ export function RequestCard({ request: r, busy, onAnswer }: {
         {isOpen(r) && (
           <>
             <BusyButton variant="outline" className="@max-lg:flex-1" busy={busy} onClick={() => onAnswer(false)}
-              aria-label={tr(`Decline the request #${r.id}`, `Відхилити запит #${r.id}`)}>{tr("Decline", "Відхилити")}</BusyButton>
+              aria-label={tr(`Decline the request r${r.id}`, `Відхилити запит r${r.id}`)}>{tr("Decline", "Відхилити")}</BusyButton>
             <BusyButton variant={deletes ? "destructive" : "default"} className="@max-lg:flex-1" busy={busy} onClick={() => onAnswer(true)}
-              aria-label={tr(`Confirm the request #${r.id}`, `Підтвердити запит #${r.id}`)}>{tr("Confirm", "Підтвердити")}</BusyButton>
+              aria-label={tr(`Confirm the request r${r.id}`, `Підтвердити запит r${r.id}`)}>{tr("Confirm", "Підтвердити")}</BusyButton>
           </>
         )}
         <div role="status" className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">

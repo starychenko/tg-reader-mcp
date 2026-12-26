@@ -5,14 +5,16 @@ for the site of the app (nothing goes outside).
 """
 import asyncio
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import socket
 import sys
 import tempfile
+from datetime import date
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 OWNER, PW = os.environ["DATABASE_URL"], "itApp1234567890ab"
@@ -381,6 +383,13 @@ async def refreshing(way: Way, pool) -> None:
     left = {r["kind"]: r["left"] for r in await pool.fetch("SELECT kind, round(extract(epoch FROM expires_at - now()) / 3600) AS left FROM core.app_tokens t "
                                                            "JOIN core.app_grants g ON g.id = grant_id WHERE client_id = $1 AND t.used_at IS NULL", CLIENT)}
     assert left == {"access": 1, "refresh": 1440}, left
+    async with pool.acquire() as con:   # the same where the clocks are changed tomorrow, and back in a hundred days
+        t = con.transaction()
+        await t.start()
+        await con.execute("SELECT set_config('TimeZone', 'AAA0BBB,J' || ($1::int + 1) || ',J' || (($1::int + 100) % 365 + 1), true)", date.today().timetuple().tm_yday % 365)
+        new = await oauth.issue(con, await con.fetchval("SELECT id FROM core.app_grants WHERE client_id = $1", CLIENT))
+        assert await con.fetchval("SELECT extract(epoch FROM expires_at - now()) / 3600 FROM core.app_tokens WHERE hash = $1", oauth._hash(new["refresh_token"])) == 1440
+        await t.rollback()
     await pool.execute("UPDATE core.app_tokens SET expires_at = now() WHERE kind = 'access'")
     assert (await way.call(one["access_token"])).status_code == 401
     assert (await way.refresh(one["refresh_token"], client_id=None)).status_code == 200
@@ -430,9 +439,21 @@ async def trouble(way: Way, pool) -> None:
         assert len(looked) == 2, looked
 
 
+async def locked_out() -> None:
+    """An .env of an older version has no password for the courier: the log names it, and does not blame the database."""
+    said = []
+    for error in (asyncpg.InvalidPasswordError("x"), ConnectionRefusedError()):
+        job = AsyncMock(side_effect=error)
+        with patch.object(courier.log, "warning", lambda text, *a: said.append(text % a)), \
+                patch.object(courier.asyncio, "sleep", AsyncMock(side_effect=asyncio.CancelledError)), contextlib.suppress(asyncio.CancelledError):
+            await courier._again(job, None, 1)
+    assert "COURIER_DB_PASSWORD" in said[0] and "away" not in said[0] and "away" in said[1] and len(said) == 2, said
+
+
 async def main() -> None:
     words()
     await way_out()
+    await locked_out()
     # before there is anything: the courier waits for the collector to make its role, as after `docker compose up`
     with patch.object(courier, "fetch", lambda url: site(url)):
         bringing = asyncio.create_task(courier.run_courier(0.05))

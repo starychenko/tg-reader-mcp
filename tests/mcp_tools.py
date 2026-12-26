@@ -236,6 +236,19 @@ async def namesakes(pool) -> None:
         for r in (await M.search_files("накладна", chat=chat, sender=who), await M.search_files(chat=chat, sender=who)):
             assert [n for n in (40, 41) if f"[{n}] " in r] == [n for n in (40, 41) if n in his], (who, r)
     assert "Нічого не знайдено" in await M.search_saved(chat=chat, sender=f"Ірина (id {10 ** 30})")
+    # a username or an id is one person, whatever letters the name is in; and when it is the name that does not match, that is said
+    await pool.execute("INSERT INTO people (id, name, username) VALUES ($1, 'Ірина', 'Iryna_Buh')", her)
+    for who in ("@iryna_buh", "iryna_BUH ", str(her)):
+        r = await M.search_saved(chat=chat, sender=who)
+        assert [n for n in (1, 3, 20, 40, 41) if f"[{n}] " in r] == ([1, 3, 40] + [41] * (who == str(her))), (who, r)   # 41 has this id in the name
+        assert "[40] " in await M.search_files("накладна", chat=chat, sender=who), who
+    for call in (M.search_saved("рахунок", sender="Iryna"), M.search_saved(chat=other, sender="@iryna_buh"), M.search_files(sender="@iryna"),
+                 M.search_files("накладна", chat=chat, sender="Iryna")):
+        assert "Автора, якому відповідав би цей sender, там немає" in (r := await call), r
+    for call in (M.search_saved("бегемотик", sender="Ірина"), M.search_saved("бегемотик", sender="@iryna_buh"), M.search_saved("бегемотик", sender="я"),
+                 M.search_files("бегемотик", chat=chat, sender="Ірина"), M.search_saved("бегемотик")):
+        assert "Автора" not in (r := await call) and "не знайдено" in r, r
+    await pool.execute("DELETE FROM people WHERE id = $1", her)
     # and in the directory: this very person, not a namesake and not who has the id in his note
     await pool.execute("UPDATE directory SET note = $2 WHERE person_id = $1", alone, f"замість {her}")
     r = await M.who(f"Ірина (id {her})")
@@ -571,6 +584,15 @@ async def far_cell(_pool) -> None:
     assert "\n5\tтовар\n" in M.render_doc(doc, page=1, columns="B,D", rows="3-9")[0]   # a short row among the columns asked
 
 
+async def of_one_name(pool) -> None:
+    """Chats of one name: the owner knows no ids, so each is told with what he can know it by."""
+    for chat, title, username, last in ((8031, "Двійник", "dviinyk_a", NOW), (8032, "двійник", None, None), (8033, "Двійник брат", "dviinyk_b", NOW)):
+        await pool.execute("INSERT INTO dialogs (id, title, kind, username, last_date) VALUES ($1, $2, 'user', $3, $4)", chat, title, username, last)
+    r = await failure(M.read_live("Двійник"))
+    assert f'8031 "Двійник" (user, @dviinyk_a, останнє {M.local(NOW)}); ' in r and '8032 "двійник" (user)' in r and '8033 "Двійник брат"' in r and "dviinyk_b" not in r, r
+    await pool.execute("DELETE FROM dialogs WHERE id BETWEEN 8031 AND 8033")
+
+
 async def album(pool) -> None:
     """Files sent in one second and answers cut by size: the hints lead through every file exactly once."""
     line = "годинник " + "опис " * 100
@@ -587,6 +609,28 @@ async def album(pool) -> None:
             break
         offset = int(nxt[1])
     assert len(shown) < 12 and sorted(seen) == list(range(1, 13)), seen
+    # how many are left is known only when the page asked for has not come full
+    for i in range(1000, 1120):
+        await message(pool, FILES, i, "довге " * 200)
+    for call, by in ((M.read_saved, {"chat": FILES}), (M.read_saved, {"chat": FILES, "after_msg_id": 999}), (M.search_saved, {"query": "довге"}),
+                     (M.search_saved, {"chat": FILES, "sender": "Олена", "since": "2020-01-01"})):
+        for limit, least in ((100, True), (300, False)):
+            r = await call(**by, limit=limit)
+            n = int(re.search(r"\.\.\. ще (?:щонайменше )?(\d+) повідомлень не показано", r)[1])
+            assert ("ще щонайменше" in r) is least and n + len(re.findall(r"(?m)^\[[-\d/]+\] ", r)) == (100 if least else 120 + 12 * ("after_msg_id" not in by and "query" not in by)), (by, limit, n)
+    # the same live, and in the list of files
+    await pool.execute("UPDATE messages SET media = $1, media_kind = 'doc', media_status = 'pending' WHERE msg_id >= 1000", f"файл: {'довга ' * 60}.csv")
+
+    async def live(_path, _payload):
+        rows = await pool.fetch("SELECT chat_id, msg_id, date, text, sender_id, sender_name AS sender FROM messages WHERE msg_id >= 1000 ORDER BY msg_id LIMIT $1", came)
+        return {"messages": [{**dict(r), "date": r["date"].isoformat(), "chat": "Файли"} for r in rows]}
+    with patch.object(M, "internal", live):
+        for came, call, by in ((100, M.read_live, {}), (90, M.read_live, {}), (100, M.search_live, {"query": "довге"}), (90, M.search_live, {"query": "довге"}),
+                               (100, M.search_files, {})):
+            r = await call(chat=FILES, limit=100, **by)
+            assert re.search(rf"ще {'щонайменше ' * (came == 100)}\d+ (повідомлень|файлів) не показано", r), (call.__name__, came, r[-300:])
+    assert "Ще не завантажено або не розібрано файлів: 120 " in r, r[:300]
+    await pool.execute("DELETE FROM messages WHERE msg_id >= 1000")
 
 
 async def waiting(pool) -> None:
@@ -964,14 +1008,17 @@ async def settings_by_agent(pool) -> None:
     assert "poll_sec: 120 -> 240" in r and "text_retention_days: 365 -> 200" in r and "підтвердж" in r, r
     assert await kept("poll_sec") == 240 and await kept("text_retention_days") is None
     [ask] = await pool.fetch("SELECT id, kind, status, payload FROM requests")
-    assert tuple(ask)[1:3] == ("setting", "waiting") and "Текст повідомлень" in confirm.text(ask) and "365 -> 200" in confirm.text(ask) and f"запит #{ask['id']}" in r, tuple(ask)
+    assert tuple(ask)[1:3] == ("setting", "waiting") and "Текст повідомлень" in confirm.text(ask) and "365 -> 200" in confirm.text(ask) and f"запит r{ask['id']}." in r, tuple(ask)
     assert "Ще не зроблено" in r
-    assert f"запит #{ask['id']}" in await M.changes() and "чекає" in await M.changes()
+    assert f"запит r{ask['id']} " in await M.changes() and "чекає" in await M.changes()
+    # it is not a change of that number: undone would be another thing
+    assert "change_message (delete)" in await failure(M.undo_change(f"r{ask['id']}")) and "немає" in await failure(M.undo_change("#999999"))
     await M.change_settings({"text_retention_days": 200})   # the same once more is the same request
     assert await pool.fetchval("SELECT count(*) FROM requests") == 1
     async with pool.acquire() as con, con.transaction():
         done = await confirm.decide(con, ask["id"], True, "panel")
     assert done == "done" and await kept("text_retention_days") == 200 and "виконано" in await M.changes()
+    assert f" (запит r{ask['id']}): 365 -> 200" in await pool.fetchval("SELECT text FROM audit ORDER BY id DESC LIMIT 1")
     async with pool.acquire() as con, con.transaction():   # once
         assert await confirm.decide(con, ask["id"], False, "panel") == "done"
     assert " *" in next(x for x in (await M.get_settings()).splitlines() if x.startswith("text_retention_days"))
@@ -1055,7 +1102,7 @@ async def forgotten(pool) -> None:
     r = await M.delete_saved(FILES)
     [ask] = await pool.fetch("SELECT id, kind, chat_id, payload FROM requests")
     n = await pool.fetchval("SELECT count(*) FROM messages WHERE chat_id = $1", FILES)
-    assert tuple(ask)[1:3] == ("purge", FILES) and "Файли" in confirm.text(ask) and f"повідомлень {n}," in confirm.text(ask) and f"#{ask['id']}" in r, r
+    assert tuple(ask)[1:3] == ("purge", FILES) and "Файли" in confirm.text(ask) and f"повідомлень {n}," in confirm.text(ask) and f"запит r{ask['id']}." in r, r
     assert await pool.fetchval("SELECT count(*) FROM purge_requests") == 0
     async with pool.acquire() as con, con.transaction():
         assert await confirm.decide(con, ask["id"], True, "bot") == "done"
@@ -1200,12 +1247,19 @@ async def writing(pool) -> None:
         await pool.execute("UPDATE closed_chats SET chat_id = $1", FILES)
         # how it ended is said first: "not done" is not to be read as "ask the owner"
         first, second = [r["id"] for r in await pool.fetch("SELECT id FROM requests ORDER BY id LIMIT 2")]
+        # the limit is for those that are answered, one that waits is always there
+        await pool.execute("INSERT INTO requests (account_id, kind, payload, status, at) SELECT 1, 'send', '{}', 'declined', now() - interval '2 days' FROM generate_series(1, 25) g")
+        r = await M.changes(limit=3)
+        assert f"запит r{second} " in r and r.count("відхилено") == 3 and (await M.changes()).count("запит r") == 20, r
+        await pool.execute("DELETE FROM requests WHERE status = 'declined'")
         for n, status, result, words in ((first, "done", "[1/2]", "Зроблено"), (second, "failed", "тему закрито", "Не зроблено"), (second, "declined", "", "Не зроблено"),
                                          (second, "approved", "", "виконується")):
             await pool.execute("UPDATE requests SET status = $2, result = $3 WHERE id = $1", n, status, result)
             r = await M.stands(pool, n)
             assert r.startswith(words) or words == "виконується" and words in r, r
-            assert result in r and lang.ANSWER_AT not in r and f"#{n}" in r, r
+            assert result in r and lang.ANSWER_AT not in r and f" r{n}" in r and ("change_message з delete" in r) is (status == "done"), r
+        await pool.execute("UPDATE requests SET status = 'done', payload = $2 WHERE id = $1", second, json.dumps({"at": "2027-01-01T10:00:00+00:00"}))
+        assert "change_scheduled з cancel" in await M.stands(pool, second)
         # where he lets agents write at once nobody is asked, but for a deletion
         await pool.execute("DELETE FROM requests")
         await permits.allow(pool, CHAT, "", True)
@@ -1280,7 +1334,10 @@ async def scheduled(pool) -> None:
         for at, now, said in (("2027-03-28 03:30", "2027-03-01T00:00+00:00", "переводять"), ("2027-10-31 03:30", "2027-10-01T00:00+00:00", "2027-10-31T03:30:00+03:00"),
                               ("2027-03-01 10:00", "2027-03-01T07:59:30+00:00", "від хвилини"), ("2027-03-01 09:00", "2027-03-01T07:59:30+00:00", "від хвилини"),
                               ("2027-03-01 10:01", "2027-03-01T07:59:30+00:00", "2027-03-01T10:01:00+02:00"), ("2028-02-29 10:01", "2027-03-01T08:00:00+00:00", "365"),
-                              ("завтра о 10", "2027-03-01T08:00:00+00:00", "РРРР-ММ-ДД"), ("2027-03-02T10:00", "2027-03-01T08:00:00+00:00", "Europe/Kyiv")):
+                              ("2027-03-01 09:00", "2027-03-01T07:59:30+00:00", "а зараз 01.03.2027 09:59 (Europe/Kyiv)"),
+                              ("завтра о 10", "2027-03-01T08:00:00+00:00", "РРРР-ММ-ДД"), ("2027-03-02 10:00Z", "2027-03-01T08:00:00+00:00", "Europe/Kyiv"),
+                              # and copied from an answer
+                              *((x, "2027-03-01T08:00:00+00:00", "2027-03-02T10:00:00+02:00") for x in ("2027-03-02T10:00", "02.03.2027 10:00", "02.03.27 10:00"))):
             with patch.object(permits, "datetime", type("At", (datetime,), {"now": classmethod(lambda cls, tz=None, now=now: datetime.fromisoformat(now))})):
                 try:
                     got = permits.when(at)
@@ -1357,7 +1414,11 @@ async def files_sent(pool) -> None:
         assert payload == {"chat_id": CHAT, "title": "Команда", "which": "", "account": "", "text": "**Ціни**", "markdown": True, **of(csv.encode()), "file_name": "ціни.csv",
                            "mime": "text/csv", "picture": False, "looks": "text", "head": "назва;ціна кава;90"}, payload
         assert text == 'Написати в "Команда" (з форматуванням)\nФайл: "ціни.csv", 32 байт, text/csv\nПочаток: "назва;ціна кава;90"\n\n**Ціни**', text
-        await M.send_message(CHAT, file=M.File(name="звіт.xlsx", base64=base64.b64encode(pdf).decode()))
+        r = await M.send_message(CHAT, file=M.File(name="звіт.xlsx", base64=base64.b64encode(pdf).decode()))
+        assert "Ще не зроблено" in r and r.endswith("\nУвага, за вмістом це PDF"), r   # the agent can still correct itself
+        # a table written out under the name of a book would not open at the other end
+        for name in ("звіт.xlsx", "звіт.DOCX", "a.pdf", "a.png"):
+            assert ".csv" in await failure(M.send_message(CHAT, file=M.File(name=name, text=csv))), name
         payload, text = await request()
         assert (payload["text"], payload["head"]) == ("", "") and text == 'Написати в "Команда"\nФайл: "звіт.xlsx", 1 КБ, application/octet-stream\nУвага, за вмістом це PDF', text
         for name, brand in (("a.heic", b"heic"), ("a.mp4", b"isom")):   # a photo of a phone and a video begin alike
@@ -1382,9 +1443,12 @@ async def files_sent(pool) -> None:
         # and where he lets agents write at once the collector is told the same, without the bytes
         await permits.allow(pool, CHAT, "", True)
         asked.clear()
+        r = await M.send_message(CHAT, file=M.File(name="a.png", base64=base64.b64encode(pdf).decode()))
+        assert "зроблено" in r and "undo_change" in r and "Увага, за вмістом це PDF" in r, r
+        asked.clear()
         r = await M.send_message(CHAT, "так", file=M.File(name="a.pdf", base64=base64.b64encode(pdf).decode()))
         assert asked == [("/act", {"action": "send", "chat": CHAT, "text": "так", **of(pdf), "looks": "pdf", "head": "", "file_name": "a.pdf", "mime": "application/pdf",
-                                   "picture": False, "reply_to": None, "topic": None})] and "зроблено" in r, asked
+                                   "picture": False, "reply_to": None, "topic": None})] and "зроблено" in r and "Увага" not in r, asked
     await asyncio.gather(*M._LOG_TASKS)
     log = "\n".join(str(tuple(r)) for r in await pool.fetch("SELECT tool, args, head, tail, error FROM tool_calls"))
     assert "send_message" in log and not [w for w in ("таємниця", "кава", base64.b64encode(pdf).decode()[:20], "ціни.csv") if w in log], log
@@ -1469,12 +1533,12 @@ async def state_of_service(pool) -> None:
     await pool.execute("DELETE FROM state WHERE key = 'problems'")
     if not cfg.lite:
         await pool.execute("INSERT INTO recognition_usage (month, kind, model, n, seconds, usd) VALUES "
-                           "(date_trunc('month', now())::date, 'voice', 'groq/whisper-large-v3', 3, 5400, 0.17)")
+                           "($1, 'voice', 'groq/whisper-large-v3', 3, 5400, 0.17)", common.month())
         assert "1,5 год з 4" in (r := await M.service_status()) and "0,17" in r, r
         await pool.execute("DELETE FROM recognition_usage")
         return
     # an agent sees whether voice becomes text, and who turns it on; photos are not looked at here
-    assert "Розпізнавання, голосові: вимкнено; вмикає власник у терміналі: tg-reader-mcp voice" in r and "фото:" not in r, r
+    assert f"Розпізнавання, голосові: вимкнено; вмикає власник у терміналі: {lang.RUN} voice telegram (або elevenlabs, openai, groq)" in r and "фото:" not in r, r
     await pool.execute("INSERT INTO user_settings (key, value) VALUES ('stt_on', 'true'), ('stt_model', '\"telegram/premium\"')")
     await pool.execute("INSERT INTO recognition_usage (month, kind, model, n, seconds, usd) VALUES ($1, 'voice', 'telegram/premium', 42, 0, 0)", common.month())
     await pool.execute("SELECT recognizer_report($1)", json.dumps({"voice": {"waiting": 3, "note": "Telegram просить зачекати"}}))
@@ -1632,9 +1696,9 @@ async def closed_chats(pool) -> None:
     await pool.execute("INSERT INTO acc_1.chat_rules (chat_id, mode) VALUES (93372553, 'include')")
     await pool.execute("INSERT INTO decisions (decided_on, topic, text, chat_id, msg_id, account_id) VALUES (now(), 'коди', 'рішення BotFather', 93372553, 1, 1)")
     await message(pool, closed, 2, media="файл: б.csv", media_kind="doc", media_status="stored", media_path="y", media_name="б.csv")
-    assert "Ще не розібрано файлів: 1" in await M.search_files("кодсейфа", account=1)
+    assert "не розібрано файлів: 1" in await M.search_files("кодсейфа", account=1)
     await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", closed)
-    assert "Ще не розібрано" not in await M.search_files("кодсейфа", account=1)
+    assert "не розібрано" not in await M.search_files("кодсейфа", account=1)
     everywhere |= {v + " bot": (lambda v=v: M.sql(f"SELECT * FROM {v} x WHERE x::text ~ 'BotFather|93372553|Склад'")) for v in
                    ("v_messages", "v_chats", "v_dialogs", "v_decisions")}
     for name, call in everywhere.items():
@@ -1695,6 +1759,19 @@ async def closed_chats(pool) -> None:
             pass
     finally:
         await app.close()
+    # nor does anybody but the collector say of what was done in Telegram that it is undone: a scheduled message would go, and nobody would know
+    of_telegram, of_ours = [await journal.write(pool, "x", "telegram" if by else "rule", "1", None, {"at": "x"}, account_id=1, by_collector=by) for by in (True, False)]
+    for role in ("mcp_app", "admin_app"):
+        async with pool.acquire() as con, con.transaction():
+            await con.execute(f"SET LOCAL ROLE {role}")
+            await con.execute("UPDATE audit SET undone_at = now(), undone_by = 'agent' WHERE id = $1", of_ours)
+            try:
+                async with con.transaction():
+                    await con.execute("UPDATE audit SET undone_at = now(), undone_by = 'agent' WHERE id = $1", of_telegram)
+                raise AssertionError(role)
+            except asyncpg.InsufficientPrivilegeError:
+                pass
+    await pool.execute("DELETE FROM audit WHERE id = ANY($1::bigint[])", [of_telegram, of_ours])
     assert "permission denied" in await failure(M.sql("SELECT * FROM closed_chats"))
     await pool.execute("DELETE FROM closed_chats")
     assert "кодсейфа Сейф" in await M.read_saved(closed, account=1)   # open again
@@ -1767,7 +1844,7 @@ async def chosen_chats(pool) -> None:
                             for x in (chat, nobody)]
                     assert said[0] == said[1] and not re.search(hidden, said[0]), (tool, p, chat, said)
                     if p != "older_than" or str(chat)[0] == "-":
-                        assert ("лише вибрані чати" if str(chat)[0] in "-@" else "не знайдено") in said[0], (tool, p, chat, said[0])
+                        assert "лише вибрані чати" in said[0] and (str(chat)[0] in "-@" or "не знайдено" in said[0]), (tool, p, chat, said[0])
 
     for t in ("requests", "audit", "owner_settings", "direct_chats", "decisions"):
         await pool.execute(f"DELETE FROM {t}")
@@ -1794,9 +1871,10 @@ async def chosen_chats(pool) -> None:
         r = await answers()
         assert not [(n, x) for n, x in r.items() if re.search(hidden, x) or "Склад" not in x and n != "status"], r
         assert r["chat_rules"].count("Чатів зберігається зараз: 1\n") == accounts and r["chat_rules"].count("лише чати, які вибрав") == accounts, r["chat_rules"]
+        assert all(r[n].count("лише вибрані чати") == accounts for n in ("list_chats", "waiting")), r   # they would be taken for all there is
         assert "рішення без чату" in r["decisions"] and "чекають власника: 1 " in r["status"], r
         assert "Немає місця" in r["status"] and "не всі чати в порядку" in r["status"], r["status"]
-        assert r["search_files"].count("Ще не розібрано файлів: 1") == accounts, r["search_files"]
+        assert r["search_files"].count("не розібрано файлів: 1") == accounts, r["search_files"]
 
     await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
     await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES ($1)", store)
@@ -1813,10 +1891,10 @@ async def chosen_chats(pool) -> None:
         # all of Telegram is not searched, and the tool for that is out of sight
         tools = {t.name for t in await M.mcp.list_tools()}
         assert "search_telegram" not in tools and "read_live" in tools and "лише вибрані чати" in await failure(M.search_telegram("ціни"))
-        # an empty answer says that there may be more, only then
+        # a search says that there may be more when it has found nothing, only then
         for call in (M.search_saved, M.search_files, M.list_chats):
             r = await call("нічогонемає")
-            assert "лише вибрані чати" in r and "лише вибрані чати" not in await call("склад"), r
+            assert "лише вибрані чати" in r and (call is M.list_chats or "лише вибрані чати" not in await call("склад")), r
         assert "лише вибрані чати" in await M.sql("SELECT 1 FROM v_chats WHERE false") and "лише вибрані чати" not in await M.sql("SELECT 1")
     assert await pool.fetchval("SELECT count(*) FROM requests") == 2 and not await pool.fetchval("SELECT count(*) FROM closed_chats")
 
@@ -1848,6 +1926,9 @@ async def chosen_chats(pool) -> None:
         return {int(n) for n in re.findall(r"^(-?\d+)$", await M.sql("SELECT id FROM v_dialogs ORDER BY id"), re.M)}
     await pool.execute("DELETE FROM chosen_chats")
     assert await seen() == set() and "лише вибрані чати" in await failure(M.read_saved(store))
+    await pool.execute("UPDATE audit SET made_by = 'nobody' WHERE chat_id IS NULL AND made_by = 'agent'")   # the only one that is not of a chat
+    assert await M.changes() == "Ще нічого не змінювали. Власник дає агентам бачити лише вибрані чати."
+    await pool.execute("UPDATE audit SET made_by = 'agent' WHERE made_by = 'nobody'")
     await pool.execute("INSERT INTO chosen_folders (name) VALUES ('РОБОТА')")
     await pool.execute("UPDATE dialogs SET folders = $1 WHERE id = $2", ["Робота", "Інше"], safe)
     assert await seen() == {safe} and f"{word} Сейф" in await M.read_saved("@safe")
@@ -2014,7 +2095,10 @@ async def unread(pool) -> None:
         return answer
     with patch.object(M, "internal", telegram):
         r = await M.read_unread()
-        assert asked == [{"chats": 10, "limit": 10, "include_muted": False}], asked
+        assert asked == [{"chats": 10, "limit": 10, "include_muted": False}] and "лише вибрані чати" not in r, asked
+        await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+        assert "лише вибрані чати" in (await M.read_unread()).split("\n")[0]
+        await pool.execute("DELETE FROM chosen_only")
         for part in ("Непрочитане: чатів 16, показано 4", "не позначено", f"=== Олена [{OLENA}] (особистий) | непрочитаних: 12, показано останні 2\n",
                      f'ще 10 раніших: read_live(chat="{OLENA}", before_msg_id=40, limit=10)\n',
                      "(група) | непрочитаних: 3, є 1 (Telegram рахує і видалені) | згадок власника: 1\n",
@@ -2478,7 +2562,7 @@ async def ten_accounts(pool) -> None:
             assert [re.findall(r"-(\d+)-", s) for s in sections] == [[str(i)] * (2 if name == "search_saved" else 1) for i in range(1, 11)], text
 
 
-CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, album, waiting,
+CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting,
           people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 

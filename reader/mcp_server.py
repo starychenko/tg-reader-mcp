@@ -11,16 +11,19 @@ import base64
 import contextlib
 import functools
 import hmac
+import importlib.metadata
 import inspect
 import json
 import logging
 import re
 import threading
 import time
+import tomllib
 import unicodedata
 from collections import OrderedDict
 from contextvars import ContextVar
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import unquote
 from zoneinfo import ZoneInfo
@@ -636,9 +639,11 @@ def fit_count(lines: list[str], keep_tail: bool = False) -> int:
     return len(lines)
 
 
-def fit(lines: list[str], more: str, keep_tail: bool = False, unit: str = tr("lines", "рядків"), rest: int = 0) -> str:
+def fit(lines: list[str], more: str, keep_tail: bool = False, unit: str = tr("lines", "рядків"), rest: int = 0,
+        page: int = 0) -> str:
     """Join lines within the room this answer has (at least one, cut if it alone is too long); when cut, say how to get
-    the rest. rest: lines there are besides these, not even written because these already do not fit."""
+    the rest. rest: lines there are besides these, not even written because these already do not fit. page: how many were asked for
+    at most, so when all of it came, there may be more than is counted here."""
     if not lines:
         return ""
     n = fit_count(lines, keep_tail)
@@ -646,8 +651,9 @@ def fit(lines: list[str], more: str, keep_tail: bool = False, unit: str = tr("li
     if len(kept[0]) > room.get():
         kept[0] = kept[0][:room.get()] + tr("… [cut]", "… [обрізано]")
     if n < len(lines):
-        kept.append(tr(f"... {len(lines) + rest - n} more {unit} not shown. {more}",
-                       f"... ще {len(lines) + rest - n} {unit} не показано. {more}"))
+        least = tr("at least ", "щонайменше ") if len(lines) == page else ""
+        kept.append(tr(f"... {least}{len(lines) + rest - n} more {unit} not shown. {more}",
+                       f"... ще {least}{len(lines) + rest - n} {unit} не показано. {more}"))
     return "\n".join(reversed(kept) if keep_tail else kept)
 
 
@@ -679,12 +685,34 @@ def person_shown(expr: str) -> str:
 
 
 def sent_by(sender: str, arg) -> str:
-    """SQL for the sender filter: the owner, a part of a name, or a name with the id a list has put next to it."""
-    if sender.strip().lower() in OWNER_NAMES:
+    """SQL for the sender filter: the owner, a part of a name, a name with the id a list has put next to it, a username or an id."""
+    sender = sender.strip()
+    if sender.lower() in OWNER_NAMES:
         return "m.out"
     if (known := shown_id(sender)) is not None:
         return f"m.sender_id = {arg(known)}"
-    return f"{person_shown('m.sender_name')} ILIKE '%' || {person_shown(arg(like_escape(sender)))} || '%'"
+    ways = [f"{person_shown('m.sender_name')} ILIKE '%' || {person_shown(arg(like_escape(sender)))} || '%'"]
+    if re.fullmatch(r"-?\d{1,18}", sender):
+        ways.append(f"m.sender_id = {arg(int(sender))}")
+    elif re.fullmatch(r"@?\w{3,32}", sender, re.A):
+        ways.append(f"m.sender_id IN (SELECT id FROM people WHERE lower(username) = {arg(sender.lstrip('@').lower())})")
+    return f"({' OR '.join(ways)})"
+
+
+async def no_author(pool, sender: str | None, chat_id: int | None) -> str:
+    """After an answer that nothing was found: it is the name that does not match, whatever else was asked."""
+    if not sender or sender.strip().lower() in OWNER_NAMES:
+        return ""
+    args = []
+
+    def arg(v) -> str:
+        args.append(v)
+        return f"${len(args)}"
+    if await pool.fetchval(f"SELECT 1 FROM messages m JOIN open_chats c ON c.id = m.chat_id WHERE NOT m.deleted AND {sent_by(sender, arg)} "
+                           f"AND ({arg(chat_id)}::bigint IS NULL OR m.chat_id = {arg(chat_id)}) LIMIT 1", *args):
+        return ""
+    return tr(" No author matches this sender there: give a part of the name in the letters the messages show it in, @username or an id.",
+              " Автора, якому відповідав би цей sender, там немає: дай частину імені тими літерами, якими його показують повідомлення, @username або id.")
 
 
 DOC_EXT_RE = r"\.(xlsx|xlsm|xltx|xltm|xls|csv|tsv|docx|pdf|txt|md|log|json|xml|html?)$"
@@ -834,11 +862,6 @@ async def resolve_chat(chat: str | int, prefer_saved: bool = False) -> tuple[int
     return chat_id, titled(title)
 
 
-async def some_only() -> str:
-    """After an answer that nothing was found: why there may be more."""
-    return tr(" The owner lets agents see only the chats they have chosen.", " Власник дає агентам бачити лише вибрані чати.") if await scope.only_chosen() else ""
-
-
 async def saved_chat(chat: str | int) -> tuple[int, str]:
     chat_id, title = await resolve_chat(chat, prefer_saved=True)
     if not isinstance(chat_id, int) or not await (await db()).fetchval(
@@ -857,10 +880,10 @@ async def _resolve(chat: str, prefer_saved: bool = False) -> tuple[int | str, st
         return int(chat), row["title"] if row else chat
     like = chat.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     rows = await (await db()).fetch(
-        f"SELECT id, title FROM v_dialogs WHERE {as_shown('title')} ILIKE '%' || {as_shown('$2')} || '%' "
+        f"SELECT id, title, kind, username, last_date FROM v_dialogs WHERE {as_shown('title')} ILIKE '%' || {as_shown('$2')} || '%' "
         f"ORDER BY (lower({as_shown('title')}) = lower({as_shown('$1')})) DESC, last_date DESC NULLS LAST LIMIT 6", chat, like)
     if not rows:
-        raise ValueError(tr(f'chat "{chat}" not found; see list_chats', f'чат "{chat}" не знайдено; дивись list_chats'))
+        raise ValueError(tr(f'chat "{chat}" not found; see list_chats.', f'чат "{chat}" не знайдено; дивись list_chats.') + await scope.some_only())
     exact = [r for r in rows if is_named(r["title"], chat)]
     if prefer_saved and (len(exact) > 1 or (len(rows) > 1 and not exact)):
         saved = await (await db()).fetch("SELECT id FROM open_chats WHERE id = ANY($1::bigint[])",
@@ -869,7 +892,12 @@ async def _resolve(chat: str, prefer_saved: bool = False) -> tuple[int | str, st
             r = next(r for r in rows if r["id"] == saved[0]["id"])
             return r["id"], r["title"]
     if len(exact) > 1 or (len(rows) > 1 and not exact):
-        opts = "; ".join(f'{r["id"]} "{titled(r["title"])}"' for r in rows)
+        names = [titled(r["title"]).lower() for r in rows]
+
+        def about(r) -> str:   # by which the owner can tell two chats of one name
+            marks = [r["kind"], *([f"@{r['username']}"] if r["username"] else []), *([tr("last ", "останнє ") + local(r["last_date"])] if r["last_date"] else [])]
+            return f" ({', '.join(marks)})" if names.count(titled(r["title"]).lower()) > 1 else ""
+        opts = "; ".join(f'{r["id"]} "{titled(r["title"])}"{about(r)}' for r in rows)
         raise ValueError(tr(f'"{chat}" matches several chats: {opts}. Give the id.',
                             f'"{chat}" підходить до кількох чатів: {opts}. Вкажи id.'))
     r = exact[0] if exact else rows[0]
@@ -909,7 +937,8 @@ async def internal(path: str, payload: dict, binary: bool = False):
             err = r.json().get("error")
         except ValueError:
             err = r.text[:200]
-        raise scope.Refused(f"Telegram: {one_line(str(err))}", r.status_code)
+        # 502 is Telegram's own trouble; the rest are the words of the collector: what the owner or the program does not allow, or was asked wrong
+        raise scope.Refused(("Telegram: " if r.status_code == 502 else "") + one_line(str(err)), r.status_code)
     return r if binary else r.json()
 
 
@@ -1308,9 +1337,18 @@ async def every_account() -> list:
     return [await scope.pools.get(a) for a in await mine()]
 
 
+def version() -> str:
+    """Of the installed package, or by the file it is made of: in the image of the server, in a copy of the repository."""
+    with contextlib.suppress(importlib.metadata.PackageNotFoundError):
+        return importlib.metadata.version("tg-reader-mcp")
+    with contextlib.suppress(OSError):
+        return tomllib.loads((Path(__file__).parent.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    return ""
+
+
 waking = [events.Events(every_account, user_db)] if cfg.mcp_origin else []   # for connected apps only, and there are none without it
 # the owner may answer for as long as the request waits: an answer that is too late is refused by confirm.decide()
-mcp = Server(name="telegram", title=tr("Unofficial Telegram MCP", "Неофіційний Telegram MCP"), instructions=INSTRUCTIONS,
+mcp = Server(name="telegram", title=tr("Unofficial Telegram MCP", "Неофіційний Telegram MCP"), instructions=INSTRUCTIONS, version=version(),
              request_state_security=RequestStateSecurity.ephemeral(ttl=confirm.HOURS * 3600.0), extensions=waking, middleware=[w.shown for w in waking])
 media_slots = asyncio.Semaphore(2)  # at most two files in memory at once
 
@@ -1409,7 +1447,7 @@ async def list_chats(query: str = "", only_saved: bool = False, limit: int = 50,
         return await health() + tr("The list of chats has not been read yet: ask again in a minute.",
                                    "Список чатів ще не прочитано: спитай ще раз за хвилину.")
     if not rows:
-        return tr("Nothing found.", "Нічого не знайдено.") + await some_only()
+        return tr("Nothing found.", "Нічого не знайдено.") + await scope.some_only()
     lines = []
     for r in rows:
         tags = [r["kind"]]
@@ -1428,6 +1466,7 @@ async def list_chats(query: str = "", only_saved: bool = False, limit: int = 50,
     total = rows[0]["total"]
     how = tr("narrow the query", "звузь query") if limit >= 300 else tr("a larger limit or a query", "більший limit або query")
     part = tr(f", shown {len(rows)} ({how}{account_tip()})", f", показано {len(rows)} ({how}{account_tip()})") if total > len(rows) else ""
+    part += "." + only if (only := await scope.some_only()) else ""
     head = tr(f"Chats: {total}{part}\nid | title | last | marks\n", f"Чатів: {total}{part}\nid | назва | останнє | ознаки\n")
     return head + fit(lines, tr(f"Narrow the query{account_tip()}.", f"Звузь query{account_tip()}."), unit=tr("chats", "чатів"))
 
@@ -1492,8 +1531,8 @@ def parse_cursor(s: str) -> tuple[int, int]:
     з голосових та фото, не в цитатах; усередині файлів (Excel, PDF, Word) - search_files.
     Форми слів і укр/рос написання враховуються (подарунки -> подарунок, акція -> акции), англійські теж (company -> companies,
     paid -> pay), але не похідні слова; "фраза в лапках" - точно.
-    chat - один чат; topic - тема форуму в ньому (назва або id); sender - частина імені автора або ім'я з "(id ...)" зі списку
-    ("я" - власник);
+    chat - один чат; topic - тема форуму в ньому (назва або id); sender - частина імені автора, як його показано, @username
+    або id ("я" - власник);
     since/until - дати (2026-12-17 або 17.12.2026; until-дата включно, until з часом "2026-12-17 14:30" - до цього часу);
     to_me - лише де власника згадали чи відповіли йому; with_files - лише з вкладеннями.
     context=1..5 - кожна знахідка з N сусідніми повідомленнями тієї ж теми, повідомленням, на яке вона відповідає, і
@@ -1512,8 +1551,8 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
     not as other words of the same root: "supply" does not find "supplier", the shared "suppl" finds both. Ukrainian and
     Russian words are found in all their forms and in the spelling of either language. A "phrase in quotes": these words
     together, in this order.
-    chat: one chat; topic: a forum topic in it (title or id); sender: a part of the author's name,
-    or a name with "(id ...)" from a list ("me" is the owner);
+    chat: one chat; topic: a forum topic in it (title or id); sender: a part of the author's name as
+    messages show it, @username or an id ("me" is the owner);
     since/until: dates (2026-12-17 or 17.12.2026; the until day is included, until with a time "2026-12-17 14:30": up to it);
     to_me: only where the owner is mentioned or answered; with_files: only with attachments.
     context=1..5: each hit with N messages before and after it in the same topic, the message it answers and the
@@ -1583,7 +1622,8 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
         if offset or older_than:
             return note + tr("Nothing more found.", "Більше нічого не знайдено.")
         return note + tr("Nothing found in the saved archive. Try other words, \" | \" between them or search_live.",
-                         "Нічого не знайдено у збереженому. Спробуй інші слова, \" | \" між ними або search_live.") + await some_only()
+                         "Нічого не знайдено у збереженому. Спробуй інші слова, \" | \" між ними або search_live.") \
+            + await no_author(pool, sender, chat_id) + await scope.some_only()
     head = ""
     if chat_id is not None:
         head = chat_head(title, chat_id) + (tr(f'Topic: {topic_name}\n', f'Тема: {topic_name}\n') if topic_name else "")
@@ -1620,7 +1660,7 @@ async def search_saved(query: str = "", chat: str | int | None = None, topic: st
             whole = tr(" (with context)", " (з контекстом)") if context else ""
             head += tr(f"Found {found}, shown {offset + 1}-{offset + shown}{whole}\n", f"Знайдено {found}, показано {offset + 1}-{offset + shown}{whole}\n")
     more_left = offset + shown < found if found is not None else (shown < len(rows) or len(rows) == limit)
-    out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("lines", "рядків") if context else tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("lines", "рядків") if context else tr("messages", "повідомлень"), page=0 if context else limit)
     if more_left and (context or shown == len(rows)):
         out += tr(f"\n(next: {nxt})", f"\n(далі: {nxt})")
     return note + head + legend(people) + out
@@ -1682,13 +1722,13 @@ async def read_saved(chat: str | int, topic: str | int | None = None, since: str
     if forward:
         shown = fit_count(lines)
         nxt = f"after_msg_id={rows[shown - 1]['msg_id']}{account_arg()}"
-        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("messages", "повідомлень"))
+        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("messages", "повідомлень"), page=limit)
         if shown == len(rows) == limit:
             out += tr(f"\n(next: {nxt})", f"\n(далі: {nxt})")
         return note + head + legend(rows[:shown]) + out
     shown = fit_count(lines, keep_tail=True)
     older = f"before_msg_id={rows[len(rows) - shown]['msg_id']}{account_arg()}"
-    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"), page=limit)
     if shown == len(rows) == limit:
         out = tr(f"(older: {older})\n", f"(старші: {older})\n") + out
     return note + head + legend(rows[len(rows) - shown:]) + out
@@ -1743,7 +1783,7 @@ async def waiting_for_me(days: int = 7, chat: str | int | None = None, limit: in
     span = tr(f"in the last {days} days", f"за {days} дн.") + ("" if chat_id is None else tr(" in this chat", " у цьому чаті"))
     if not rows:
         return note + tr(f"Nothing is waiting for the owner's answer {span} (in the saved chats).",
-                         f"Нічого не чекає твоєї відповіді {span} (у збережених чатах).") + await some_only()
+                         f"Нічого не чекає твоєї відповіді {span} (у збережених чатах).") + await scope.some_only()
     blocks, order, rows = {}, [], tell_apart(rows)
     for r in rows:
         if r["chat_id"] not in blocks:
@@ -1759,10 +1799,11 @@ async def waiting_for_me(days: int = 7, chat: str | int | None = None, limit: in
     order = order[:clamp(limit, 100)]
     lines = [x for cid in order for x in blocks[cid]]
     part = tr(f", shown {len(order)}", f", показано {len(order)}") if len(order) < nchats else ""
+    only = await scope.some_only() if chat_id is None else ""
     head = tr(f"Waiting for the owner's answer {span}: chats {nchats}{part}. "
-              "A message in full: get_message; the talk around it: read_saved(chat, around_msg_id=...).\n",
+              f"A message in full: get_message; the talk around it: read_saved(chat, around_msg_id=...).{only}\n",
               f"Чекає твоєї відповіді {span}: чатів {nchats}{part}. "
-              "Повністю повідомлення: get_message; переписка навколо: read_saved(chat, around_msg_id=...).\n")
+              f"Повністю повідомлення: get_message; переписка навколо: read_saved(chat, around_msg_id=...).{only}\n")
     shown = [r for r in rows if r["chat_id"] in set(order)]
     return note + head + legend(shown) + fit(lines, tr(f"Narrow it: chat=... or fewer days{account_tip()}.",
                                                        f"Звузь: chat=... або менший days{account_tip()}."))
@@ -1820,7 +1861,7 @@ async def search_live(query: str = "", chat: str | int | None = None, topic: str
                               f"\n(чатів не переглянуто: {found['left']}; решту шукай з chat)") if found.get("left") else ""
     if not msgs:
         older = tr(" (nothing older)", " (старших немає)") if before_msg_id or until else ""
-        return head + tr(f"Telegram found nothing{older}.", f"Telegram нічого не знайшов{older}.") + ("" if chat else await some_only()) + left
+        return head + tr(f"Telegram found nothing{older}.", f"Telegram нічого не знайшов{older}.") + ("" if chat else await scope.some_only()) + left
     lines = [fmt(m, not chat, compact=bool(chat)) for m in msgs]
     shown = fit_count(lines)
     last = msgs[shown - 1]
@@ -1832,7 +1873,7 @@ async def search_live(query: str = "", chat: str | int | None = None, topic: str
                  f'until="{nxt_t}"{account_arg()} (повідомлення з тієї ж секунди можуть повторитись)')
         if until and parse_day(until, True).timestamp() == parse_day(nxt_t).timestamp():
             nxt = tr("a larger limit (all of these are of one second)", "більший limit (усі показані - з однієї секунди)")
-    out = fit(lines, tr(f"Older: {nxt}.", f"Старші: {nxt}."), unit=tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Older: {nxt}.", f"Старші: {nxt}."), unit=tr("messages", "повідомлень"), page=payload["limit"])
     if shown == len(msgs) == payload["limit"]:
         out += tr(f"\n(shown {shown}; older: {nxt})", f"\n(показано {shown}; старші: {nxt})")
     elif stopped and shown == len(msgs):
@@ -1951,7 +1992,7 @@ async def read_live(chat: str | int, topic: str | int | None = None, limit: int 
     lines = [fmt(m, False, compact=True) for m in msgs]
     shown = fit_count(lines, keep_tail=True)
     older = f"before_msg_id={msgs[len(msgs) - shown]['msg_id']}{account_arg()}"
-    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"))
+    out = fit(lines, tr(f"Older: {older}.", f"Старші: {older}."), keep_tail=True, unit=tr("messages", "повідомлень"), page=payload["limit"])
     if shown == len(msgs) == payload["limit"]:
         out = tr(f"(older: {older})\n", f"(старші: {older})\n") + out
     return head + legend(msgs[len(msgs) - shown:]) + out
@@ -2067,11 +2108,12 @@ async def read_unread(chat: str | int | None = None, chats: int = 10, limit: int
     if not blocks:
         where = tr(" in this chat", " у цьому чаті") if one else ""
         head = tr(f"Nothing is unread{where}.", f"Непрочитаного немає{where}.")
-        return "\n".join([head + ("" if one else await some_only()), *tail])
+        return "\n".join([head + ("" if one else await scope.some_only()), *tail])
+    only = "" if one else await scope.some_only()
     head = tr(f"Unread: chats {len(blocks) + left}, shown {len(blocks)}. Nothing was marked as read. "
-              "A message in full: get_message.\n",
+              f"A message in full: get_message.{only}\n",
               f"Непрочитане: чатів {len(blocks) + left}, показано {len(blocks)}. Нічого не позначено прочитаним. "
-              "Повністю повідомлення: get_message.\n")
+              f"Повністю повідомлення: get_message.{only}\n")
     shown = [m for c in got["chats"][:len(blocks)] for p in [c, *c.get("topics", ())] for m in p.get("messages", ())]
     out = fit([x for b in blocks for x in b], tr("Take a smaller limit.", "Візьми менший limit."))
     return "\n".join([head + legend(tell_apart(shown, every)) + out, *tail])
@@ -2175,15 +2217,15 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
     limit, per = clamp(limit, 100), clamp(rows_per_file, 100)
     head = chat_head(one[1], one[0]) if one else ""
     note = await health()
-    pending = await pool.fetchval(
+    pending = await pool.fetchval(   # the column has the name once the file is here; until then only the label does
         "SELECT count(*) FROM messages m JOIN open_chats c ON c.id = m.chat_id LEFT JOIN doc_files f "
         "ON f.chat_id = m.chat_id AND f.msg_id = m.msg_id WHERE NOT m.deleted "
-        "AND m.media_status = 'stored' AND m.media_kind = 'doc' AND f.chat_id IS NULL "
-        "AND lower(coalesce(m.media_name, '')) ~ $1 AND ($2::bigint IS NULL OR m.chat_id = $2)",
+        "AND m.media_status IN ('stored', 'pending') AND m.media_kind = 'doc' AND f.chat_id IS NULL "
+        "AND lower(coalesce(CASE m.media_status WHEN 'stored' THEN m.media_name ELSE m.media END, '')) ~ $1 AND ($2::bigint IS NULL OR m.chat_id = $2)",
         DOC_EXT_RE, one[0] if one else None)
     if pending:
-        note += tr(f"Files not parsed yet: {pending} (it goes on in the background; what is in them is not searched so far).\n",
-                   f"Ще не розібрано файлів: {pending} (розбираються у фоні; їх уміст поки не шукається).\n")
+        note += tr(f"Files not downloaded or parsed yet: {pending} (it goes on in the background; what is in them is not searched so far).\n",
+                   f"Ще не завантажено або не розібрано файлів: {pending} (це триває у фоні; їх уміст поки не шукається).\n")
     if not query.strip():
         if older_than:
             c_id, m_id = parse_cursor(older_than)
@@ -2202,7 +2244,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
             f"ORDER BY m.date DESC, m.chat_id DESC, m.msg_id DESC LIMIT {arg(limit)}", *args)
         if not rows:
             return note + head + (tr("No more files.", "Більше файлів немає.") if older_than else
-                                  tr("No files found.", "Файлів не знайдено.") + await some_only())
+                                  tr("No files found.", "Файлів не знайдено.") + await no_author(pool, sender, one and one[0]) + await scope.some_only())
         lines, owner = [], await owner_names(pool, rows)
         for r in rows:
             size = r["media_size"] or 0
@@ -2233,7 +2275,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
         shown = fit_count(lines)
         last = rows[shown - 1]
         nxt = f'older_than="{last["chat_id"]}/{last["msg_id"]}"{account_arg()}'
-        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("files", "файлів"))
+        out = fit(lines, tr(f"Next: {nxt}.", f"Далі: {nxt}."), unit=tr("files", "файлів"), page=limit)
         if shown == len(rows) == limit:
             out += tr(f"\n(shown {shown}; next: {nxt})", f"\n(показано {shown}; далі: {nxt})")
         return note + head + out
@@ -2268,7 +2310,7 @@ async def search_files(query: str = "", chat: str | int | None = None, sender: s
         return note + (tr("Nothing found in the parsed files. Try other words or \" | \" between them; "
                           "names of files and text of messages are searched by search_saved.",
                           "У розібраних файлах нічого не знайдено. Спробуй інші слова або \" | \" між ними; "
-                          "назви файлів і текст повідомлень шукає search_saved.")) + await some_only()
+                          "назви файлів і текст повідомлень шукає search_saved.")) + await no_author(pool, sender, one and one[0]) + await scope.some_only()
     nf, owner = rows[0]["nf"], await owner_names(pool, rows)
     blocks, cur, hdr_done = [], None, set()     # one block of lines per file: files are shown whole or not at all
     for r in rows:
@@ -2999,8 +3041,9 @@ async def recognition(pool: asyncpg.Pool, c: Config) -> list[str]:
         left, is_on = queue.get(kind) or {}, tr("on", "увімкнено") if on else tr("off", "вимкнено")
         if cfg.lite:   # the settings, where the model is, do not tell of it here
             if not on:
-                out.append(tr(f"Recognition, {name}: {is_on}; the owner turns it on in a terminal: {RUN} voice",
-                              f"Розпізнавання, {name}: {is_on}; вмикає власник у терміналі: {RUN} voice"))
+                by = ", ".join(dict.fromkeys(m.split("/")[0] for m in settings.STT if not m.startswith("telegram/")))
+                out.append(tr(f"Recognition, {name}: {is_on}; the owner turns it on in a terminal: {RUN} voice telegram (or {by})",
+                              f"Розпізнавання, {name}: {is_on}; вмикає власник у терміналі: {RUN} voice telegram (або {by})"))
                 continue
             is_on += f", {settings.STT[c.stt_model][0]}"
             if c.stt_model.startswith("telegram/"):
@@ -3183,16 +3226,22 @@ async def answered(pool, request_id: int) -> str:
 
 
 async def stands(pool, request_id: int) -> str:
+    """r9, not #9: that is a change, and undo_change would take back another thing."""
     status, how = await confirm.outcome(pool, request_id)
     if status == "waiting":
-        return tr(f"Not done yet: it needs the owner's confirmation, request #{request_id}. {ANSWER_AT}. How it ended: changes",
-                  f"Ще не зроблено: потрібне підтвердження власника, запит #{request_id}. {ANSWER_AT}. Чим закінчилось: changes")
+        return tr(f"Not done yet: it needs the owner's confirmation, request r{request_id}. {ANSWER_AT}. How it ended: changes",
+                  f"Ще не зроблено: потрібне підтвердження власника, запит r{request_id}. {ANSWER_AT}. Чим закінчилось: changes")
     if status == "approved":
-        return tr(f"The owner has confirmed request #{request_id}, it is being done. How it ended: changes",
-                  f"Власник підтвердив запит #{request_id}, він виконується. Чим закінчилось: changes")
+        return tr(f"The owner has confirmed request r{request_id}, it is being done. How it ended: changes",
+                  f"Власник підтвердив запит r{request_id}, він виконується. Чим закінчилось: changes")
     if status == "done":
-        return tr(f"Done, the owner has confirmed it (request #{request_id}): {how}", f"Зроблено, власник підтвердив (запит #{request_id}): {how}")
-    return tr(f"Not done, request #{request_id}: {how}", f"Не зроблено, запит #{request_id}: {how}")
+        r = await pool.fetchrow("SELECT kind, payload FROM requests WHERE id = $1", request_id)
+        back = ""
+        if r and r["kind"] in ("send", "forward"):
+            tool, by = ("change_scheduled", "cancel") if json.loads(r["payload"]).get("at") else ("change_message", "delete")
+            back = tr(f". To take it back: {tool} with {by}, not undo_change", f". Забрати назад: {tool} з {by}, не undo_change")
+        return tr(f"Done, the owner has confirmed it (request r{request_id}): {how}{back}", f"Зроблено, власник підтвердив (запит r{request_id}): {how}{back}")
+    return tr(f"Not done, request r{request_id}: {how}", f"Не зроблено, запит r{request_id}: {how}")
 
 
 @tool(READ, "user", title=("What agents changed", "Що змінили агенти"),
@@ -3201,16 +3250,19 @@ async def stands(pool, request_id: int) -> str:
 async def changes(limit: int = 20) -> str:
     """What agents have changed: rules of chats, the directory, groups of people, decisions, settings, and in Telegram; newest
     first, with the numbers for undo_change. Before them, the requests that wait for the owner or were answered in the last week."""
+    limit = clamp(limit, 200)
     asked = await (await user_db()).fetch(
-        f"SELECT id, at, kind, payload, status, result, NOT ({confirm.OPEN}) AS late FROM requests WHERE at > now() - interval '7 days' "
-        f"AND {REQUESTS_SEEN} ORDER BY id DESC LIMIT 20")
-    out = [mask(tr(f"request #{r['id']}", f"запит #{r['id']}") + f" {local(r['at'])} | {short(one_line(confirm.text(r)), 300)} | "
+        f"SELECT id, at, kind, payload, status, result, NOT ({confirm.OPEN}) AS late, status IN ('waiting', 'approved') AS open FROM requests "
+        f"WHERE at > now() - interval '7 days' AND {REQUESTS_SEEN} ORDER BY open DESC, id DESC LIMIT 20")
+    # those not answered yet whatever the limit is
+    asked = sorted([r for r in asked if r["open"]] + [r for r in asked if not r["open"]][:limit], key=lambda r: -r["id"])
+    out = [mask(tr(f"request r{r['id']}", f"запит r{r['id']}") + f" {local(r['at'])} | {short(one_line(confirm.text(r)), 300)} | "
                 + one_line(confirm.shown(r["status"], r["late"], r["result"]))) for r in asked]
     rows = await (await user_db()).fetch(
         "SELECT id, at, text, kind, undone_at FROM audit a WHERE made_by = 'agent' AND (kind IS NOT NULL OR chat_id IS NOT NULL AND ref IS NULL AND text LIKE 'Telegram, %') "
-        f"AND {journal.SEEN} ORDER BY id DESC LIMIT $1", clamp(limit, 200))
+        f"AND {journal.SEEN} ORDER BY id DESC LIMIT $1", limit)
     if not rows and not out:
-        return tr("Nothing has been changed yet.", "Ще нічого не змінювали.")
+        return tr("Nothing has been changed yet.", "Ще нічого не змінювали.") + await scope.some_only()
     undone, final = tr(" [undone]", " [скасовано]"), tr(" [record only]", " [лише запис]")
     return fit(out + [mask(f"#{r['id']} {local(r['at'])} | {short(one_line(r['text']), 300)}") + (undone if r["undone_at"] else "" if r["kind"] else final) for r in rows],
                tr("A smaller limit shows the newest ones.", "Менший limit покаже найновіші."))
@@ -3219,10 +3271,15 @@ async def changes(limit: int = 20) -> str:
 @tool(UNDOES, "user", title=("Undo a change", "Скасувати зміну"),
       uk="""Скасувати одну зміну зі списку changes: повертається те, що було до неї. Додане рішення стає скасованим, а надіслане в
     Telegram повідомлення видаляється для всіх. Лише коли власник попросив про це в розмові.""")
-async def undo_change(change_id: int) -> str:
+async def undo_change(change_id: int | str) -> str:
     """Undo one change of the list that changes gives: what was there before comes back. A decision that was added becomes
     cancelled, a message that was sent in Telegram is deleted for everybody. Only when the owner has asked for it in the conversation."""
-    pool = await user_db()
+    if not (n := re.fullmatch(r"\s*#?(\d{1,18})\s*", str(change_id))):
+        raise ValueError(tr("change_id: the number after # in changes is needed. r... is a request: what the owner has confirmed is taken back with "
+                            "change_message (delete) or change_scheduled (cancel), a setting with change_settings",
+                            "change_id: потрібен номер після # у changes. r... - це запит: підтверджене власником забирають назад через "
+                            "change_message (delete) або change_scheduled (cancel), налаштування - через change_settings"))
+    change_id, pool = int(n[1]), await user_db()
     # a decision tells whose chat it is from, and is itself the user's
     whose = await pool.fetchval("SELECT account_id FROM audit WHERE id = $1 AND kind IS NOT NULL AND kind <> 'decision'", change_id)
     if whose is not None:   # its tables are the account's
@@ -3318,6 +3375,9 @@ async def attached(file: File) -> dict:
         held = await outgoing.known(pool, file.upload)
     else:
         if file.text:
+            if outgoing.said(name) not in (None, "text"):   # it would come as a broken one
+                raise ValueError(tr("file: text makes a file of text, and by its name this is another one: call it .csv, .txt or .md, or give the bytes of a real one",
+                                    "file: text робить текстовий файл, а за назвою цей інший: назви його .csv, .txt чи .md або дай байти справжнього"))
             data = file.text.encode()
         elif file.base64:
             try:
@@ -3403,18 +3463,21 @@ async def send_message(chat: str | int, text: str = "", reply_to: int | None = N
     before a mark keeps it a mark.
     at: to be sent not now but then, YYYY-MM-DD HH:MM, {tz} time, up to a year ahead; it can be changed with change_scheduled. {files}"""
     chat_id, title = await to_change(chat, "send")
-    payload, there = written(text, markdown, file is not None), await live_topic(chat_id, topic) if topic else None
+    payload, there, odd = written(text, markdown, file is not None), await live_topic(chat_id, topic) if topic else None, ""
     if at.strip():
         payload["at"] = permits.when(at)
     if file:
         payload |= await attached(file)
+        odd = outgoing.unlike(payload)
     if await at_once(chat_id):
-        return await act("send", where(title), chat=chat_id, **payload, reply_to=reply_to, topic=there[0] if there else None)
-    if there:
-        payload["topic"], payload["topic_title"] = there
-    if reply_to:
-        payload |= {"reply_to": reply_to, **await which_one("send", chat_id, reply_to)}
-    return await request("send", chat_id, title, **payload)
+        r = await act("send", where(title), chat=chat_id, **payload, reply_to=reply_to, topic=there[0] if there else None)
+    else:
+        if there:
+            payload["topic"], payload["topic_title"] = there
+        if reply_to:
+            payload |= {"reply_to": reply_to, **await which_one("send", chat_id, reply_to)}
+        r = await request("send", chat_id, title, **payload)
+    return "\n".join(x for x in (r, odd) if x)
 
 
 CHANGE = Literal["edit", "delete", "react"]
@@ -3612,7 +3675,7 @@ async def sql(query: str) -> str:
         e.add_note(await _columns(q))
         raise
     if not rows:
-        return tr("0 rows", "0 рядків") + (f".{note}" if (note := await some_only()) else "")
+        return tr("0 rows", "0 рядків") + (f".{note}" if (note := await scope.some_only()) else "")
     cols = [c[0] for c in rows[0]]   # by position: two columns may share a name (cells[1], cells[2])
     out = await asyncio.to_thread(_sql_lines, ["\t".join(cols)], rows)
     if fit_count(out) < len(out):

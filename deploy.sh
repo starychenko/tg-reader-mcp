@@ -16,7 +16,7 @@
 # db is recreated only when its compose settings changed (a short restart of the database).
 set -euo pipefail
 cd "$(dirname "$0")"
-FILES="reader mcp tests schema panel Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore deploy.sh LICENSE NOTICE"
+FILES="reader mcp tests schema panel Dockerfile docker-compose.yml requirements.lock requirements.txt .dockerignore deploy.sh LICENSE NOTICE pyproject.toml"
 COPYFILE_DISABLE=1 tar czf /tmp/tgr-deploy.tgz --exclude __pycache__ --exclude panel/node_modules --exclude panel/dist $FILES
 HOST="${DEPLOY_HOST:?set DEPLOY_HOST=<ssh alias>}"; DIR="${DEPLOY_DIR:-/opt/stacks/tg-reader}"
 scp -q /tmp/tgr-deploy.tgz "$HOST":/tmp/tgr-deploy.tgz || {

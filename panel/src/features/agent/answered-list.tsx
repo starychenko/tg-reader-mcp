@@ -29,7 +29,7 @@ export function AnsweredList({ requests }: { requests: AgentRequest[] }) {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <StateBadge request={r} />
               <span className="text-sm font-medium">{kindOf(r.kind).name}</span>
-              <span className="text-xs text-muted-foreground tabular-nums">#{r.id}, {whenOf(r)}</span>
+              <span className="text-xs text-muted-foreground tabular-nums">r{r.id}, {whenOf(r)}</span>
               <AccountBadge title={r.account} />
             </div>
             <LongText text={r.text} className="text-muted-foreground" />

@@ -208,7 +208,7 @@ async def schemas() -> None:
     await pool.execute("DROP VIEW core.account_titles CASCADE; ALTER TABLE core.accounts DROP COLUMN label; "
                        "DROP INDEX core.accounts_tg_id; DROP VIEW IF EXISTS u_1.v_decisions, acc_1.v_decisions, acc_2.v_decisions; DROP TABLE core.logins; "
                        "ALTER TABLE u_1.decisions DROP COLUMN account_id; "
-                       "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector; "
+                       "ALTER TABLE u_1.audit DROP COLUMN made_by, DROP COLUMN by_collector CASCADE; "
                        "INSERT INTO u_1.audit (text) VALUES ('адмінка, чат: зберігати'), ('чат: зберігати'); "
                        "GRANT SELECT ON acc_1.v_messages, acc_1.v_tool_calls, acc_2.v_messages TO agent_ro")
     await (await common.connect_db()).close()
@@ -515,14 +515,14 @@ async def questions_asked() -> None:
         assert await questions.tell(pools)
         assert await questions.tell(pools)
         [(method, body)] = out
-        assert method == "sendMessage" and body["chat_id"] == 4242 and "reply_markup" not in body and f"#{first}" in body["text"], body
+        assert method == "sendMessage" and body["chat_id"] == 4242 and "reply_markup" not in body and f"</b>, r{first}\n" in body["text"], body   # as the agent calls it
         assert "Олена &lt;b&gt;" in body["text"] and "https://panel.example/#agent" in body["text"], body
         # he says yes to the address as well: it is there to read, and cannot be pressed
         assert "зло" in body["text"] and "/шлях?q=1" in body["text"] and "https://зло" not in body["text"], body
         assert (await row(first))["told"]
         other = await new("Привіт, https://добре.example/шлях?q=1")
         await questions.tell(pools)
-        assert out[1][1]["text"].replace(f"#{other}", "") != body["text"].replace(f"#{first}", ""), "two requests that differ in the address alone look different"
+        assert out[1][1]["text"].replace(f"r{other}", "") != body["text"].replace(f"r{first}", ""), "two requests that differ in the address alone look different"
         # the bot is away: told a little later
         out.clear()
         late = await new("друге")

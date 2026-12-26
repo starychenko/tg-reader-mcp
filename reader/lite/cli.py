@@ -51,10 +51,11 @@ def command() -> list[str]:
     return [str(Path(here).absolute()) if os.path.exists(here) else here]
 
 
-def snippets(cmd: str, *args: str) -> str:
+def snippets(cmd: str, *args: str, name: str = "") -> str:
     from ..lang import tr
     from . import clients
-    name, server = clients.entry(cmd, *args)
+    usually, server = clients.entry(cmd, *args)
+    name = name or usually
     line, toml = clients.claude_line(name, server), clients.toml(name, server | clients.WAITS)
     usual, copilot = (json.dumps({"mcpServers": {name: x}}, indent=2, ensure_ascii=False) for x in (server, {"type": "stdio", **server, "tools": ["*"]}))
     return tr(f"""Claude Code:
@@ -180,7 +181,7 @@ async def _connect() -> None:
     from . import clients
     from .login import yes
     name, server = clients.entry(*command())
-    there, by_hand, done = clients.found(), False, False
+    there, by_hand, done, other = clients.found(), False, False, ""
     for c in there:
         print()
         try:
@@ -204,10 +205,13 @@ async def _connect() -> None:
         except (clients.Unfit, OSError, subprocess.SubprocessError) as e:
             _not_changed(c, e)
             by_hand = True
+            if isinstance(e, clients.Taken):   # pasted under the same name, ours would take the place of that server
+                other = f"{name}-reader"
     if not there:
         print(tr("No AI client that can be connected by itself is found here.", "Тут не знайдено AI-клієнтів, які можна підключити автоматично."))
     if by_hand or not there:
-        print(tr(f"To connect one by hand:\n\n{snippets(*command())}", f"Підключити вручну:\n\n{snippets(*command())}"))
+        lines, why = snippets(*command(), name=other), tr(f" (as {other}, because {name} is another server)", f" (під назвою {other}, бо {name} - інший сервер)") if other else ""
+        print(tr(f"To connect one by hand{why}:\n\n{lines}", f"Підключити вручну{why}:\n\n{lines}"))
     if done:
         print(tr("\nRestart the clients that are open; in Claude Code begin a new session. Then ask, for example: what in Telegram is waiting for my answer?",
                  "\nПерезапусти відкриті клієнти; у Claude Code почни нову сесію. Потім спитай, наприклад: що в Telegram чекає моєї відповіді?"))
@@ -494,7 +498,9 @@ async def cmd_allow(args) -> None:
         async with pool.acquire() as con, con.transaction():
             if await permits.allow(con, chat_id, title, True):
                 await journal.told(con, tr(f'chat "{title}": agents write there at once', f'чат "{title}": агенти пишуть туди одразу'), owner=True)
-        print(tr(f'Agents write in "{shown}" at once.', f'Агенти пишуть у "{shown}" одразу.'))
+        print(tr(f'Agents write in "{shown}" at once.', f'Агенти пишуть у "{shown}" одразу.') if await permits.level(pool) == "send" else
+              tr(f'"{shown}" is allowed, but agents do not write to others at all so far. To let them: {home.RUN} writes send',
+                 f'"{shown}" дозволено, але агенти поки взагалі не пишуть іншим. Дозволити: {home.RUN} writes send'))
     await _with_db(allow)
 
 
@@ -505,6 +511,8 @@ async def _seen(pool) -> str:
     if (await sight.now(pool)).chosen is None:
         return tr("Agents see all the chats but the closed ones.", "Агенти бачать усі чати, крім закритих.")
     if not await pool.fetchval("SELECT count(*) FROM dialogs"):   # right after the sign-in how many they are is not known
+        if there := ", ".join(line(r["name"]) for r in await pool.fetch("SELECT name FROM chosen_folders ORDER BY lower(name)")):
+            return tr(f"Agents see only the chats of: {there}.", f"Агенти бачать лише чати папок: {there}.")
         return tr("Agents see only what you have chosen.", "Агенти бачать лише вибране тобою.")
     n = (await sight.opens(pool, 1))["n"]
     return tr(f"Agents see only what you have chosen, chats: {n}.", f"Агенти бачать лише вибране тобою, чатів: {n}.")
@@ -709,7 +717,7 @@ async def cmd_approve(_args) -> None:
         if not rows:
             print(tr("Nothing waits for your answer.", "Нічого не чекає твоєї відповіді."))
         for r in rows:
-            print(f"\n#{r['id']}\n{plain(confirm.text(r))}\n")
+            print(f"\nr{r['id']}\n{plain(confirm.text(r))}\n")
             if (yes := await login.yes(tr("Do it? y - yes, n - no, Enter - later: ", "Робити? y - так, n - ні, Enter - потім: "))) is None:
                 continue
             async with pool.acquire() as con, con.transaction():
@@ -853,7 +861,12 @@ async def cmd_status(_args) -> None:
 
 
 async def cmd_stdio(_args) -> None:
+    from ..lang import tr
+    from .login import person
     from .run import main as run
+    if person():   # it would wait for the words of a client, and nothing would be seen
+        print(tr(f"An AI client starts this by itself, and it waits for one now. To set it up: {home.RUN} setup. All the commands: {home.RUN} --help",
+                 f"Це AI-клієнт запускає сам, і зараз воно чекає на нього. Налаштувати: {home.RUN} setup. Усі команди: {home.RUN} --help"), file=sys.stderr)
     await run()
 
 
@@ -948,7 +961,10 @@ def _leave() -> None:
 def main() -> None:
     args = parser().parse_args()
     _terminal() if args.cmd else None   # over stdio the library has the streams
-    home.make()
+    try:
+        home.make()
+    except OSError as e:   # in English alone: the language is one of the settings, and they are in that folder
+        raise SystemExit(f"The folder {home.HOME} cannot be made or used ({e.strerror or type(e).__name__}). Check TG_READER_HOME.") from None
     if getattr(args, "lang", None):
         home.remember(AGENT_LANG=args.lang)
         os.environ["AGENT_LANG"] = args.lang

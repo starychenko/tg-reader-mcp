@@ -23,6 +23,10 @@ class Unfit(Exception):
     """This file is not for us to change. The text is for the person."""
 
 
+class Taken(Unfit):
+    """Another server has our name in it."""
+
+
 @dataclass
 class Client:
     title: str
@@ -157,7 +161,7 @@ def edited(text: str, kind: str, name: str, server: dict | None) -> str:
             return bom + text
         want[_KEY[kind]][name] |= {"command": server["command"], "args": server["args"]}
     elif name in there:
-        raise Unfit(tr(f'another server is called "{name}" here, it is left as it is', f'"{name}" тут уже зветься інший сервер, його залишено'))
+        raise Taken(tr(f'another server is called "{name}" here, it is left as it is', f'"{name}" тут уже зветься інший сервер, його залишено'))
     else:
         want.setdefault(_KEY[kind], {})[name] = server
     if want == data:   # nothing of ours to take out

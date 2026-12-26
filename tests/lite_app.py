@@ -166,7 +166,9 @@ async def from_start_to_end() -> None:
     async with programs() as start:
         p = start()
         t = time.monotonic()
-        assert (await p.hello())["serverInfo"]["title"] == "Unofficial Telegram MCP" and time.monotonic() - t < 15
+        info = (await p.hello())["serverInfo"]
+        assert info["title"] == "Unofficial Telegram MCP" and time.monotonic() - t < 15
+        assert info["version"] == tomllib.loads((HERE.parent.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"], info
         tools = (await p.ask("tools/list"))["tools"]
         assert len(tools) == 29, [x["name"] for x in tools]
         assert next(x for x in tools if x["name"] == "search_saved")["annotations"]["title"] == "Search the archive", tools
@@ -517,7 +519,7 @@ async def for_later() -> None:
         await permits.set_level(pool, "send")
         p.owner += [{"action": "accept", "content": {"allow": True}}] * 2
         r = await p.tool("send_message", chat=str(TEAM), text="the price is 5", at=day)
-        assert "done: scheduled [s5]" in r and "(Etc/UTC)" in p.asked[0]["message"] and "the price is 5" not in await p.tool("read_live", chat=str(TEAM)), (r, p.asked)
+        assert "done: scheduled [s5]" in r and f"on {day} ({cfg.tz})" in p.asked[0]["message"] and "the price is 5" not in await p.tool("read_live", chat=str(TEAM)), (r, p.asked)
         r = await p.tool("scheduled_messages", chat=str(TEAM))
         assert r.startswith('"Команда": scheduled\n[s5] ') and r.endswith("| Me: the price is 5"), r
         # he has confirmed it, so he is asked of a change too, whatever he allows there since
@@ -526,7 +528,7 @@ async def for_later() -> None:
         r = await p.tool("send_message", chat=str(TEAM), text="and the second", at=day)
         assert "[s6]" in r and "undo_change" in r and "ERROR" in await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="6", action="cancel"), r
         r = await p.tool("change_scheduled", chat=str(TEAM), scheduled_id="s6", action="edit", at=day.replace("12:00", "13:00"))
-        assert "13:00 (Etc/UTC)" in r and len(p.asked) == 2, r
+        assert f"13:00 ({cfg.tz})" in r and len(p.asked) == 2, r
         r = await p.tool("scheduled_messages", chat=str(TEAM))
         assert re.search(r"12:00 .*the price is 6\n.*13:00 .*and the second$", r), r
         third = await p.tool("send_message", chat=str(TEAM), text="and the third", at=day)
@@ -734,6 +736,12 @@ async def answers_in_a_terminal() -> None:
             assert not await permits.direct(pool, -5) and "any more" in said[-1]
             await allow("Family", no=True)
             assert "was not allowed" in said[-1]
+            await permits.set_level(pool, "self")   # it does nothing alone, and the agent would be refused
+            words.append("y")
+            await allow("Family")
+            assert "at once" not in said[-1] and "writes send" in said[-1] and await permits.direct(pool, -5)
+            await permits.set_level(pool, "send")
+            await permits.allow(pool, -5, "Family", False)
             # the owner has left the chat since, or it has another number: what was allowed is taken back all the same
             await permits.allow(pool, -77, "Old one", True)
             await allow("Old one", no=True)
@@ -759,7 +767,7 @@ async def answers_in_a_terminal() -> None:
             await approve()
             assert [r["status"] for r in await pool.fetch("SELECT status FROM requests ORDER BY id")] == ["approved", "waiting", "declined"], said
             assert any("serve" in s for s in said), "nobody is connected to Telegram to do it"
-            assert any("hello" in s for s in said) and await pool.fetchval("SELECT decided_by FROM requests WHERE id = $1", first) == "terminal"
+            assert any(f"\nr{first}\n" in s and "hello" in s for s in said) and await pool.fetchval("SELECT decided_by FROM requests WHERE id = $1", first) == "terminal"
             # with a copy of the program at work he is told how it ended
             fourth, lock = await new("again"), owner.take(home.LOCK)
             words += ["", "y"]
@@ -780,8 +788,8 @@ async def answers_in_a_terminal() -> None:
             await pool.execute("DELETE FROM requests")
             await approve()
             assert "Nothing" in said[-1], (second, third)
-    # each of them is told in the journal as his own: writes, allow twice, allow --no; close, open, close
-    assert await pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'") == 9
+    # each of them is told in the journal as his own: writes, allow, allow --no; close, open, close
+    assert await pool.fetchval("SELECT count(*) FROM audit WHERE made_by = 'owner'") == 10
     await pool.close()
 
 
@@ -1174,6 +1182,19 @@ async def signing_in() -> None:
             await login.login(phone)
     answers: list[str] = []
     app = ["12345", "0123456789abcdef0123456789abcdef"]
+    # stopped at the code, by the phone or the QR code: what Telegram has taken is not asked for again, what it has refused is
+    for phone, error, kept in ((True, errors.ApiIdInvalidError(None), False), (True, None, True), (False, None, True)):
+        client = Client()
+        client.code_errors = [errors.PhoneCodeInvalidError(None)] * 5
+        client.qr_login = AsyncMock(return_value=SimpleNamespace(_resp=None))   # "The sign-in failed" right after the code is there
+        if error:
+            client.send_code_request = AsyncMock(side_effect=error)
+        try:
+            await run(client, *app, *(["+380501234567"] + ["0"] * 5 * (not error)) * phone, phone=phone)
+            raise AssertionError("signed in")
+        except (login.Stop, errors.ApiIdInvalidError):
+            assert ("TG_API_ID" in home.settings()) is kept and not home.session_made(), (phone, error)
+            home.SETTINGS.unlink(missing_ok=True)
     client = Client()
     client.code_errors = [errors.PhoneCodeInvalidError(None), errors.SessionPasswordNeededError(None), errors.PasswordHashInvalidError(None)]
     await run(client, *app, "+380 50 123-45-67", "11111", "22222", "wrong", "right", "1")
@@ -1204,6 +1225,15 @@ async def signing_in() -> None:
     assert home.read(home.SESSION) == "the new session" and any("\u2580" in x for x in said)
     assert any("Nothing is saved" in x and "tg-reader-mcp folders" in x for x in said), said   # Enter: no folder
     assert any("Devices" in x and "\"Reader\"" in x for x in said), said   # the last one goes on in Telegram
+    # a folder has the same number in both questions, which come one after another, whatever its place in Telegram is
+    client = Client()
+    client.scanned.set()
+    with patch.object(login, "titles", lambda _client: asyncio.sleep(0, ["Work", "Family", "Odd"])):
+        await run(client, "1", phone=False)
+    assert json.loads(await pool.fetchval("SELECT value FROM settings WHERE key = 'folders'")) == ["Family"] and "  1. Family" in said, said
+    answers[:] = ["1"]
+    with patch.object(login, "typed", typed), patch("builtins.print", lambda *a, **_: None):
+        assert await login.ask_sight(pool) == ["Family"]
     # another person: the archive is of the first one, the session just made is ended
     client = Client()
     client.tg_id = 999
@@ -1246,6 +1276,17 @@ async def mistakes() -> None:
             for r in await asyncio.gather(told("status"), told()):
                 assert word in r and str(home.SETTINGS) in r and "a month" not in r, r
     home.write(home.SETTINGS, "")
+    with patch.dict(os.environ, {"TG_READER_HOME": str(home.SETTINGS)}):   # a file, for one
+        r = await told("status")
+        assert "TG_READER_HOME" in r and str(home.SETTINGS) in r, r
+    # the bare name, typed: it waits for a client, and says so
+    said = []
+    with patch("reader.lite.run.main", AsyncMock()) as ran, patch("builtins.print", lambda *a, file=None: said.append((file, *a))):
+        for typed in (False, True):
+            with patch.object(login, "person", lambda typed=typed: typed):
+                await cli.cmd_stdio(None)
+            assert bool(said) is typed and ran.await_count == 1 + typed, said   # a client hears nothing but the protocol
+    assert said[0][0] is sys.stderr and "tg-reader-mcp setup" in said[0][1] and "--help" in said[0][1], said
     with patch.dict(os.environ, {"MCP_ORIGIN": "http://localhost:3000"}):   # of another program: the word means nothing here
         async with programs() as start:
             p = start("status")
@@ -2351,6 +2392,11 @@ async def setup_command() -> None:
         (pc / ".cursor/mcp.json").write_text("{ // mine\n}")
         r = await run()
         assert "comment" in r and "claude mcp add" in r and str(pc / ".cursor/mcp.json") in r and (pc / ".cursor/mcp.json").read_text() == "{ // mine\n}", r
+        # our name is of another server there: pasted by hand under it, the lines would take its place
+        (pc / ".cursor/mcp.json").write_text(json.dumps({"mcpServers": {name: {"command": "other"}}}))
+        r = await run()
+        assert f'another server is called "{name}"' in r and f'"{name}-reader": ' in r and f"[mcp_servers.{name}-reader]" in r and f'"{name}": ' not in r, r
+        (pc / ".cursor/mcp.json").write_text("{ // mine\n}")
         # and out again: what stays is named
         r = await run("n", remove=True)
         assert "comment" in r and name in (pc / ".codex/config.toml").read_text() and "Devices" in r and "uv tool uninstall" in r and str(home.HOME) in r, r
@@ -2372,6 +2418,7 @@ async def setup_command() -> None:
                 assert "Nothing is changed" in await stopped("2", "n") and not await pool.fetchval("SELECT 1 FROM chosen_only UNION ALL SELECT 1 FROM chosen_folders"), said
             r = await run("2", *["y"] * known)
             assert ("Team" in r) == known == ("chats: 1" in r) and "Agents see only" in r and "No AI client" in r, r
+            assert known or "Agents see only the chats of: Work." in r, r   # which ones were opened, he has to see at once
             assert [x["name"] for x in await pool.fetch("SELECT name FROM chosen_folders")] == ["Work"] and await pool.fetchval("SELECT 1 FROM chosen_only")
             assert "Agents see only" in await run() and not asked
     # signed out by Telegram: again
