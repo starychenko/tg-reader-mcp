@@ -570,6 +570,30 @@ async def files_from_the_folder() -> None:
         assert "price.csv" in (r := await p.tool("read_live", chat=str(TEAM))) and "the prices" in r, r
         assert "declined" in await p.tool("send_message", chat=str(TEAM), file={"name": "note.txt", "text": "made by the agent"}) and "From: " not in p.asked[1]["message"]
         assert not await pool.fetchval("SELECT count(*) FROM outgoing") and "made by the agent" not in await p.tool("read_live", chat=str(TEAM))
+    # he looks at the file where it lies: when he says yes it is the one that goes, or none is there
+    csv, title = box / "price.csv", await pool.fetchval("SELECT title FROM dialogs WHERE id = $1", TEAM)
+    was = csv.read_bytes()
+    for now, want in ((b"name;price\nA;2\n", ("failed", confirm.CHANGED)), (was, ("approved", "")), (None, ("approved", ""))):
+        csv.write_bytes(was)
+        data, path = home.outgoing(csv.name, outgoing.MOST)
+        async with pool.acquire() as con, con.transaction():
+            n = await confirm.ask(con, "send", {"chat_id": TEAM, "title": title, "account": "", "text": str(now), **outgoing.about(csv.name, await outgoing.keep(con, data), False), "path": path},
+                                  account_id=1, chat_id=TEAM)
+            csv.write_bytes(now) if now else csv.unlink()
+            await confirm.decide(con, n, True, "terminal")
+        assert tuple(await pool.fetchrow("SELECT status, result FROM requests WHERE id = $1", n)) == want, now
+    # a link that takes the place of a file after the look at it
+    if links:
+        def swapped(path, *mode):
+            path.unlink()
+            path.symlink_to(secret)
+            return open(path, *mode)
+        csv.write_bytes(was)
+        with patch.object(home, "open", swapped, create=True):
+            try:
+                raise AssertionError(home.outgoing(csv.name, outgoing.MOST))
+            except ValueError as e:
+                assert "no such file" in str(e), e
     await pool.close()
 
 
