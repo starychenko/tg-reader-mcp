@@ -5,6 +5,20 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+### Changed
+- `waiting_for_me`: your reaction is an answer. In a private chat it answers that message and the older ones, in a group only the message it is on.
+- `list_chats` and `who` find a name in all its spellings at once: `Олександр` and `Oleksandr`, `Сергій` and `Sergey`, `Ihor` and `Igor`, with the words in any order.
+  Before, an answer with half of the people looked like the whole one. Other forms of a name (`Александр`, `Саша`, `Alex`) are left to the agent, and the tools
+  tell it to try them.
+- `list_chats` finds a private chat by the name the person has in your directory as well, not only by the one in Telegram.
+- Notices of the bot: a change and its undoing are one line, "done and undone". The undoing of a change you have already been told of is short: its number and
+  what it was. The journal keeps all of it.
+
+### Fixed
+- `who` did not find a person by the name they have in Telegram if your directory calls them otherwise, and the agent could take a namesake for them. Now both
+  names are found, and the one in Telegram is shown when it is another.
+- An address in the bot's notice of a change took the bracket after it along: `[links: [link] Text` instead of `[link] Text`.
+
 ## [1.2.1] - 2026-12-26
 
 The program itself is the same as in 1.2.0. What is new is where you get it from.

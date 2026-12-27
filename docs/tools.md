@@ -99,9 +99,11 @@ attachment, the sheets of a parsed file, the link `https://t.me/c/...`. From the
 ### `waiting_for_me`
 What has been waiting for the owner's answer over the last `days` days (7, up to 90). In private chats: only the other person has written since
 the owner's last message. In groups: somebody mentioned the owner or replied to them, and the owner has written nothing in that chat since (in a
-forum, in that topic) from any of their accounts. It is a heuristic: a message the owner read and chose not to answer is here too. Up to 3
-messages a chat, `limit` chats (30, up to 100); `chat`: only one chat. What the owner has not read yet, in any chat, is in
-[`read_unread`](#read_unread).
+forum, in that topic) from any of their accounts. A reaction of the owner is an answer too: in a private chat to that message and the older ones,
+in a group only to the message it is on, and to the photos or files sent together with it; one from another account of theirs is seen while
+Telegram names who has reacted. Reactions are as they were when the message was last read. It is a heuristic: a message the owner read and chose
+not to answer is here too. Up to 3 messages a chat, `limit` chats (30, up to 100); `chat`: only one chat. What the owner has not read yet, in any
+chat, is in [`read_unread`](#read_unread).
 
 ## Live (right from Telegram)
 
@@ -239,7 +241,11 @@ GROUP BY 1;
 
 - **`who`** (`query`, `group`) is the directory: name, @username, role, groups, whether the person is in the owner's team, whether their messages
   raise urgent alerts. It looks for a part of the name, `@username`, role or group, for an id, or for a name with `(id ...)` as a list shows it.
-  `group`: only the people in this group. The first line has all the groups and how many people are in each.
+  A person is found by the name they have in Telegram too, and if it is another one, it stands next to theirs:
+  `Северин id 5 (in Telegram: "Severyn")`. A name that may be known only from a chat the agent does not see is neither looked for nor shown. The
+  spellings of a name are found together: by any of `Олександр` and `Oleksandr`, `Сергій` and `Sergey`, `Ihor` and `Igor`, with the words in any
+  order. Other forms of it (`Александр`, `Саша`, `Alex`) are not: the agent tries them itself. `group`: only the people in this group. The first
+  line has all the groups and how many people are in each.
 - **`set_person`** (change; `person`, `name`, `role`, `groups`, `team`, `alert`, `note`) adds or changes a person, by `@username` or id; `team` and
   `alert` only at the owner's own direct request. A name and a role have up to 80 characters, a note up to 300. If the archive has the same
   `@username` for several people, the tool changes nothing, lists them and asks for an id. If the directory already has an entry made with that
@@ -260,7 +266,8 @@ GROUP BY 1;
 ## Which chats are saved
 
 - **`list_chats`** (`query`, `only_saved`, `limit`: 50, up to 300) gives all chats of the account: id, kind, folders, whether it is saved, its rule,
-  how many messages are unread.
+  how many messages are unread. `query`: a part of the title or a `@username`; a private chat is also found by the name the person has in the directory,
+  and then that name is shown. Different spellings of a name are found together, as in `who`; the chats that have it written just so come first.
 - **`chat_rules`** gives the folders, the rules set by hand and the state of the collector. A long list is cut, with the full counts at the end;
   the rest is in `sql` over `v_dialogs` (the column `rule`).
 - **`save_chat` / `exclude_chat` / `reset_chat`** (change; `chat`, the first two also `note`): save a chat; do not save it even if it is in a

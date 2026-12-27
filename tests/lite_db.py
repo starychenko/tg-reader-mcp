@@ -279,6 +279,20 @@ async def text() -> None:
     await db.close()
 
 
+async def held_in_json() -> None:
+    """jsonb @> ANY(jsonb[]): one of the patterns is a part of the value."""
+    db = await pool("json")
+    await db.execute("CREATE TABLE told (id INTEGER PRIMARY KEY, reactions TEXT)")
+    mine, by, both = '[{"mine": true}]', '[{"by": [{"id": 222}]}]', "SELECT id FROM told t WHERE t.reactions @> ANY($1::jsonb[]) ORDER BY id"
+    await db.executemany("INSERT INTO told (id, reactions) VALUES ($1, $2)", [
+        (1, '[{"emoji": "a", "count": 1}, {"emoji": "b", "count": 2, "mine": true}]'), (2, '[{"emoji": "a", "by": [{"id": 5, "name": "\\"mine\\": true"}, {"id": 222}]}]'),
+        (3, '[{"emoji": "a", "by": [{"id": 2220, "name": "222"}]}]'), (4, None), (5, "[]")])
+    for patterns, want in (([mine], [1]), ([by], [2]), ([mine, by], [1, 2]), ([], []), (["[]"], [1, 2, 3, 5])):
+        assert [r["id"] for r in await db.fetch(both, patterns)] == want, patterns
+    assert [r["id"] for r in await db.fetch("SELECT id FROM told t WHERE (t.reactions @> ANY($1::jsonb[])) IS NOT TRUE ORDER BY id", [mine])] == [2, 3, 4, 5]
+    await db.close()
+
+
 async def times() -> None:
     db = await pool("times")
     for i, days in enumerate((0, 10, 40)):
@@ -333,7 +347,7 @@ def translation() -> None:
 
 async def main() -> None:
     translation()
-    for check in (values, statuses, errors, transactions, cancelled, deleted, processes, first_start, upgraded, text, times, not_a_mistake_of_the_query):
+    for check in (values, statuses, errors, transactions, cancelled, deleted, processes, first_start, upgraded, text, held_in_json, times, not_a_mistake_of_the_query):
         await check()
         print(f"{check.__name__}: ok")
     assert sqlite3.sqlite_version_info >= (3, 40), sqlite3.sqlite_version

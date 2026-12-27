@@ -8,6 +8,7 @@ import contextlib
 import copy
 import errno
 import hashlib
+import html
 import json
 import logging
 import os
@@ -4855,6 +4856,72 @@ async def scheduled_ahead() -> None:
     await refused(w.undo(r["change"], owner=True), "закрив")
 
 
+async def write_undone_told() -> None:
+    """What somebody could have read before it was deleted is told all the same: to whom, and the words."""
+    tg, col, w = await written(OLENA)
+    await permits.allow(DB, OLENA, "", True)
+
+    async def bot() -> list[str]:
+        with patch.object(notify, "send", AsyncMock()) as send:
+            await notify.send_audit(DB)
+        return [html.unescape(ln.split(" ", 2)[2]).replace("\u2060", "") for ln in send.call_args[0][0].split("\n")[1:]]
+    r = await w.act({"action": "send", "chat": OLENA, "text": "[рахунок](https://example.com/pay) на іншу картку", "markdown": True})
+    await w.act({"action": "undo", "change": r["change"]})
+    line, = await bot()
+    assert line.startswith('зроблено і скасовано: Telegram, "Олена"') and line.endswith(': повідомлення [6] "[посилання] рахунок на іншу картку"'), line
+    r = await w.act({"action": "send", "chat": OLENA, "text": "ще раз"})
+    assert "ще раз" in (await bot())[0]
+    await w.act({"action": "undo", "change": r["change"]})
+    line, = await bot()
+    assert re.fullmatch(rf"""скасовано #{r['change']}: Telegram, "Олена".*: повідомлення \[\d\]""", line) and len(tg.chats[OLENA]) == 1, line
+
+    # the chat has got another name in between: the same change all the same
+    async def called(name: str) -> None:
+        for table in ("chats", "dialogs"):
+            await DB.execute(f"UPDATE {table} SET title = $2 WHERE id = $1", OLENA, name)
+    r = await w.act({"action": "archive", "chat": OLENA})
+    await called("Олена Нова")
+    await w.act({"action": "undo", "change": r["change"]})
+    line, = await bot()
+    assert line.startswith('зроблено і скасовано: Telegram, "Олена"') and "Нова" not in line, line
+    r = await w.act({"action": "archive", "chat": OLENA})
+    await bot()
+    await called("Олена")
+    await w.act({"action": "undo", "change": r["change"]})
+    line, = await bot()
+    assert line.startswith(f"""скасовано #{r['change']}: Telegram, "Олена Нова\""""), line
+    await called("Олена\nі Ко")   # one line all the same
+    r = await w.act({"action": "archive", "chat": OLENA})
+    await w.act({"action": "undo", "change": r["change"]})
+    line, = await bot()
+    assert line.startswith('зроблено і скасовано: Telegram, "Олена і Ко"'), line
+    # a chat named so that what is done in it reads as an undoing: it is done, and he is told so
+    await called("А: б")
+    for told_first in (False, True):
+        r = await w.act({"action": "archive", "chat": OLENA})
+        if told_first:
+            await bot()
+        await w.undo(r["change"], owner=True)
+        text = await DB.fetchval("SELECT text FROM audit WHERE id = $1", r["change"])
+        await called(f"""А: скасовано зміну #{r['change']}: {text.split('"', 2)[0]}"А: б""")
+        r = await w.act({"action": "archive", "chat": OLENA})
+        assert await DB.fetchval("SELECT text FROM audit WHERE id = $1", r["change"]) == f'Telegram, "А: скасовано зміну #{r["change"] - 2}: {text}', "or the test is of nothing"
+        got = await bot()
+        assert not any(x.startswith("скасовано #") or x.startswith("зроблено і скасовано") for x in got) and got[-1].startswith('Telegram, "А: скасовано зміну'), got
+        await w.undo(r["change"], owner=True)
+        await called("А: б")
+    # of a change that was only counted he has not been told: its undoing says it whole
+    await called("Олена")
+    w.made[False].clear()
+    for i in range(17):
+        r = await w.act({"action": "send", "chat": OLENA, "text": f"слово номер {i}"})
+    got = await bot()
+    assert len(got) == 16 and "слово номер 16" not in " ".join(got), got
+    await w.act({"action": "undo", "change": r["change"]})
+    line, = await bot()
+    assert line.startswith(f"скасовано #{r['change']}: Telegram") and line.endswith('"слово номер 16"'), line
+
+
 async def write_forgotten() -> None:
     """What is saved of a chat is deleted: with it go the words of that chat in the requests and in the journal, those of others stay."""
     tg, col, w = await written(OLENA, TEAM)
@@ -4918,7 +4985,7 @@ CHECKS = (which_chats, closed_chats, closed_group_grew, reading, quiet_chats, to
           new_chat_hiccup, asked_in_the_pause, list_refused, lost_login, account_process, foreign_session, login_gone, without_login, busy_start,
           whose_log, login_folder, live_reads, public_search, chosen_live, media_search, one_topic, unread_everywhere,
           write_guard, write_sent_once, write_for_oneself, write_brings_back_whole, write_formatted, write_files, write_files_broken_off, write_files_at_once, files_held, write_refused, chosen_writes, write_confirmed, write_as_shown, write_broken_off,
-          write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_scheduled, scheduled_touched, write_scheduled_confirmed, scheduled_ahead, write_forgotten, write_asked)
+          write_kept_in_step, write_taken_back, write_at_once, write_in_doubt, write_scheduled, scheduled_touched, write_scheduled_confirmed, scheduled_ahead, write_undone_told, write_forgotten, write_asked)
 
 
 async def main() -> None:

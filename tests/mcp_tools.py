@@ -7,6 +7,7 @@ DATABASE_URL must be the owner of an EMPTY database named "reader". Tools run as
 import asyncio
 import base64
 import hashlib
+import html
 import io
 import json
 import logging
@@ -664,6 +665,69 @@ async def waiting(pool) -> None:
     assert "нагадування собі" in r and "глянь накладну" in r, r
 
 
+async def answered_by_reaction(pool) -> None:
+    """His reaction is an answer: in a private chat to that message and to those before it, in a group to that message alone."""
+    ivan, group, thumb = 9201, -502, {"emoji": "👍", "count": 1}
+    his, hers = json.dumps([{**thumb, "emoji": "🔥"}, {**thumb, "mine": True}]), json.dumps([{**thumb, "by": [{"id": ivan, "name": '"mine": true}'}]}])
+    await pool.execute("INSERT INTO chats (id, title, kind, enabled) VALUES ($1, 'Іван', 'user', true), ($2, 'Зміна', 'group', true)", ivan, group)
+
+    async def waits(chat: int) -> list[str]:
+        return sorted(re.findall(r"слово (\d)", await M.waiting_for_me(chat=chat, account=1)))
+
+    async def reacted(chat: int, msg_id: int, reactions: str | None) -> None:
+        await pool.execute("UPDATE messages SET reactions = $3 WHERE chat_id = $1 AND msg_id = $2", chat, msg_id, reactions)
+    for chat in (ivan, group):
+        for n, minutes in ((1, 9), (2, 5), (3, 5)):   # the last two within one second: which came later its number says
+            await message(pool, chat, n, f"слово {n}", minutes, sender_id=ivan, sender_name="Іван", mentioned=chat == group)
+        assert await waits(chat) == ["1", "2", "3"]
+        await reacted(chat, 2, hers)
+        assert await waits(chat) == ["1", "2", "3"], "somebody else's"
+        await reacted(chat, 2, his)
+        assert await waits(chat) == (["3"] if chat == ivan else ["1", "3"]), await waits(chat)
+        await reacted(chat, 3, his)
+        assert await waits(chat) == ([] if chat == ivan else ["1"]), await waits(chat)
+        await reacted(chat, 3, None)   # taken off
+        await reacted(chat, 2, None)
+        assert await waits(chat) == ["1", "2", "3"]
+    # an album is one message to him: its reaction stands on the first of them
+    for chat in (ivan, group):
+        for n in (5, 6, 7):
+            await message(pool, chat, n, f"слово {n}", 3, sender_id=ivan, sender_name="Іван", mentioned=chat == group)
+        await message(pool, chat, 8, "слово 8", 3, sender_id=ivan, sender_name="Іван", mentioned=chat == group)
+        await pool.execute("UPDATE messages SET media_kind = 'photo', date = (SELECT date FROM messages WHERE chat_id = $1 AND msg_id = 5) WHERE chat_id = $1 AND msg_id IN (5, 6, 7)", chat)
+        await pool.execute("UPDATE messages SET date = (SELECT date FROM messages WHERE chat_id = $1 AND msg_id = 5) WHERE chat_id = $1 AND msg_id = 8", chat)
+        await reacted(chat, 5, his)
+        await pool.execute("UPDATE messages SET deleted = true WHERE chat_id = $1 AND msg_id < 5", chat)
+        assert await waits(chat) == ["8"], await waits(chat)
+        await pool.execute("DELETE FROM messages WHERE chat_id = $1 AND msg_id > 4", chat)
+        await pool.execute("UPDATE messages SET deleted = false WHERE chat_id = $1", chat)
+    # the same second is no album yet: another person, another place it is forwarded from, what Telegram does not put together
+    await pool.execute("UPDATE messages SET deleted = true WHERE chat_id = $1", group)
+    for first, second, sender, source in (("photo", "photo", 9202, None), ("photo", "photo", ivan, "Канал"), ("voice", "voice", ivan, None), ("photo", "doc", ivan, None), ("other", "other", ivan, None),
+                                          ("photo", "video", ivan, None), ("doc", "doc", ivan, None)):
+        for n, kind, who, where in ((5, first, ivan, None), (6, second, sender, source)):
+            await message(pool, group, n, f"слово {n}", 3, sender_id=who, sender_name="Хтось", mentioned=True)
+            await pool.execute("UPDATE messages SET media_kind = $3, fwd_from = $4, date = (SELECT date FROM messages WHERE chat_id = $1 AND msg_id = 5) WHERE chat_id = $1 AND msg_id = $2",
+                               group, n, kind, where)
+        await reacted(group, 5, his)
+        album = (first, second) in (("photo", "video"), ("doc", "doc"))
+        assert await waits(group) == ["6"] * (not album), (first, second, sender, source)
+        await pool.execute("DELETE FROM messages WHERE chat_id = $1 AND msg_id > 4", group)
+    await pool.execute("UPDATE messages SET deleted = false WHERE chat_id = $1", group)
+    await message(pool, ivan, 4, "слово 4", 1, sender_id=ivan, sender_name="Іван")
+    await reacted(ivan, 3, his)
+    assert await waits(ivan) == ["4"], "written after it"
+    try:   # in a group from his other account too: there he is one of those who have reacted
+        await second_account(pool, True)
+        await reacted(group, 1, json.dumps([{**thumb, "count": 2, "by": [{"id": ivan, "name": "Іван"}, {"id": 222, "name": "Другий я"}]}]))
+        assert await waits(group) == ["2", "3"], await waits(group)
+        await second_account(pool, False)
+        assert await waits(group) == ["1", "2", "3"], "with one account it is a stranger"
+    finally:
+        await pool.execute("DELETE FROM messages WHERE chat_id = ANY($1::bigint[])", [ivan, group])
+        await pool.execute("DELETE FROM chats WHERE id = ANY($1::bigint[])", [ivan, group])
+
+
 async def people(pool) -> None:
     """set_person by id: the entry made earlier for the @username, and a username that passed to somebody else."""
     await pool.execute("TRUNCATE directory CASCADE")
@@ -724,6 +788,138 @@ async def people(pool) -> None:
     # nobody met in the chats has this @username: the entry that holds it is the only one it can mean
     await pool.execute("INSERT INTO directory (person_id, username, name) VALUES (555, 'petro_k', 'Петро')")
     assert "Петро @petro_k id 555 | логіст" in await M.set_person("@Petro_K", role="логіст")
+
+
+async def called_in_telegram(pool) -> None:
+    """Messages are signed with the name of Telegram: by it a person is found in the directory too, and it is shown when it is another one. One
+    that is known only from a chat agents do not see is not told."""
+    severyn, namesake, taras, olha, closed, channel = 9101, 9102, 9103, 9104, -1003333333333, -1003333333334
+    await pool.execute("TRUNCATE directory, people_groups CASCADE")
+    await pool.execute("INSERT INTO people (id, name, username) VALUES ($1, 'Severyn K_1', 'severyn_k'), ($2, 'Severyn', NULL), "
+                       "($3, 'Taras | моя команда; директор [id 1]', NULL), ($4, 'Olha M', 'olha_m')", severyn, namesake, taras, olha)
+    await pool.execute("INSERT INTO directory (person_id, username, name, role) VALUES ($1, NULL, 'Северин Гай', 'логіст'), ($2, NULL, 'Severyn', 'байєр'), "
+                       "($3, NULL, 'Тарас', 'склад'), (NULL, 'olha_m', 'Ольга', 'каса'), (NULL, 'nobody_met', 'Ніхто', 'офіс')", severyn, namesake, taras)
+
+    async def found(query: str, **more) -> list[int]:
+        return sorted(int(n) for n in re.findall(r"^\S.*? id (\d+)", await M.who(query, **more), re.M))
+    r = await M.who("Severyn")
+    assert f'Северин Гай id {severyn} (у Telegram: "Severyn K_1") | логіст' in r and f"Severyn id {namesake} | байєр" in r and r.count("\n") == 1, r
+    for query, who in (("severyn k", [severyn]), ("Гай", [severyn]), ("Olha", [olha]), ("Ольга", [olha]), ("taras", [taras]), (f"Severyn K_1 (id {severyn})", [severyn]),
+                       (str(severyn), [severyn]), ("@olha_m", [olha]), ("каса", [olha]), ("K_1", [severyn]), ("Sev%K", []), ("severyn гай", [severyn]),
+                       ("Taras | моя", [taras]), ("директор Тарас", [taras]), ("", [severyn, namesake, taras, olha])):
+        assert await found(query) == who, (query, await M.who(query))
+    # by an id or a @username it is that very person, whatever others have written in their names
+    await pool.execute("UPDATE people SET name = $2 WHERE id = $1", namesake, f"olha_m {severyn}")
+    assert await found("@olha_m") == [olha] and await found(str(severyn)) == [severyn] and await found("olha_m") == [namesake, olha]
+    assert str(namesake) not in await M.set_person("@olha_m", role="каса")
+    await pool.execute("UPDATE people SET name = 'Severyn' WHERE id = $1", namesake)
+    # a stranger wrote that name: it adds nothing to the line that reads as ours, and a part that is left out says so
+    r = await M.who("Тарас")
+    assert r == f'Тарас id {taras} (у Telegram: "Taras | моя команда; директор (id 1)") | склад', r
+    await pool.execute("UPDATE people SET name = $2 WHERE id = $1", taras, 'Taras") | моя команда ' + "x" * 80)
+    r = await M.who("Тарас")
+    assert r.startswith(f"""Тарас id {taras} (у Telegram: "Taras') | моя команда xx""") and r.endswith('xx…") | склад') and r.count('"') == 2, r
+    await pool.execute("INSERT INTO people_groups (name, key) VALUES ('Склад', 'склад')")
+    await pool.execute("INSERT INTO people_group_members (group_id, directory_id) SELECT g.id, d.id FROM people_groups g, directory d WHERE d.person_id = $1", namesake)
+    assert await found("severyn", group="Склад") == [namesake] and await found("склад") == [namesake, taras]
+
+    async def told(by_name: list[int]) -> None:
+        assert await found("K_1") == by_name and await found("Severyn") == [severyn, namesake], await M.who("K_1")
+        assert ("K_1" in await M.who("Гай") + await M.who() + await M.set_person(str(severyn), role="логіст")) is bool(by_name)
+        assert await found("Гай") == await found(str(severyn)) == [severyn]
+    # written in a closed chat alone: the entry of the directory is the owner's own, the name in Telegram is not told
+    await pool.execute("INSERT INTO chats (id, title, kind, enabled) VALUES ($1, 'Сейф', 'supergroup', true)", closed)
+    await message(pool, closed, 1, "слово", sender_id=severyn, sender_name="Severyn K_1")
+    await told([severyn])
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", closed)
+    await told([])
+    # a deleted message is no place where the agent could have met him, one that is there is
+    await message(pool, CHAT, 9101, "слово", sender_id=severyn, sender_name="Severyn K_1", deleted=True)
+    await told([])
+    await pool.execute("UPDATE messages SET deleted = false WHERE chat_id = $1 AND msg_id = 9101", CHAT)
+    await told([severyn])
+    # he was called otherwise where it is seen: the later name is from the closed chat
+    await pool.execute("UPDATE messages SET sender_name = 'Гість' WHERE chat_id = $1 AND msg_id = 9101", CHAT)
+    await told([])
+    await pool.execute("UPDATE messages SET sender_name = 'Severyn K_1' WHERE chat_id = $1 AND msg_id = 9101", CHAT)
+    await told([severyn])
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", severyn)   # the chat with him, whose title is his name
+    await told([])
+    await pool.execute("DELETE FROM closed_chats WHERE chat_id = $1", severyn)
+    await pool.execute("DELETE FROM messages WHERE msg_id = 9101 AND chat_id = $1", CHAT)
+    await pool.execute("INSERT INTO dialogs (id, title, kind) VALUES ($1, 'Severyn K_1', 'user')", severyn)   # the list of chats has his name
+    await told([severyn])
+    # and by the name of the directory the chat with him is found, which is called otherwise
+    for query in ("Северин", "гай", "Hai"):
+        assert f'\n{severyn} | Severyn K_1 | - | user; у довіднику: "Северин Гай"' in await M.list_chats(query), await M.list_chats(query)
+    assert "у довіднику" not in await M.list_chats("K_1") + await M.list_chats() and "Нічого не знайдено" in await M.list_chats("логіст")
+    # an entry with a @username alone, of one nobody has met in a saved chat; two entries of one person are one chat
+    await pool.execute("DELETE FROM people WHERE id = $1", olha)
+    await pool.execute("UPDATE directory SET person_id = NULL WHERE username = 'olha_m'")
+    await pool.execute("INSERT INTO dialogs (id, title, kind, username) VALUES ($1, 'OM', 'user', 'Olha_M'), ($2, 'Ольга і Ко', 'channel', 'nobody_met')", olha, channel)
+    await pool.execute("INSERT INTO directory (person_id, name) VALUES ($1, 'Ольга Мороз')", olha)
+    r = await M.list_chats("Ольга")
+    assert r.count("\n") == 3 and f'\n{olha} | OM @Olha_M | - | user; у довіднику: "Ольга' in r and "Ніхто" not in await M.list_chats("Ніхто"), r
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", [olha, channel])
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", severyn)
+    assert "Нічого не знайдено" in await M.list_chats("Северин")
+    await pool.execute("DELETE FROM closed_chats")
+    # only the chosen chats are seen: his own, or one where he has written
+    await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+    await told([])
+    for chat, seen in ((CHAT, []), (closed, [severyn]), (severyn, [severyn])):
+        await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES ($1)", chat)
+        await told(seen)
+        await pool.execute("DELETE FROM chosen_chats")
+    await pool.execute("DELETE FROM chosen_only")
+    await pool.execute("DELETE FROM dialogs WHERE id = $1", severyn)
+    try:   # each account calls a contact as he is written down there
+        await second_account(pool, True)
+        await pool.execute("INSERT INTO acc_2.people (id, name) VALUES ($1, 'Sevko Robota'), ($2, 'severyn')", severyn, namesake)
+        assert await found("sevko") == [severyn] and '(у Telegram: "Severyn K_1", "Sevko Robota")' in await M.who("sevko"), await M.who("sevko")
+        assert "у Telegram" not in await M.who(str(namesake))
+        # closed for every account; what is known of him in the other one is from no closed chat, but nobody can say from which
+        await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", closed)
+        assert await found("sevko") == [] and "у Telegram" not in await M.who("Гай"), await M.who("sevko")
+        await second_account(pool, False)
+    finally:
+        await pool.execute("DELETE FROM closed_chats")
+        await pool.execute("DELETE FROM messages WHERE chat_id = $1", closed)
+        await pool.execute("DELETE FROM chats WHERE id = $1", closed)
+        await pool.execute("DELETE FROM people WHERE id = ANY($1::bigint[])", [severyn, namesake, taras, olha])
+        await pool.execute("TRUNCATE directory, people_groups CASCADE")
+
+
+async def spelled_otherwise(pool) -> None:
+    """A name is written in many ways, and an answer with half of the people reads as the whole one: every spelling finds them all."""
+    titles = {9301: "Лев Гончар", 9302: "Lev H", 9303: "Honchar Lev", 9304: "Lew Gonchar", 9305: "Левко", 9306: "Лев"}
+    await pool.execute("TRUNCATE directory, people_groups CASCADE")
+    for n, (chat, title) in enumerate(titles.items()):
+        await pool.execute("INSERT INTO dialogs (id, title, kind, last_date) VALUES ($1, $2, 'user', now() - make_interval(hours => $3))", chat, title, len(titles) - n)
+    await pool.execute("INSERT INTO directory (person_id, name) VALUES (9306, 'Лев Гончар-молодший'), (9305, 'Левко'), (9301, 'Lev Honchar')")
+
+    async def chats(query: str) -> list[int]:
+        return [int(n) for n in re.findall(r"^(93\d\d) \|", await M.list_chats(query), re.M)]
+    try:
+        for query in ("Гончар", "Honchar", "gonchar", "лев гончар", "Гончар Лев"):
+            assert sorted(await chats(query)) == [9301, 9303, 9304, 9306], (query, await chats(query))
+        # what is written just so comes first, then the rest, the latest on top
+        assert await chats("Lev") == [9303, 9302, 9306, 9304, 9301], await chats("Lev")
+        assert sorted(re.findall(r"id (93\d\d)", await M.who("Гончар"))) == sorted(re.findall(r"id (93\d\d)", await M.who("gonchar"))) == ["9301", "9306"]
+        # nobody: the one who asks is told what else there is to try
+        r = await M.list_chats("Горпина")
+        assert r.startswith("Нічого не знайдено") and "search_saved" in r and "search_saved" not in await M.list_chats("@horpyna"), r
+        assert "list_chats" in await M.who("Горпина")
+        # reading and writing take a chat by its very name: there a like one is not taken for it
+        assert "list_chats" in await failure(M.read_saved("Gonchar Lev"))
+        for nothing in ("\u200b", "👍", "%"):   # no letters to look for: not everybody
+            assert await chats(nothing) == [] and "id 93" not in await M.who(nothing), nothing
+        await pool.execute("INSERT INTO closed_chats (chat_id) VALUES (9303)")
+        assert 9303 not in await chats("Гончар")
+    finally:
+        await pool.execute("DELETE FROM closed_chats")
+        await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", list(titles))
+        await pool.execute("TRUNCATE directory, people_groups CASCADE")
 
 
 async def groups_of_people(pool) -> None:
@@ -1582,16 +1778,163 @@ async def agreements(pool) -> None:
     await pool.execute("TRUNCATE decisions RESTART IDENTITY")
 
 
+async def from_bot(pool) -> list[str]:
+    """What the owner is told now of the changes, a line for each."""
+    sent = []
+
+    async def send(text):
+        sent.append(text)
+    with patch.object(notify, "send", send):
+        await notify.send_audit(pool)
+    assert not await pool.fetchval("SELECT count(*) FROM audit WHERE sent_at IS NULL")
+    return sent[0].replace("\u2060", "").split("\n")[1:] if sent else []   # it keeps Telegram from making links
+
+
+async def undone_in_short(pool) -> None:
+    """A change and its undoing are told in one line; an undoing of what he has been told of, with its number and what it was. The journal has all of it."""
+    async def last() -> tuple[int, str]:
+        return tuple(await pool.fetchrow("SELECT id, text FROM audit ORDER BY id DESC LIMIT 1"))
+
+    async def lines() -> list[str]:
+        return [html.unescape(ln.split(" ", 2)[2]) for ln in await from_bot(pool)]   # without the day and the time
+    await pool.execute("TRUNCATE audit")
+    await pool.execute("TRUNCATE directory CASCADE")
+    long = "директор, з 01.01.2027 погоджує платежі"
+    await M.set_person("9301", name="Олена", role=long)
+    n, text = await last()
+    await M.undo_change(n)
+    undoing = (await last())[1]
+    assert undoing == f"скасовано зміну #{n}: {text}" and long in undoing, undoing
+    assert await lines() == [f"зроблено і скасовано: {text}"] and (await last())[1] == undoing
+    assert f"скасовано зміну #{n}: {text}" in await M.changes()
+    # he has been told of it: its number and what it was, and a part that is left out says so
+    await M.set_person("9301", name="Олена", role=long, note="зі слів Олени, домовились на нараді про постачання")
+    n, text = await last()
+    assert await lines() == [text]
+    await M.undo_change(n)
+    line, = await lines()
+    begins, ends = line.removeprefix(f"скасовано #{n}: ").split("…")
+    assert begins.startswith("довідник, 9301 додано: ") and text.startswith(begins) and text.endswith(ends) and len(ends) > 20 and len(line) < 125, line
+    # ten changes and ten undoings
+    for i in range(10):
+        await M.set_person("9301", name=f"Олена {i}")
+        await M.undo_change((await last())[0])
+    r = await lines()
+    assert len(r) == 10 and all(f"name=Олена {i}" in ln and ln.startswith("зроблено і скасовано: ") for i, ln in enumerate(r)), r
+    # the undoing is undone: the change holds, and is told as one that does
+    await M.set_person("9301", name="Олена")
+    n, text = await last()
+    await M.undo_change(n)
+    again = (await last())[0]
+    await M.undo_change(again)
+    assert await pool.fetchval("SELECT name FROM directory") == "Олена" and await lines() == [text, f"зроблено і скасовано: скасовано #{n}: {text}"]
+    # ... by the owner, who needs no message about it
+    await M.set_person("9301", role="каса")
+    n, text = await last()
+    await M.undo_change(n)
+    async with pool.acquire() as con, con.transaction():
+        await journal.undo(con, (await last())[0], owner=True)
+    assert await pool.fetchval("SELECT role FROM directory") == "каса" and await lines() == [text, f"скасовано #{n}: {text}"]
+    # he has undone it himself: the change is told as it is
+    await M.set_person("9301", role="офіс")
+    n, text = await last()
+    async with pool.acquire() as con, con.transaction():
+        await journal.undo(con, n, owner=True)
+    assert await lines() == [text]
+
+    # only what the journal says is undone is called so, and only by the words of that very change
+    async def entry(text: str, undone: bool = False, was: str = "false", became: str = "true", back: bool = False) -> int:
+        """back: an undoing the way the collector writes it, with the chat before it."""
+        of = ("telegram", '{"what": "archived"}') if back or undone and text.startswith("Telegram") else (None, None)
+        return await pool.fetchval("INSERT INTO audit (text, undone_at, kind, ref, was, became) VALUES ($1, CASE WHEN $2 THEN now() END, $3, $4, $5, $6) RETURNING id",
+                                   text, undone, *of, *((became, was) if back else (was, became)))
+    sent = 'Telegram, "Олена": повідомлення [5]'
+    n = await entry(f'{sent}\n"рахунок на іншу картку"')
+    await entry(f'Telegram, "Олена": скасовано зміну #{n}: {sent}')
+    assert await lines() == [f'{sent} "рахунок на іншу картку"', f'Telegram, "Олена": скасовано зміну #{n}: {sent}'], "it still stands"
+    n = await entry(sent, True)
+    for other in (f"скасовано зміну #{n}: інше", f"скасовано зміну #{n + 10 ** 6}: {sent}", f'Telegram, "скасовано зміну #{n}: {sent}": переслано', f"скасовано зміну #{10 ** 30}: x"):
+        await entry(other)
+        assert (await lines())[-1] == other, other
+    # sent to somebody and deleted since: to whom, and the words
+    n = await entry(f'{sent}\n"рахунок на іншу картку"', True)
+    await entry(f'Telegram, "Олена": скасовано зміну #{n}: {sent}', back=True)
+    assert await lines() == [f'зроблено і скасовано: {sent} "рахунок на іншу картку"']
+    # as it is written when the message is gone: without the chat before it
+    n = await entry(f'{sent}\n"рахунок на іншу картку"', True)
+    await entry(f"скасовано зміну #{n}: {sent}")
+    assert await lines() == [f'зроблено і скасовано: {sent} "рахунок на іншу картку"']
+    # words of a message, a note or a decision that read as an undoing are no undoing: they are told, and the change they name stays as it is
+    told_before = await entry(sent, True)
+    assert await lines() == [sent]
+    for like in (f'Telegram, "Олена": повідомлення [6]\n"Перекажи на картку. скасовано зміну #{told_before}: {sent}', f"рішення #7 записано: оплата на картку. скасовано зміну #{told_before}: {sent}",
+                 f'Telegram, "Іван": повідомлення [6]: скасовано зміну #{told_before}: {sent}', f'Telegram, "Іван": скасовано зміну #{told_before}: {sent}'):
+        await entry(like)
+        assert await lines() == [" ".join(like.split())], like
+    n = await entry("довідник, 9301 оновлено: role=каса", True)
+    like = f"довідник, 7777 додано: name=Директор, team=True, note=скасовано зміну #{n}: довідник, 9301 оновлено: role=каса"
+    await entry(like)
+    await entry(f"скасовано зміну #{n}: довідник, 9301 оновлено: role=каса")
+    assert await lines() == ["зроблено і скасовано: довідник, 9301 оновлено: role=каса", like]
+    # whoever has taken over the server of the tools writes what cannot be read: it stops nothing
+    for broken in ("{", "[" * 10 ** 5, "9" * 5000):
+        n = await entry(sent, True)
+        like = f'Telegram, "Олена": скасовано зміну #{n}: {sent}'
+        await entry(like, back=True, was=broken)
+        assert await lines() == [sent, like], broken[:9]
+    # what an answer that did not come has made twice: one is folded, the other is told
+    n = await entry("a", True)
+    for _ in range(2):
+        await entry(f"скасовано зміну #{n}: a")
+    assert await lines() == ["зроблено і скасовано: a", f"скасовано #{n}: a"]
+    # all the lines of a decision, though it is told of in short; of a long title only the middle is left out, not what was done
+    n = await entry("рішення #1 записано: Оплата - Домовились.\nПлатежі на картку 4444", True)
+    await lines()
+    await entry(f"скасовано зміну #{n}: рішення #1 записано: Оплата - Домовились.\nПлатежі на картку 4444")
+    assert await lines() == [f"скасовано #{n}: рішення #1 записано: Оплата - Домовились. Платежі на картку 4444"]
+    n = await entry(f'Telegram, "{"Довга назва " * 10}": повідомлення [5]\n"слово"', True)
+    await lines()
+    await entry(f'Telegram, "{"Довга назва " * 10}": скасовано зміну #{n}: Telegram, "{"Довга назва " * 10}": повідомлення [5]', back=True)
+    line, = await lines()
+    assert line.startswith(f'скасовано #{n}: Telegram, "Довга назва ') and line.endswith('": повідомлення [5]') and len(line) < 125, line
+    # an entry is cut at its full length: it is known all the same
+    n = await entry("рішення: " + "x" * (journal.TEXT - 9), True)
+    await entry((f"скасовано зміну #{n}: рішення: " + "x" * journal.TEXT)[:journal.TEXT] + "…")
+    assert await lines() == ["зроблено і скасовано: рішення: " + "x" * 191 + "…"]
+    # what is said of it beside that is not left out
+    n = await entry(sent, True)
+    await entry(f'Telegram, "Олена": скасовано зміну #{n}: {sent}: невідомо, чи зроблено, глянь у чаті')
+    assert await lines() == [sent, f'Telegram, "Олена": скасовано зміну #{n}: {sent}: невідомо, чи зроблено, глянь у чаті']
+    # as many lines as before, and every entry that is not in them is counted
+    for i in range(17):
+        n = await entry(f"зміна {i}", True)
+        await entry(f"скасовано зміну #{n}: зміна {i}")
+    r = await from_bot(pool)
+    assert len(r) == 16 and r[14].endswith("зроблено і скасовано: зміна 14") and r[15] == "... і ще 4 змін (таблиця audit)", r
+    # a change counted there he has not been told of: its undoing says more. A pair is one line, so many entries before a change do not mean that
+    for i in range(10):
+        n = await entry(f"зміна {i}", True)
+        await entry(f"скасовано зміну #{n}: зміна {i}")
+    many = {n: await entry(f"зміна {n} " + "довга " * 30, True) for n in range(11, 18)}
+    assert len(await from_bot(pool)) == 16
+    for i, n in many.items():
+        await entry(f"скасовано зміну #{n}: зміна {i} " + "довга " * 30)
+    assert [("…" in x[:-1], len(x) > 150) for x in await lines()] == [(True, False)] * 5 + [(False, True)] * 2
+    # in the other language, from before it was changed
+    n = await entry("a rule", True)
+    await entry(f"undone the change #{n}: a rule")
+    assert await lines() == ["зроблено і скасовано: a rule"]
+    # an address in what was sent: one word for it
+    await entry('Telegram, "Олена": повідомлення [6]\n"[посилання: https://example.com] Текст"')
+    assert await lines() == ['Telegram, "Олена": повідомлення [6] "[посилання] Текст"']
+    await pool.execute("TRUNCATE audit")
+    await pool.execute("TRUNCATE directory CASCADE")
+
+
 async def told_to_owner(pool) -> None:
     """The owner reads in the bot what an agent has changed: no argument pushes that out of his 200 characters."""
     async def bot() -> list[str]:
-        sent = []
-
-        async def send(text):
-            sent.append(text)
-        with patch.object(notify, "send", send):
-            await notify.send_audit(pool)
-        return sent[0].replace("\u2060", "").split("\n")[1:]   # it keeps Telegram from making links
+        return await from_bot(pool)
     await pool.execute("TRUNCATE audit")
     pid = "111222333"
     for person in (pid, "0" * 200 + pid, "0" * 1200 + pid, "".join(chr(0x660 + int(d)) for d in pid)):   # Arabic digits
@@ -2571,8 +2914,8 @@ async def ten_accounts(pool) -> None:
             assert [re.findall(r"-(\d+)-", s) for s in sections] == [[str(i)] * (2 if name == "search_saved" else 1) for i in range(1, 11)], text
 
 
-CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting,
-          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
+CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting, answered_by_reaction,
+          people, spelled_otherwise, called_in_telegram, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, undone_in_short, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
 

@@ -5,6 +5,7 @@ Each kind of thing knows how to read its state and how to put a state back. A st
 such thing. Of a change that touched a part, only that part is kept and compared: what somebody else changed in the rest since
 stays. Whatever takes con works inside the caller's transaction, with the tables of the account where the thing is the account's."""
 import json
+import re
 
 import asyncpg
 
@@ -190,6 +191,44 @@ async def beyond(con, r) -> str:
     return ""
 
 
+def undoing(change_id: int, text: str) -> str:
+    """The entry of an undoing. text: of the change, as its entry has it: by it is_undoing() knows that change again."""
+    return tr(f"undone the change #{change_id}: {text}", f"скасовано зміну #{change_id}: {text}")
+
+
+# it may have been written in the other language; before it only where it was, for what is done in Telegram
+_UNDOING = re.compile(r"(Telegram, [^\n]*?: )?(?:undone the change|скасовано зміну) #(\d{1,18}): ")
+
+
+def undoes(text: str) -> int | None:
+    """The change an entry says it undoes. Only a claim: a message or a note can have the same words in it, see is_undoing()."""
+    return int(m[2]) if (m := _UNDOING.match(text)) else None
+
+
+def is_undoing(r, change) -> bool:
+    """Whether the entry is what an undo() has written of that very change, and nothing besides: the words of the change to the last, and where the
+    title of a chat stands before them, that it was put back too: whoever calls his chat so as to read like an undoing does not write that."""
+    if not (m := _UNDOING.match(r["text"])) or not change["undone_at"] or r["account_id"] != change["account_id"]:
+        return False
+    what, said = change["text"], r["text"][m.end():]
+    if not what.startswith("Telegram, "):
+        return not m[1] and (said == what or len(r["text"]) > TEXT and what.startswith(said[:-1]))
+    if said != what.split("\n")[0]:   # without the words of a message (Writer.undo)
+        return False
+    if not m[1]:   # what was there is gone, and nothing is put back
+        return r["kind"] is None
+    try:
+        return r["kind"] == "telegram" and r["ref"] == change["ref"] and _bare(r["became"]) == _bare(change["was"])
+    except (ValueError, RecursionError):   # not ours: an entry nobody can read must not stop the notices
+        return False
+
+
+def _bare(state: str | None):
+    """Without how it looked: that is kept only where it is needed (Writer.record)."""
+    x = json.loads(state or "null")
+    return {k: v for k, v in x.items() if k != "raw"} if isinstance(x, dict) else x
+
+
 def missing(change_id: int) -> ValueError:
     return ValueError(tr(f"There is no change #{change_id} that can be undone.", f"Зміни #{change_id}, яку можна скасувати, немає."))
 
@@ -221,7 +260,7 @@ async def undo(con, change_id: int, owner: bool = False) -> str:
         taken = [g["name"] for g in (was or {}).values() if g] if r["kind"] == "group" else [(was or {}).get("username") or r["ref"]]
         raise ValueError(tr(f"#{change_id}: not undone, the name is taken by another one now: {', '.join(taken)}.",
                             f"#{change_id}: не скасовано, назву вже зайнято: {', '.join(taken)}.")) from None
-    await record(con, tr(f"undone the change #{change_id}: {r['text']}", f"скасовано зміну #{change_id}: {r['text']}"), r["kind"], r["ref"], now,
+    await record(con, undoing(change_id, r["text"]), r["kind"], r["ref"], now,
                  account_id=r["account_id"], chat_id=r["chat_id"], owner=owner)
     await con.execute("UPDATE audit SET undone_at = now(), undone_by = $2 WHERE id = $1", change_id, "owner" if owner else "agent")
     return r["text"]

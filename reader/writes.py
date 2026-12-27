@@ -733,6 +733,7 @@ class Writer:
     async def title(self, chat: int) -> str:
         """With the account, when the owner has several."""
         name, of = tr("Saved Messages", "Збережене") if chat == self.me_id else await self._name(chat), await self._account()
+        name = " ".join(name.split())   # an entry has its words on lines of their own: _quoted()
         return f'"{name}"' + (tr(f' (account "{of}")', f' (акаунт "{of}")') if of else "")
 
     async def record(self, ref: dict, was, became, text: str, owner: bool = False, about: int | None = None) -> int:
@@ -1053,7 +1054,7 @@ class Writer:
         if not _same(now, became) and not _same(now, was):
             raise ValueError(journal.changed_since(change_id))
         what = r["text"].split("\n")[0]   # without the words: _quoted()
-        words = tr(f"undone the change #{change_id}: {what}", f"скасовано зміну #{change_id}: {what}")
+        words = journal.undoing(change_id, what)
         self.owners = owner   # they may have turned writing off since: that is about agents
         try:
             if _same(now, was):   # by the owner himself, or a moment ago, when the answer did not come
