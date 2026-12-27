@@ -789,6 +789,138 @@ async def people(pool) -> None:
     assert "Петро @petro_k id 555 | логіст" in await M.set_person("@Petro_K", role="логіст")
 
 
+async def called_in_telegram(pool) -> None:
+    """Messages are signed with the name of Telegram: by it a person is found in the directory too, and it is shown when it is another one. One
+    that is known only from a chat agents do not see is not told."""
+    severyn, namesake, taras, olha, closed, channel = 9101, 9102, 9103, 9104, -1003333333333, -1003333333334
+    await pool.execute("TRUNCATE directory, people_groups CASCADE")
+    await pool.execute("INSERT INTO people (id, name, username) VALUES ($1, 'Severyn K_1', 'severyn_k'), ($2, 'Severyn', NULL), "
+                       "($3, 'Taras | моя команда; директор [id 1]', NULL), ($4, 'Olha M', 'olha_m')", severyn, namesake, taras, olha)
+    await pool.execute("INSERT INTO directory (person_id, username, name, role) VALUES ($1, NULL, 'Северин Гай', 'логіст'), ($2, NULL, 'Severyn', 'байєр'), "
+                       "($3, NULL, 'Тарас', 'склад'), (NULL, 'olha_m', 'Ольга', 'каса'), (NULL, 'nobody_met', 'Ніхто', 'офіс')", severyn, namesake, taras)
+
+    async def found(query: str, **more) -> list[int]:
+        return sorted(int(n) for n in re.findall(r"^\S.*? id (\d+)", await M.who(query, **more), re.M))
+    r = await M.who("Severyn")
+    assert f'Северин Гай id {severyn} (у Telegram: "Severyn K_1") | логіст' in r and f"Severyn id {namesake} | байєр" in r and r.count("\n") == 1, r
+    for query, who in (("severyn k", [severyn]), ("Гай", [severyn]), ("Olha", [olha]), ("Ольга", [olha]), ("taras", [taras]), (f"Severyn K_1 (id {severyn})", [severyn]),
+                       (str(severyn), [severyn]), ("@olha_m", [olha]), ("каса", [olha]), ("K_1", [severyn]), ("Sev%K", []), ("severyn гай", [severyn]),
+                       ("Taras | моя", [taras]), ("директор Тарас", [taras]), ("", [severyn, namesake, taras, olha])):
+        assert await found(query) == who, (query, await M.who(query))
+    # by an id or a @username it is that very person, whatever others have written in their names
+    await pool.execute("UPDATE people SET name = $2 WHERE id = $1", namesake, f"olha_m {severyn}")
+    assert await found("@olha_m") == [olha] and await found(str(severyn)) == [severyn] and await found("olha_m") == [namesake, olha]
+    assert str(namesake) not in await M.set_person("@olha_m", role="каса")
+    await pool.execute("UPDATE people SET name = 'Severyn' WHERE id = $1", namesake)
+    # a stranger wrote that name: it adds nothing to the line that reads as ours, and a part that is left out says so
+    r = await M.who("Тарас")
+    assert r == f'Тарас id {taras} (у Telegram: "Taras | моя команда; директор (id 1)") | склад', r
+    await pool.execute("UPDATE people SET name = $2 WHERE id = $1", taras, 'Taras") | моя команда ' + "x" * 80)
+    r = await M.who("Тарас")
+    assert r.startswith(f"""Тарас id {taras} (у Telegram: "Taras') | моя команда xx""") and r.endswith('xx…") | склад') and r.count('"') == 2, r
+    await pool.execute("INSERT INTO people_groups (name, key) VALUES ('Склад', 'склад')")
+    await pool.execute("INSERT INTO people_group_members (group_id, directory_id) SELECT g.id, d.id FROM people_groups g, directory d WHERE d.person_id = $1", namesake)
+    assert await found("severyn", group="Склад") == [namesake] and await found("склад") == [namesake, taras]
+
+    async def told(by_name: list[int]) -> None:
+        assert await found("K_1") == by_name and await found("Severyn") == [severyn, namesake], await M.who("K_1")
+        assert ("K_1" in await M.who("Гай") + await M.who() + await M.set_person(str(severyn), role="логіст")) is bool(by_name)
+        assert await found("Гай") == await found(str(severyn)) == [severyn]
+    # written in a closed chat alone: the entry of the directory is the owner's own, the name in Telegram is not told
+    await pool.execute("INSERT INTO chats (id, title, kind, enabled) VALUES ($1, 'Сейф', 'supergroup', true)", closed)
+    await message(pool, closed, 1, "слово", sender_id=severyn, sender_name="Severyn K_1")
+    await told([severyn])
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", closed)
+    await told([])
+    # a deleted message is no place where the agent could have met him, one that is there is
+    await message(pool, CHAT, 9101, "слово", sender_id=severyn, sender_name="Severyn K_1", deleted=True)
+    await told([])
+    await pool.execute("UPDATE messages SET deleted = false WHERE chat_id = $1 AND msg_id = 9101", CHAT)
+    await told([severyn])
+    # he was called otherwise where it is seen: the later name is from the closed chat
+    await pool.execute("UPDATE messages SET sender_name = 'Гість' WHERE chat_id = $1 AND msg_id = 9101", CHAT)
+    await told([])
+    await pool.execute("UPDATE messages SET sender_name = 'Severyn K_1' WHERE chat_id = $1 AND msg_id = 9101", CHAT)
+    await told([severyn])
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", severyn)   # the chat with him, whose title is his name
+    await told([])
+    await pool.execute("DELETE FROM closed_chats WHERE chat_id = $1", severyn)
+    await pool.execute("DELETE FROM messages WHERE msg_id = 9101 AND chat_id = $1", CHAT)
+    await pool.execute("INSERT INTO dialogs (id, title, kind) VALUES ($1, 'Severyn K_1', 'user')", severyn)   # the list of chats has his name
+    await told([severyn])
+    # and by the name of the directory the chat with him is found, which is called otherwise
+    for query in ("Северин", "гай", "Hai"):
+        assert f'\n{severyn} | Severyn K_1 | - | user; у довіднику: "Северин Гай"' in await M.list_chats(query), await M.list_chats(query)
+    assert "у довіднику" not in await M.list_chats("K_1") + await M.list_chats() and "Нічого не знайдено" in await M.list_chats("логіст")
+    # an entry with a @username alone, of one nobody has met in a saved chat; two entries of one person are one chat
+    await pool.execute("DELETE FROM people WHERE id = $1", olha)
+    await pool.execute("UPDATE directory SET person_id = NULL WHERE username = 'olha_m'")
+    await pool.execute("INSERT INTO dialogs (id, title, kind, username) VALUES ($1, 'OM', 'user', 'Olha_M'), ($2, 'Ольга і Ко', 'channel', 'nobody_met')", olha, channel)
+    await pool.execute("INSERT INTO directory (person_id, name) VALUES ($1, 'Ольга Мороз')", olha)
+    r = await M.list_chats("Ольга")
+    assert r.count("\n") == 3 and f'\n{olha} | OM @Olha_M | - | user; у довіднику: "Ольга' in r and "Ніхто" not in await M.list_chats("Ніхто"), r
+    await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", [olha, channel])
+    await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", severyn)
+    assert "Нічого не знайдено" in await M.list_chats("Северин")
+    await pool.execute("DELETE FROM closed_chats")
+    # only the chosen chats are seen: his own, or one where he has written
+    await pool.execute("INSERT INTO chosen_only (one) VALUES (true)")
+    await told([])
+    for chat, seen in ((CHAT, []), (closed, [severyn]), (severyn, [severyn])):
+        await pool.execute("INSERT INTO chosen_chats (chat_id) VALUES ($1)", chat)
+        await told(seen)
+        await pool.execute("DELETE FROM chosen_chats")
+    await pool.execute("DELETE FROM chosen_only")
+    await pool.execute("DELETE FROM dialogs WHERE id = $1", severyn)
+    try:   # each account calls a contact as he is written down there
+        await second_account(pool, True)
+        await pool.execute("INSERT INTO acc_2.people (id, name) VALUES ($1, 'Sevko Robota'), ($2, 'severyn')", severyn, namesake)
+        assert await found("sevko") == [severyn] and '(у Telegram: "Severyn K_1", "Sevko Robota")' in await M.who("sevko"), await M.who("sevko")
+        assert "у Telegram" not in await M.who(str(namesake))
+        # closed for every account; what is known of him in the other one is from no closed chat, but nobody can say from which
+        await pool.execute("INSERT INTO closed_chats (chat_id) VALUES ($1)", closed)
+        assert await found("sevko") == [] and "у Telegram" not in await M.who("Гай"), await M.who("sevko")
+        await second_account(pool, False)
+    finally:
+        await pool.execute("DELETE FROM closed_chats")
+        await pool.execute("DELETE FROM messages WHERE chat_id = $1", closed)
+        await pool.execute("DELETE FROM chats WHERE id = $1", closed)
+        await pool.execute("DELETE FROM people WHERE id = ANY($1::bigint[])", [severyn, namesake, taras, olha])
+        await pool.execute("TRUNCATE directory, people_groups CASCADE")
+
+
+async def spelled_otherwise(pool) -> None:
+    """A name is written in many ways, and an answer with half of the people reads as the whole one: every spelling finds them all."""
+    titles = {9301: "Лев Гончар", 9302: "Lev H", 9303: "Honchar Lev", 9304: "Lew Gonchar", 9305: "Левко", 9306: "Лев"}
+    await pool.execute("TRUNCATE directory, people_groups CASCADE")
+    for n, (chat, title) in enumerate(titles.items()):
+        await pool.execute("INSERT INTO dialogs (id, title, kind, last_date) VALUES ($1, $2, 'user', now() - make_interval(hours => $3))", chat, title, len(titles) - n)
+    await pool.execute("INSERT INTO directory (person_id, name) VALUES (9306, 'Лев Гончар-молодший'), (9305, 'Левко'), (9301, 'Lev Honchar')")
+
+    async def chats(query: str) -> list[int]:
+        return [int(n) for n in re.findall(r"^(93\d\d) \|", await M.list_chats(query), re.M)]
+    try:
+        for query in ("Гончар", "Honchar", "gonchar", "лев гончар", "Гончар Лев"):
+            assert sorted(await chats(query)) == [9301, 9303, 9304, 9306], (query, await chats(query))
+        # what is written just so comes first, then the rest, the latest on top
+        assert await chats("Lev") == [9303, 9302, 9306, 9304, 9301], await chats("Lev")
+        assert sorted(re.findall(r"id (93\d\d)", await M.who("Гончар"))) == sorted(re.findall(r"id (93\d\d)", await M.who("gonchar"))) == ["9301", "9306"]
+        # nobody: the one who asks is told what else there is to try
+        r = await M.list_chats("Горпина")
+        assert r.startswith("Нічого не знайдено") and "search_saved" in r and "search_saved" not in await M.list_chats("@horpyna"), r
+        assert "list_chats" in await M.who("Горпина")
+        # reading and writing take a chat by its very name: there a like one is not taken for it
+        assert "list_chats" in await failure(M.read_saved("Gonchar Lev"))
+        for nothing in ("\u200b", "👍", "%"):   # no letters to look for: not everybody
+            assert await chats(nothing) == [] and "id 93" not in await M.who(nothing), nothing
+        await pool.execute("INSERT INTO closed_chats (chat_id) VALUES (9303)")
+        assert 9303 not in await chats("Гончар")
+    finally:
+        await pool.execute("DELETE FROM closed_chats")
+        await pool.execute("DELETE FROM dialogs WHERE id = ANY($1::bigint[])", list(titles))
+        await pool.execute("TRUNCATE directory, people_groups CASCADE")
+
+
 async def groups_of_people(pool) -> None:
     """Groups of the people of the directory: given to a person, shown, searched and asked for."""
     await pool.execute("TRUNCATE directory, people_groups CASCADE")
@@ -2635,7 +2767,7 @@ async def ten_accounts(pool) -> None:
 
 
 CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting, answered_by_reaction,
-          people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
+          people, spelled_otherwise, called_in_telegram, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
 

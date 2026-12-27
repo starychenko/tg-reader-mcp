@@ -53,6 +53,7 @@ from .lang import ANSWER_AT, CHOOSING, CLOSING, OPENING, RUN, SIGN_IN, STATE, tr
 from .lite import home, owner as lite_owner, sql as lite_sql
 from .scope import (account_arg, account_note, account_tip, as_shown, chosen, db, explain, mine, room, several,
                     user_db)
+from .spelling import alike
 from .terms import matches, parse_query
 
 log = logging.getLogger("mcp")
@@ -1433,24 +1434,34 @@ def tool(annotations, where: str, *, title: tuple[str, str], uk: str, live: bool
 
 
 @tool(READ, "all", title=("List chats", "Список чатів"),
-      uk="""Чати акаунта: id, назва, тип, папки, чи зберігається, правило. query - частина назви або @username.""")
+      uk="""Чати акаунта: id, назва, тип, папки, чи зберігається, правило. query - частина назви або @username; особистий чат
+    знаходиться й за іменем людини в довіднику (who). Різні написання імені (Bohdan, Bogdan) знаходяться всі разом; інші його форми
+    (Олександр: Александр, Alexander, Саша, Alex) пробуй окремо.""")
 async def list_chats(query: str = "", only_saved: bool = False, limit: int = 50, account: AccountArg = None) -> str:
     """Chats of the account: id, title, type, folders, whether it is saved, its rule. query: a part of the title or a
-    @username."""
+    @username; a private chat is found by the name the person has in the directory (who) as well. The spellings of a name (Bohdan,
+    Bogdan) are found together; its other forms (Oleksandr: Alexander, Sasha, Alex) are not: try them too."""
+    words = query.strip()
+    close, known = await chats_like(words) if by_name(words) else ([], {})
     rows = await (await db()).fetch(
-        "SELECT *, count(*) OVER () AS total FROM v_dialogs "
-        f"WHERE ($1 = '' OR {as_shown('title')} ILIKE '%' || {as_shown('$1')} || '%' "
-        "OR username ILIKE $1 || '%') "
-        "AND (NOT $2 OR saved) ORDER BY saved DESC, last_date DESC NULLS LAST LIMIT $3",
-        like_escape(query.strip().lstrip("@")), only_saved, clamp(limit, 300))
+        "WITH found AS (SELECT *, "
+        f"($1 = '' OR {as_shown('title')} ILIKE '%' || {as_shown('$1')} || '%' OR coalesce(username, '') ILIKE $1 || '%') AS just_so FROM v_dialogs) "
+        "SELECT *, count(*) OVER () AS total FROM found WHERE (just_so OR id = ANY($4::bigint[])) "
+        "AND (NOT $2 OR saved) ORDER BY just_so DESC, saved DESC, last_date DESC NULLS LAST LIMIT $3",
+        like_escape(words.lstrip("@")), only_saved, clamp(limit, 300), close)
     if not rows and cfg.lite and not await (await db()).fetchval("SELECT 1 FROM dialogs LIMIT 1"):
         return await health() + tr("The list of chats has not been read yet: ask again in a minute.",
                                    "Список чатів ще не прочитано: спитай ще раз за хвилину.")
     if not rows:
-        return tr("Nothing found.", "Нічого не знайдено.") + await scope.some_only()
+        return tr("Nothing found.", "Нічого не знайдено.") + (tr(
+            " The name may be written otherwise: try its other forms (Oleksandr: Alexander, Sasha, Alex), or see who wrote in a period: search_saved with since and until.",
+            " Ім'я може бути записане інакше: спробуй інші його форми (Олександр: Александр, Alexander, Саша, Alex) або глянь, хто писав за період: search_saved з since і until.")
+            if by_name(words) else "") + await scope.some_only()
     lines = []
     for r in rows:
         tags = [r["kind"]]
+        if (name := known.get(r["id"])) and as_seen(name) != as_seen(r["title"] or ""):
+            tags.append(tr("in the directory: ", "у довіднику: ") + quoted(name, 80))
         if r["folders"]:
             tags.append(tr("folders: ", "папки: ") + ", ".join(r["folders"]))
         if r["saved"]:
@@ -1469,6 +1480,33 @@ async def list_chats(query: str = "", only_saved: bool = False, limit: int = 50,
     part += "." + only if (only := await scope.some_only()) else ""
     head = tr(f"Chats: {total}{part}\nid | title | last | marks\n", f"Чатів: {total}{part}\nid | назва | останнє | ознаки\n")
     return head + fit(lines, tr(f"Narrow the query{account_tip()}.", f"Звузь query{account_tip()}."), unit=tr("chats", "чатів"))
+
+
+def by_name(query: str) -> bool:
+    """Whether people and chats are looked for by a name: not by a @username, a number or "name (id 5)", which are of one alone."""
+    return bool(query) and shown_id(query) is None and not re.fullmatch(r"@.*|-?\d+", query, re.S)
+
+
+def in_name(query: str, name: str) -> bool:
+    """The query as an answer may have shown it, with round brackets for square ones."""
+    seen = as_seen(query.translate(_ROUND))   # nothing is left of what cannot be seen
+    return bool(seen) and seen in as_seen(name.translate(_ROUND)) or alike(query, name)
+
+
+async def chats_like(query: str) -> tuple[list[int], dict[int, str]]:
+    """The chats whose names are like the query, in whatever spelling, and of private ones the names the directory has for them."""
+    pool = await db()
+    people = [r for r in await pool.fetch("SELECT person_id, username, name FROM v_directory ORDER BY name DESC") if in_name(query, r["name"])]
+    ids = {r["person_id"]: r["name"] for r in people if r["person_id"]}
+    names = {r["username"].lower(): r["name"] for r in people if r["username"] and not r["person_id"]}   # nobody has met them in a saved chat
+    close, known = [], {}
+    for r in await pool.fetch("SELECT id, title, kind, username FROM v_dialogs"):
+        if r["kind"] == "user" and (name := ids.get(r["id"]) or names.get((r["username"] or "").lower())):
+            known[r["id"]] = name
+        elif not alike(query, f"{r['title']} {r['username'] or ''}"):
+            continue
+        close.append(r["id"])
+    return close, known
 
 
 def match_topic(topics: list[tuple[int, str]], topic: str | int) -> tuple[int, str]:
@@ -2601,13 +2639,15 @@ def named_group(name: str, have: dict[str, tuple[int, str]]) -> tuple[int, str]:
 
 @tool(READ, "user", title=("Look up people", "Довідник людей"),
       uk="""Довідник людей: ім'я, @username, роль, групи, чи з команди власника, чи термінові сповіщення. Групи - це групи людей
-    (відділи, бренди, проєкти), а не чати Telegram; перший рядок перелічує їх усі. query - частина імені, username, ролі чи назви
-    групи, порожньо - усі люди; group - лише люди цієї групи (точна назва).""")
+    (відділи, бренди, проєкти), а не чати Telegram; перший рядок перелічує їх усі. query - частина імені (і того, що в Telegram:
+    інше показано поруч), username, ролі чи назви групи, порожньо - усі люди; group - лише люди цієї групи (точна назва). Різні
+    написання імені (Bohdan, Bogdan) знаходяться всі разом; інші його форми (Олександр: Александр, Alexander, Саша, Alex) пробуй окремо.""")
 async def who(query: str = "", group: str | None = None) -> str:
     """The directory of people: name, @username, role, groups, whether they are in the owner's team, whether their messages to
     the owner raise urgent alerts. The groups are of people (departments, brands, projects), not Telegram chats; the first line lists
-    them all. query: a part of the name, username, role or the name of a group, empty: everybody; group: only the people of this group
-    (its exact name)."""
+    them all. query: a part of the name (the one in Telegram too: it is shown when it is another), username, role or the name of a group,
+    empty: everybody; group: only the people of this group (its exact name). The spellings of a name (Bohdan, Bogdan) are found together;
+    its other forms (Oleksandr: Alexander, Sasha, Alex) are not: try them too."""
     there = await people_groups.counted(await user_db())
     gid, name = named_group(group, {people_groups.key(g["name"]): (g["id"], g["name"]) for g in there}) if group else (None, "")
     if gid and not next(g["n"] for g in there if g["id"] == gid):
@@ -2626,14 +2666,19 @@ async def directory_text(query: str, group: int | None = None) -> str:
     like = f"ILIKE '%' || {person_shown('$1')} || '%'"
     # a name with an id is one person: without the search by words, which finds the id in a note too
     rows = await (await user_db()).fetch(
-        "SELECT * FROM v_directory WHERE (person_id = $2 OR $2 IS NULL AND ($1 = '' OR person_id::text = $1 "
-        f"OR {person_shown(everything)} {like} OR {in_group.format(f'{person_shown("g.name")} {like}')})) "
-        f"AND ($3::int IS NULL OR {in_group.format('g.id = $3')}) ORDER BY name",
+        "SELECT *, (person_id = $2 OR $2 IS NULL AND ($1 = '' OR person_id::text = $1 "
+        f"OR {person_shown(everything)} {like} OR {in_group.format(f'{person_shown("g.name")} {like}')})) AS found FROM v_directory "
+        f"WHERE ($3::int IS NULL OR {in_group.format('g.id = $3')}) ORDER BY name",
         like_escape(query.strip().lstrip("@")), shown_id(query), group)
+    called, words = await names_in_telegram([r["person_id"] for r in rows if r["person_id"]]), query.strip()
+    rows = [r for r in rows if r["found"] or by_name(words) and (
+        alike(words, f"{r['name']} {r['username'] or ''}") or any(in_name(words, name) for name in called.get(r["person_id"], ())))]
     # the people of one group stand together, those of none at the end; in one group that was asked for only the names count
     rows.sort(key=lambda r: (not r["team"], not r["alert"], *(() if group else (not r["groups"], [people_groups.key(g) for g in r["groups"]]))))
     if not rows:
-        return tr("Nobody found in the directory. To add: set_person.", "У довіднику нікого не знайдено. Додати - set_person.")
+        return tr("Nobody found in the directory. To add: set_person.", "У довіднику нікого не знайдено. Додати - set_person.") + (tr(
+            " Other forms of the name may be there (Oleksandr: Alexander, Sasha, Alex); people who are not in the directory: list_chats.",
+            " Там можуть бути інші форми імені (Олександр: Александр, Alexander, Саша, Alex); люди, яких у довіднику немає: list_chats.") if by_name(words) else "")
     out = []
     for r in rows:
         named = ", ".join(map(titled, r["groups"]))
@@ -2645,8 +2690,26 @@ async def directory_text(query: str, group: int | None = None) -> str:
         user = f" @{r['username']}" if r["username"] else ""
         pid = f" id {r['person_id']}" if r["person_id"] else ""
         note = f" ({r['note']})" if r["note"] else ""
-        out.append(mask(f"{titled(r['name'])}{user}{pid} | {'; '.join(tags)}{note}").replace("\n", " ⏎ "))
+        others = {as_seen(name): quoted(name, 60) for name in called.get(r["person_id"], ()) if as_seen(name) != as_seen(r["name"])}
+        others = ", ".join(others.values())
+        others = others and tr(f" (in Telegram: {others})", f" (у Telegram: {others})")
+        out.append(mask(f"{titled(r['name'])}{user}{pid}{others} | {'; '.join(tags)}{note}").replace("\n", " ⏎ "))
     return fit(out, tr("Narrow the query.", "Звузь query."), unit=tr("people", "людей"))
+
+
+async def names_in_telegram(ids: list[int]) -> dict[int, list[str]]:
+    """How people call themselves there; in every account, as each calls a contact in its own way. While there is a chat agents do not see, only a
+    name that stands where they do: the last one may be from that chat. find_people() is less strict, for a call that has the id."""
+    names = {}
+    for a in await mine():
+        for r in await (await scope.pools.get(a)).fetch(
+                "SELECT id, name FROM people p WHERE id = ANY($1::bigint[]) AND name <> '' AND ("
+                "NOT EXISTS (SELECT 1 FROM closed_chats) AND NOT EXISTS (SELECT 1 FROM chosen_only) "
+                f"OR {VISIBLE.format('p.id')} AND EXISTS (SELECT 1 FROM dialogs d WHERE d.id = p.id AND d.title = p.name) "
+                "OR p.id NOT IN (SELECT chat_id FROM closed_chats) AND (p.id, p.name) IN (SELECT m.sender_id, m.sender_name FROM messages m "
+                f"WHERE m.sender_id = ANY($1::bigint[]) AND NOT m.deleted AND {VISIBLE.format('m.chat_id')}))", ids):
+            names.setdefault(r["id"], []).append(r["name"])
+    return names
 
 
 async def find_people(where: str, *args) -> list[asyncpg.Record]:
@@ -2779,7 +2842,7 @@ async def set_person(person: str, name: str | None = None, role: str | None = No
             await journal.record(con, tr(f"directory, {'@' + username if username else pid} {action}: {changes}",
                                          f"довідник, {'@' + username if username else pid} {action}: {changes}"), "person", entry, was_so)
     roles_changed()
-    return f"{person}: {action}.\n" + await directory_text(str(pid) if pid else username)
+    return f"{person}: {action}.\n" + await directory_text(str(pid) if pid else f"@{username}")
 
 
 async def in_directory(people: list[str | int]) -> dict[int, str]:
@@ -2812,14 +2875,14 @@ async def in_directory(people: list[str | int]) -> dict[int, str]:
 @tool(DELETES, "user", title=("Change groups of people", "Змінити групи людей"),
       uk="""Групи людей довідника (who): відділи, бренди, проєкти; не чати Telegram і не папки чатів.
     action: create (people - одразу з людьми); add, remove - додати чи прибрати people; rename - нова назва to; merge - люди групи
-    group переходять у групу to, а group видаляється; delete - видалити групу, люди лишаються в довіднику. people - імена, як їх
-    показує who, @username або Telegram id тих, хто вже є в довіднику (set_person). rename, merge і delete - лише за прямим
+    group переходять у групу to, а group видаляється; delete - видалити групу, люди лишаються в довіднику. people - імена з довідника (у who
+    перше в рядку, не те, що в Telegram), @username або Telegram id тих, хто вже є в довіднику (set_person). rename, merge і delete - лише за прямим
     проханням власника.""")
 async def set_people_group(group: str, action: str, to: str | None = None, people: list[str | int] | None = None) -> str:
     """Groups of the people in the directory (who): departments, brands, projects; not Telegram chats, nor folders of chats.
     action: create (people: with these at once); add, remove: people into it or out of it; rename: to is the new name; merge: the people
     of group go into the group to, and group is deleted; delete: the group is deleted, its people stay in the directory. people: names
-    as who shows them, @usernames or Telegram ids, of those in the directory already (set_person). rename, merge and delete: only at the
+    of the directory (in who the first of a line, not the one in Telegram), @usernames or Telegram ids, of those in the directory already (set_person). rename, merge and delete: only at the
     owner's own direct request."""
     if action not in ("create", "add", "remove", "rename", "merge", "delete"):
         raise ValueError(tr("action: create, add, remove, rename, merge or delete", "action: create, add, remove, rename, merge або delete"))

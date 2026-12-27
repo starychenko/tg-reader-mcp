@@ -325,6 +325,26 @@ assert time.perf_counter() - _t < 2, time.perf_counter() - _t
 for _s in ("о 12.30, 1.5 кг, 24.12.2026", "24.12.26", "14.30", "1.250.000", "24.12.26.", "пункт 1.2.3.4.5", "2026.1.2.3"):
     assert defang(_s) == _s, defang(_s)
 
+# one name in different spellings: found by any of them, whichever stands in the chat
+from reader.spelling import alike
+for _names in ("Богдан БОГДАН Bohdan Bogdan Bokhdan", "Олександр Oleksandr", "Юлія Юлия Yuliia Yulia Julia Iuliia Юля", "Сергій Сергей Serhii Serhiy Sergiy Sergey",
+               "Андрій Андрей Andrii Andriy Andrey", "Євген Yevhen Evgen Ievgen", "Ярослав Yaroslav Iaroslav", "Щербак Shcherbak Scherbak", "Куценко Kutsenko", "Жанна Zhanna",
+               "Михайло Mykhailo Mihaylo", "Ігор Ihor Igor", "Наталія Наталья Nataliia Natalia", "Марʼяна Мар'яна Маряна Mariana", "Віктор Виктор Viktor Victor", "Ґудзь Гудзь Gudz Hudz",
+               "Яна Yana Iana", "Аня Anya Ania", "Анна Anna Ана", "Чуйко Chuiko", "Ілля Illia Ilya Илья", "Хома Khoma", "Мар´яна Марʼяна Mariana", "Діана Диана Diana",
+               "Сергєєв Сергеев Sergeev Sergeyev Serhieiev", "Андрєєв Андреев Andreev Andreyev", "Дмитрий Dmitry Dmitriy Dmitrii", "Юрій Юрий Yuriy Yuri Yurii Yury",
+               "Альона Алёна Alyona Aliona", "Альона Alona", "Алёна Алена Alena", "Артём Артьом Артем Artyom Artem", "Соловьёв Соловьев Соловйов Solovyov Solovyev", "Семён Семен Semyon Semen",
+               # typed on two keyboards: a Latin C, B and H, a Cyrillic а
+               "\u0043ергій Сергій Serhii", "\u0042іктор Віктор Viktor", "\u0048аталія Наталія Nataliia", "Boh\u0064\u0430n Богдан Bohdan"):
+    for _a in _names.split():
+        for _b in _names.split():
+            assert alike(_a, _b) and alike(_a, f"{_b} (робота) 👍"), (_a, _b)
+assert alike("коваль богдан", "Bohdan Koval | Rozetka") and alike("Олекс", "Oleksandr") and alike("bohdan", "bogdan_k") and alike("Розетка", "ТОВ «Rozetka»") and alike("Andri", "Андрій") and alike("Сергій", "Гай_Sergey")
+# another name, a short form (whoever asks knows those), a part of two or three letters, no letters at all
+for _a, _b in (("Богдан", "Роман"), ("Яна", "Анна"), ("Ян", "Yanina"), ("Саша", "Олександр"), ("Богдан Гай", "Bohdan Malyk"), ("Оля", "Olha"), ("богдан", "Небогдан"), ("Аня", "Анатолій"),
+               ("Діана", "Дана"), ("Катя", "Каталог іграшок"), ("Марія", "Марат"), ("Money", "Моніторинг цін"), ("Вітя", "Віта"), ("Юрій", "Юристи"), ("Валерій", "Валерія"), ("Аня", "Анна"),
+               ("2027", "227"), ("", "Богдан"), ("👍 | %_", "Богдан 👍"), ("Богдан", "")):
+    assert not alike(_a, _b), (_a, _b)
+
 # links
 assert msg_link(-1001234, "supergroup", 5) == "https://t.me/c/1234/5"
 assert msg_link(-1001234, "supergroup", 5, 3) == "https://t.me/c/1234/3/5"

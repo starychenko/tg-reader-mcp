@@ -387,6 +387,11 @@ async def rules_and_people(pool) -> None:
     await says(M.who("my team"), "Ann id 11")
     await says(M.who("urgent"), "Ann id 11")
     await says(M.who("nobody"), "Nobody found in the directory. To add: set_person.")
+    await pool.execute("INSERT INTO people (id, name) VALUES (11, 'Annette') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name")
+    await pool.execute("UPDATE messages SET sender_name = 'Annette' WHERE sender_id = 11 AND sender_name = 'Ann'")   # there is a closed chat: she is called so in one that is not
+    await says(M.who("annette"), 'Ann id 11 (in Telegram: "Annette") | my team; manager; urgent alerts')
+    await pool.execute("UPDATE messages SET sender_name = 'Ann' WHERE sender_id = 11 AND sender_name = 'Annette'")
+    await pool.execute("DELETE FROM people WHERE id = 11")
     await says(M.set_person("@bob_smith", name="Bob", role="buyer"), "@bob_smith: added.\nBob @bob_smith | buyer")
     await pool.execute("INSERT INTO people_groups (name, key) VALUES ('Sales', 'sales'), ('Empty one', 'empty one')")
     await says(M.set_person("@bob_smith", groups=["sales"]), "@bob_smith: updated.\n", "buyer; groups: Sales")
