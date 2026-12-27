@@ -710,7 +710,15 @@ async def state(pool) -> None:
         await pool.execute("DELETE FROM audit")
         await pool.execute("INSERT INTO audit (at, text) VALUES ($1, 'note=www.example.com')", AT)
         await notify.send_audit(pool)
+        for text in ("[links: https://example.com] a word", "done"):
+            n = await pool.fetchval("INSERT INTO audit (text, undone_at) VALUES ($1, now()) RETURNING id", text)
+        await pool.execute("INSERT INTO audit (text) VALUES ($1)", f"undone the change #{n}: done")
+        await notify.send_audit(pool)
+        await pool.execute("INSERT INTO audit (text) VALUES ($1)", f"undone the change #{n}: done")
+        await notify.send_audit(pool)
     english(sent[0], "<b>Data has been changed</b>", "\n04 Jun 22:30 note=[link]")
+    english(sent[1], " [link] a word\n", "done and undone: done")
+    english(sent[2], f" undone #{n}: done")
     # over is what was said in either language: it may have been changed in between
     stands = ("It stands still", "\u0421\u0442\u043e\u0457\u0442\u044c")
     for text in stands:

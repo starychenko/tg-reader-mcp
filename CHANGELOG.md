@@ -11,6 +11,8 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
   Before, an answer with half of the people looked like the whole one. Other forms of a name (`Александр`, `Саша`, `Alex`) are left to the agent, and the tools
   tell it to try them.
 - `list_chats` finds a private chat by the name the person has in your directory as well, not only by the one in Telegram.
+- Notices of the bot: a change and its undoing are one line, "done and undone". The undoing of a change you have already been told of is short: its number and
+  what it was. The journal keeps all of it.
 
 ### Fixed
 - `who` did not find a person by the name they have in Telegram if your directory calls them otherwise, and the agent could take a namesake for them. Now both

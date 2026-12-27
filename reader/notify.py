@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 import asyncpg
 
-from . import accounts, ahead, questions, settings
+from . import accounts, ahead, journal, questions, settings
 from .common import alert_key, get_state, sent_key, set_state
 from .config import SERVICE_CHATS, Config, cfg
 from .digest import DAY_TIME, alert, defang, msg_link, send
@@ -171,6 +171,44 @@ async def check_backup(pool: asyncpg.Pool) -> None:
 _audit_retry = {"at": 0.0, "wait": 60.0}
 
 
+LINES = 15   # one short message, however many changes: a looping agent cannot flood the owner
+_ENTRY = "id, at, text, account_id, chat_id, kind, ref, was, became, sent_at, undone_at"
+
+
+async def told_as(pool: asyncpg.Pool, rows: list) -> list[tuple[asyncpg.Record, str, int]]:
+    """How the entries are told, with how many of them each line stands for. A change that was undone before he heard of it is one line, with all
+    that its own would say; an undoing of what he knows of is its number and what it was. The entries themselves stay as they are."""
+    here, claims = {r["id"]: r for r in rows}, {r["id"]: n for r in rows if (n := journal.undoes(r["text"]))}
+    # before: how many stood in the same notice before it. The later ones may have been only counted there
+    changes = {r["id"]: r for r in await pool.fetch(f"SELECT {_ENTRY}, (SELECT count(*) FROM audit b WHERE b.sent_at = a.sent_at AND b.id < a.id) AS before "
+                                                    "FROM audit a WHERE id = ANY($1::bigint[])", list(claims.values()))}
+    changes |= {i: here[i] for i in changes if i in here}   # as they were when the rest was read: one may be undone at this moment
+    back = {i: changes[n] for i, n in claims.items() if n in changes and journal.is_undoing(here[i], changes[n])}
+    pairs = {}   # change: its undoing, which itself holds
+    for i, change in back.items():
+        if change["id"] in here and not here[i]["undone_at"]:
+            pairs.setdefault(change["id"], i)
+
+    def words(r) -> str:
+        change = back.get(r["id"])
+        if change is None or not change["sent_at"] and change["id"] not in here:
+            return _short(r["text"], 200)
+        if change["sent_at"] and change["before"] >= LINES:
+            what = _short(change["text"], 200)
+            return tr(f"undone #{change['id']}: {what}", f"скасовано #{change['id']}: {what}")
+        # the words of a message are told with the change itself; of a long one the end says more than the middle: what was done, after the title
+        what = " ".join((change["text"].split("\n")[0] if change["text"].startswith("Telegram, ") else change["text"]).split())
+        what = what if len(what) <= 100 else f"{what[:60]}…{what[-39:]}"
+        return tr(f"undone #{change['id']}: {what}", f"скасовано #{change['id']}: {what}")
+    return [(r, tr("done and undone: ", "зроблено і скасовано: ") + words(r), 2) if r["id"] in pairs else (r, words(r), 1)
+            for r in rows if r["id"] not in pairs.values()]
+
+
+def _short(text: str, most: int) -> str:
+    text = " ".join(text.split())   # one line each: no look-alike lines inside a change
+    return text[:most] + "…" * (len(text) > most)
+
+
 async def send_audit(pool: asyncpg.Pool) -> None:
     """Changes to trusted data (people, saved chats, decisions) the owner did not make himself, sent to him once: an
     agent's, and a rule the collector carried to a group's new id (its text says so).
@@ -180,19 +218,18 @@ async def send_audit(pool: asyncpg.Pool) -> None:
         return
     # what tells of a message still to be sent is kept until it is: a year ahead at most
     await pool.execute("DELETE FROM audit WHERE sent_at < now() - interval '90 days' AND NOT coalesce(ref, '') = ANY($1::text[])", [r["ref"] for r in await ahead.found(pool)])
-    rows = await pool.fetch("SELECT id, at, text FROM audit WHERE sent_at IS NULL ORDER BY id LIMIT 500")
+    rows = await pool.fetch(f"SELECT {_ENTRY} FROM audit WHERE sent_at IS NULL ORDER BY id LIMIT 500")
     if not rows:
         return
     tz = ZoneInfo(cfg.tz)
     lines = [tr("<b>Data has been changed</b> (if you did not ask for it, check)",
                 "<b>Змінено дані</b> (якщо ти цього не просив - перевір)")]
-    for r in rows[:15]:   # one short message, however many changes: a looping agent cannot flood the owner
-        text = " ".join(r["text"].split())   # one line each: no look-alike lines inside a change
-        text = text[:200] + "…" * (len(text) > 200)
+    told = await told_as(pool, rows)
+    for r, text, _ in told[:LINES]:
         lines.append(f"{r['at'].astimezone(tz).strftime(DAY_TIME)} {html.escape(defang(text))}")
-    if len(rows) > 15:
-        lines.append(tr(f"... and {len(rows) - 15} more changes (table audit)",
-                        f"... і ще {len(rows) - 15} змін (таблиця audit)"))
+    if more := sum(n for *_, n in told[LINES:]):
+        lines.append(tr(f"... and {more} more changes (table audit)",
+                        f"... і ще {more} змін (таблиця audit)"))
     try:
         await send("\n".join(lines))
     except Exception:

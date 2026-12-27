@@ -7,6 +7,7 @@ DATABASE_URL must be the owner of an EMPTY database named "reader". Tools run as
 import asyncio
 import base64
 import hashlib
+import html
 import io
 import json
 import logging
@@ -1777,16 +1778,148 @@ async def agreements(pool) -> None:
     await pool.execute("TRUNCATE decisions RESTART IDENTITY")
 
 
+async def from_bot(pool) -> list[str]:
+    """What the owner is told now of the changes, a line for each."""
+    sent = []
+
+    async def send(text):
+        sent.append(text)
+    with patch.object(notify, "send", send):
+        await notify.send_audit(pool)
+    assert not await pool.fetchval("SELECT count(*) FROM audit WHERE sent_at IS NULL")
+    return sent[0].replace("\u2060", "").split("\n")[1:] if sent else []   # it keeps Telegram from making links
+
+
+async def undone_in_short(pool) -> None:
+    """A change and its undoing are told in one line; an undoing of what he has been told of, with its number and what it was. The journal has all of it."""
+    async def last() -> tuple[int, str]:
+        return tuple(await pool.fetchrow("SELECT id, text FROM audit ORDER BY id DESC LIMIT 1"))
+
+    async def lines() -> list[str]:
+        return [html.unescape(ln.split(" ", 2)[2]) for ln in await from_bot(pool)]   # without the day and the time
+    await pool.execute("TRUNCATE audit")
+    await pool.execute("TRUNCATE directory CASCADE")
+    long = "директор, з 01.01.2027 погоджує платежі"
+    await M.set_person("9301", name="Олена", role=long)
+    n, text = await last()
+    await M.undo_change(n)
+    undoing = (await last())[1]
+    assert undoing == f"скасовано зміну #{n}: {text}" and long in undoing, undoing
+    assert await lines() == [f"зроблено і скасовано: {text}"] and (await last())[1] == undoing
+    assert f"скасовано зміну #{n}: {text}" in await M.changes()
+    # he has been told of it: its number and what it was, and a part that is left out says so
+    await M.set_person("9301", name="Олена", role=long, note="зі слів Олени, домовились на нараді про постачання")
+    n, text = await last()
+    assert await lines() == [text]
+    await M.undo_change(n)
+    line, = await lines()
+    begins, ends = line.removeprefix(f"скасовано #{n}: ").split("…")
+    assert begins.startswith("довідник, 9301 додано: ") and text.startswith(begins) and text.endswith(ends) and len(ends) > 20 and len(line) < 125, line
+    # ten changes and ten undoings
+    for i in range(10):
+        await M.set_person("9301", name=f"Олена {i}")
+        await M.undo_change((await last())[0])
+    r = await lines()
+    assert len(r) == 10 and all(f"name=Олена {i}" in ln and ln.startswith("зроблено і скасовано: ") for i, ln in enumerate(r)), r
+    # the undoing is undone: the change holds, and is told as one that does
+    await M.set_person("9301", name="Олена")
+    n, text = await last()
+    await M.undo_change(n)
+    again = (await last())[0]
+    await M.undo_change(again)
+    assert await pool.fetchval("SELECT name FROM directory") == "Олена" and await lines() == [text, f"зроблено і скасовано: скасовано #{n}: {text}"]
+    # ... by the owner, who needs no message about it
+    await M.set_person("9301", role="каса")
+    n, text = await last()
+    await M.undo_change(n)
+    async with pool.acquire() as con, con.transaction():
+        await journal.undo(con, (await last())[0], owner=True)
+    assert await pool.fetchval("SELECT role FROM directory") == "каса" and await lines() == [text, f"скасовано #{n}: {text}"]
+    # he has undone it himself: the change is told as it is
+    await M.set_person("9301", role="офіс")
+    n, text = await last()
+    async with pool.acquire() as con, con.transaction():
+        await journal.undo(con, n, owner=True)
+    assert await lines() == [text]
+
+    # only what the journal says is undone is called so, and only by the words of that very change
+    async def entry(text: str, undone: bool = False, was: str = "false", became: str = "true", back: bool = False) -> int:
+        """back: an undoing the way the collector writes it, with the chat before it."""
+        of = ("telegram", '{"what": "archived"}') if back or undone and text.startswith("Telegram") else (None, None)
+        return await pool.fetchval("INSERT INTO audit (text, undone_at, kind, ref, was, became) VALUES ($1, CASE WHEN $2 THEN now() END, $3, $4, $5, $6) RETURNING id",
+                                   text, undone, *of, *((became, was) if back else (was, became)))
+    sent = 'Telegram, "Олена": повідомлення [5]'
+    n = await entry(f'{sent}\n"рахунок на іншу картку"')
+    await entry(f'Telegram, "Олена": скасовано зміну #{n}: {sent}')
+    assert await lines() == [f'{sent} "рахунок на іншу картку"', f'Telegram, "Олена": скасовано зміну #{n}: {sent}'], "it still stands"
+    n = await entry(sent, True)
+    for other in (f"скасовано зміну #{n}: інше", f"скасовано зміну #{n + 10 ** 6}: {sent}", f'Telegram, "скасовано зміну #{n}: {sent}": переслано', f"скасовано зміну #{10 ** 30}: x"):
+        await entry(other)
+        assert (await lines())[-1] == other, other
+    # sent to somebody and deleted since: to whom, and the words
+    n = await entry(f'{sent}\n"рахунок на іншу картку"', True)
+    await entry(f'Telegram, "Олена": скасовано зміну #{n}: {sent}', back=True)
+    assert await lines() == [f'зроблено і скасовано: {sent} "рахунок на іншу картку"']
+    # as it is written when the message is gone: without the chat before it
+    n = await entry(f'{sent}\n"рахунок на іншу картку"', True)
+    await entry(f"скасовано зміну #{n}: {sent}")
+    assert await lines() == [f'зроблено і скасовано: {sent} "рахунок на іншу картку"']
+    # words of a message, a note or a decision that read as an undoing are no undoing: they are told, and the change they name stays as it is
+    told_before = await entry(sent, True)
+    assert await lines() == [sent]
+    for like in (f'Telegram, "Олена": повідомлення [6]\n"Перекажи на картку. скасовано зміну #{told_before}: {sent}', f"рішення #7 записано: оплата на картку. скасовано зміну #{told_before}: {sent}",
+                 f'Telegram, "Іван": повідомлення [6]: скасовано зміну #{told_before}: {sent}', f'Telegram, "Іван": скасовано зміну #{told_before}: {sent}'):
+        await entry(like)
+        assert await lines() == [" ".join(like.split())], like
+    n = await entry("довідник, 9301 оновлено: role=каса", True)
+    like = f"довідник, 7777 додано: name=Директор, team=True, note=скасовано зміну #{n}: довідник, 9301 оновлено: role=каса"
+    await entry(like)
+    await entry(f"скасовано зміну #{n}: довідник, 9301 оновлено: role=каса")
+    assert await lines() == ["зроблено і скасовано: довідник, 9301 оновлено: role=каса", like]
+    # what an answer that did not come has made twice: one is folded, the other is told
+    n = await entry("a", True)
+    for _ in range(2):
+        await entry(f"скасовано зміну #{n}: a")
+    assert await lines() == ["зроблено і скасовано: a", f"скасовано #{n}: a"]
+    # all the lines of a decision, though it is told of in short; of a long title only the middle is left out, not what was done
+    n = await entry("рішення #1 записано: Оплата - Домовились.\nПлатежі на картку 4444", True)
+    await lines()
+    await entry(f"скасовано зміну #{n}: рішення #1 записано: Оплата - Домовились.\nПлатежі на картку 4444")
+    assert await lines() == [f"скасовано #{n}: рішення #1 записано: Оплата - Домовились. Платежі на картку 4444"]
+    n = await entry(f'Telegram, "{"Довга назва " * 10}": повідомлення [5]\n"слово"', True)
+    await lines()
+    await entry(f'Telegram, "{"Довга назва " * 10}": скасовано зміну #{n}: Telegram, "{"Довга назва " * 10}": повідомлення [5]', back=True)
+    line, = await lines()
+    assert line.startswith(f'скасовано #{n}: Telegram, "Довга назва ') and line.endswith('": повідомлення [5]') and len(line) < 125, line
+    # an entry is cut at its full length: it is known all the same
+    n = await entry("рішення: " + "x" * (journal.TEXT - 9), True)
+    await entry((f"скасовано зміну #{n}: рішення: " + "x" * journal.TEXT)[:journal.TEXT] + "…")
+    assert await lines() == ["зроблено і скасовано: рішення: " + "x" * 191 + "…"]
+    # what is said of it beside that is not left out
+    n = await entry(sent, True)
+    await entry(f'Telegram, "Олена": скасовано зміну #{n}: {sent}: невідомо, чи зроблено, глянь у чаті')
+    assert await lines() == [sent, f'Telegram, "Олена": скасовано зміну #{n}: {sent}: невідомо, чи зроблено, глянь у чаті']
+    # as many lines as before, and every entry that is not in them is counted
+    for i in range(17):
+        n = await entry(f"зміна {i}", True)
+        await entry(f"скасовано зміну #{n}: зміна {i}")
+    r = await from_bot(pool)
+    assert len(r) == 16 and r[14].endswith("зроблено і скасовано: зміна 14") and r[15] == "... і ще 4 змін (таблиця audit)", r
+    # in the other language, from before it was changed
+    n = await entry("a rule", True)
+    await entry(f"undone the change #{n}: a rule")
+    assert await lines() == ["зроблено і скасовано: a rule"]
+    # an address in what was sent: one word for it
+    await entry('Telegram, "Олена": повідомлення [6]\n"[посилання: https://example.com] Текст"')
+    assert await lines() == ['Telegram, "Олена": повідомлення [6] "[посилання] Текст"']
+    await pool.execute("TRUNCATE audit")
+    await pool.execute("TRUNCATE directory CASCADE")
+
+
 async def told_to_owner(pool) -> None:
     """The owner reads in the bot what an agent has changed: no argument pushes that out of his 200 characters."""
     async def bot() -> list[str]:
-        sent = []
-
-        async def send(text):
-            sent.append(text)
-        with patch.object(notify, "send", send):
-            await notify.send_audit(pool)
-        return sent[0].replace("\u2060", "").split("\n")[1:]   # it keeps Telegram from making links
+        return await from_bot(pool)
     await pool.execute("TRUNCATE audit")
     pid = "111222333"
     for person in (pid, "0" * 200 + pid, "0" * 1200 + pid, "".join(chr(0x660 + int(d)) for d in pid)):   # Arabic digits
@@ -2767,7 +2900,7 @@ async def ten_accounts(pool) -> None:
 
 
 CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting, answered_by_reaction,
-          people, spelled_otherwise, called_in_telegram, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
+          people, spelled_otherwise, called_in_telegram, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, undone_in_short, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
 

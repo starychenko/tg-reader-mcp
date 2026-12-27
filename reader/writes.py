@@ -1053,7 +1053,7 @@ class Writer:
         if not _same(now, became) and not _same(now, was):
             raise ValueError(journal.changed_since(change_id))
         what = r["text"].split("\n")[0]   # without the words: _quoted()
-        words = tr(f"undone the change #{change_id}: {what}", f"скасовано зміну #{change_id}: {what}")
+        words = journal.undoing(change_id, what)
         self.owners = owner   # they may have turned writing off since: that is about agents
         try:
             if _same(now, was):   # by the owner himself, or a moment ago, when the answer did not come
