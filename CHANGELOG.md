@@ -5,13 +5,18 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-27
+
+An agent now finds a person or a chat however the name is written, and knows that you have answered when you have only put a reaction. The bot's notices of
+what an agent has done are shorter. There are no new tools or settings, and the database is the same as in 1.2: updating needs nothing else, and you can go back.
+
 ### Changed
-- `waiting_for_me`: your reaction is an answer. In a private chat it answers that message and the older ones, in a group only the message it is on.
+- `waiting_for_me`: your reaction is an answer. In a private chat it answers that message and the older ones, in a group only the message it is on, with its album.
 - `list_chats` and `who` find a name in all its spellings at once: `Олександр` and `Oleksandr`, `Сергій` and `Sergey`, `Ihor` and `Igor`, with the words in any order.
   Before, an answer with half of the people looked like the whole one. Other forms of a name (`Александр`, `Саша`, `Alex`) are left to the agent, and the tools
   tell it to try them.
 - `list_chats` finds a private chat by the name the person has in your directory as well, not only by the one in Telegram.
-- Notices of the bot: a change and its undoing are one line, "done and undone". The undoing of a change you have already been told of is short: its number and
+- Notices of the bot (server): a change and its undoing are one line, "done and undone". The undoing of a change you have already been told of is short: its number and
   what it was. The journal keeps all of it.
 
 ### Fixed
@@ -348,7 +353,8 @@ light edition, OAuth and events have passed tests with stand-ins, but have not b
 - Щоденні резервні копії, `deploy.sh` з тестами і перевіркою, обмеження памʼяті процесів Postgres, CI з чотирма
   наборами тестів.
 
-[Unreleased]: https://github.com/starychenko/tg-reader-mcp/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/starychenko/tg-reader-mcp/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/starychenko/tg-reader-mcp/compare/v1.2.1...v1.3.0
 [1.2.1]: https://github.com/starychenko/tg-reader-mcp/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/starychenko/tg-reader-mcp/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/starychenko/tg-reader-mcp/releases/tag/v1.1.0
