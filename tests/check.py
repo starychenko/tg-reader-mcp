@@ -332,7 +332,7 @@ for _names in ("Богдан БОГДАН Bohdan Bogdan Bokhdan", "Олекса�
                "Михайло Mykhailo Mihaylo", "Ігор Ihor Igor", "Наталія Наталья Nataliia Natalia", "Марʼяна Мар'яна Маряна Mariana", "Віктор Виктор Viktor Victor", "Ґудзь Гудзь Gudz Hudz",
                "Яна Yana Iana", "Аня Anya Ania", "Анна Anna Ана", "Чуйко Chuiko", "Ілля Illia Ilya Илья", "Хома Khoma", "Мар´яна Марʼяна Mariana", "Діана Диана Diana",
                "Сергєєв Сергеев Sergeev Sergeyev Serhieiev", "Андрєєв Андреев Andreev Andreyev", "Дмитрий Dmitry Dmitriy Dmitrii", "Юрій Юрий Yuriy Yuri Yurii Yury",
-               "Альона Алёна Alyona Aliona", "Альона Alona", "Алёна Алена Alena", "Артём Артьом Артем Artyom Artem", "Соловьёв Соловьев Соловйов Solovyov Solovyev", "Семён Семен Semyon Semen",
+               "Альона Алёна Alyona Aliona", "Альона Alona", "Алёна Алена Alena", "Артём Артьом Артем Artyom Artem", "Соловьёв Соловьев Соловйов Solovyov Solovyev", "Семён Семен Semyon Semen", "Ёлкин Елкин", "Ёлкин Yolkin",
                # typed on two keyboards: a Latin C, B and H, a Cyrillic а
                "\u0043ергій Сергій Serhii", "\u0042іктор Віктор Viktor", "\u0048аталія Наталія Nataliia", "Boh\u0064\u0430n Богдан Bohdan"):
     for _a in _names.split():

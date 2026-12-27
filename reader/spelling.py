@@ -17,6 +17,7 @@ _ENDING = "į"   # Сергій, Сергей, Serhii: the same as a single i (D
 _DOUBLED = (re.compile(r"([^\W\d_])\1+"), r"\1")   # Anna, Mariia
 _SOUNDS = [(re.compile(what), to) for what, to in (
     (r"\B[ie]i\b", _ENDING), _DOUBLED, (r"\bie", "e"), (r"\Bi([eu])", r"\1"), _DOUBLED)]   # Yevhen, Evgen; Сергєєв, Сергеев
+_FIRST = re.compile(r"(?<![^\W_])ё")   # Ёлкин: Елкин, Yolkin
 _SOFT = re.compile("ё|ьо")
 _SOFT_O = re.compile(r"\Bio\B")   # Альона, Алёна: written with an e as well as with an o
 
@@ -34,13 +35,14 @@ def _one_keyboard(word: re.Match) -> str:
 def _words(text: str) -> tuple[frozenset[str], ...]:
     """Of every word, how it sounds: mostly in one way."""
     text = unicodedata.normalize("NFKC", text.replace("´", "'")).lower()
-    text = _SOFT.sub("io", re.sub(r"[^\W\d_]+", _one_keyboard, text))
-    text = "".join(c for c in unicodedata.normalize("NFD", text) if not unicodedata.combining(c))
-    for pair, one in _PAIRS:
-        text = pair.sub(one, text)
+    text = re.sub(r"[^\W\d_]+", _one_keyboard, text)
     ways = []
-    for vowel in "eo":
-        way = _SOFT_O.sub(vowel, text.translate(_LETTERS).replace("_", " "))
+    for vowel, first in (("e", "e"), ("o", "io")):
+        way = _SOFT.sub("io", _FIRST.sub(first, text))
+        way = "".join(c for c in unicodedata.normalize("NFD", way) if not unicodedata.combining(c))
+        for pair, one in _PAIRS:
+            way = pair.sub(one, way)
+        way = _SOFT_O.sub(vowel, way.translate(_LETTERS).replace("_", " "))
         for what, to in _SOUNDS:
             way = what.sub(to, way)
         ways.append(re.findall(r"\w+", way))
