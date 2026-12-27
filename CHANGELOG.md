@@ -5,6 +5,9 @@ The format is that of [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), 
 
 ## [Unreleased]
 
+### Fixed
+- An address in the bot's notice of a change took the bracket after it along: `[links: [link] Text` instead of `[link] Text`.
+
 ## [1.2.1] - 2026-12-26
 
 The program itself is the same as in 1.2.0. What is new is where you get it from.

@@ -15,7 +15,7 @@ from reader import config
 _CYR = re.compile("[\u0400-\u04ff]")
 # these know the words of both languages at once: secrets in a text, letters that look alike, names of the owner, forms of words
 _ANY_LANGUAGE = {"_TAGS", "_LISTS", "_CHOICE", "_LAB", "_LAB_CYR", "_NO_SUM", "_NOT_VALUE", "LABELLED_RES", "LIST_RES", "CARD_WORD", "CODE_WORD", "_ALIKE", "_ME_ALIKE", "_ME", "OWNER_NAMES",
-                 "PAGE", "_NUMBERS", "_UNIT", "_CYRILLIC", "_ANNOUNCES", "PANEL_NOTE", "REGULAR_NOTE", "folders", "urgent_words"}
+                 "PAGE", "_NUMBERS", "_UNIT", "_CYRILLIC", "_ANNOUNCES", "PANEL_NOTE", "REGULAR_NOTE", "folders", "urgent_words", "LISTED_RE"}
 # migrate.py moves only a database older than the first public version; terms.py is about Ukrainian words. The pairs in these are looked at
 # all the same
 _UKRAINIAN = {"migrate", "terms"}

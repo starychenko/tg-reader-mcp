@@ -112,8 +112,13 @@ Rules:
 
 LABELS = {"task": tr("On you", "На тобі"), "question": tr("You are asked", "Питають тебе"), "deadline": tr("Deadlines", "Строки"),
           "mention": tr("You are mentioned", "Згадали"), "fyi": tr("Worth knowing", "Варто знати")}
-URL_RE = re.compile(r"(https?://\S+|www\.\S+|\b[\w-]+(\.[\w-]+)*\.(com|ua|net|org|io|me|ru|xyz|info|biz|link|app)\b\S*)",
+# an address goes on to a space, to "…" where a text was cut, or to a bracket that was opened before it
+_REST = r"(?:\[[^\s\[\]…]*\]|[^\s\]…])"
+URL_RE = re.compile(rf"(https?://{_REST}+|www\.{_REST}+|\b[\w-]+(\.[\w-]+)*\.(com|ua|net|org|io|me|ru|xyz|info|biz|link|app)\b{_REST}*)",
                     re.IGNORECASE)
+# our own words about the addresses of a message (writes.py): each is said to be one below, and once is enough
+_ONE = r"(?:https?://|www\.)(?:\[[^\s\[\]…]*\]|[^\s\[\]…])+"   # no "[" alone: from each of many such labels it would be read to the end of the text
+LISTED_RE = re.compile(rf"\[(?:links?|посилання): ({_ONE}(?: {_ONE})*)(?:\]|(?=…))", re.IGNORECASE)
 LINK_RE = re.compile(r"(?<=\S)\.(?=[^\W\d_])|:(?=//)")   # the dot before any zone there is, the colon of any scheme
 IP_RE = re.compile(IP)
 
@@ -121,7 +126,8 @@ IP_RE = re.compile(IP)
 def defang(text: str) -> str:
     """Text of other people in a trusted DM: no clickable links or @mentions planted through chat messages. What only may
     be an address ("звіт.xlsx" looks like one) stays readable, see unlinked()."""
-    return unlinked(URL_RE.sub(tr("[link]", "[посилання]"), text))
+    link = tr("[link]", "[посилання]")
+    return unlinked(URL_RE.sub(link, LISTED_RE.sub(lambda m: URL_RE.sub(link, m[1]), text)))
 
 
 def unlinked(text: str) -> str:
