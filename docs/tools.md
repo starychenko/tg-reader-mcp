@@ -99,9 +99,11 @@ attachment, the sheets of a parsed file, the link `https://t.me/c/...`. From the
 ### `waiting_for_me`
 What has been waiting for the owner's answer over the last `days` days (7, up to 90). In private chats: only the other person has written since
 the owner's last message. In groups: somebody mentioned the owner or replied to them, and the owner has written nothing in that chat since (in a
-forum, in that topic) from any of their accounts. It is a heuristic: a message the owner read and chose not to answer is here too. Up to 3
-messages a chat, `limit` chats (30, up to 100); `chat`: only one chat. What the owner has not read yet, in any chat, is in
-[`read_unread`](#read_unread).
+forum, in that topic) from any of their accounts. A reaction of the owner is an answer too: in a private chat to that message and the older ones,
+in a group only to the message it is on, and to the photos or files sent together with it; one from another account of theirs is seen while
+Telegram names who has reacted. Reactions are as they were when the message was last read. It is a heuristic: a message the owner read and chose
+not to answer is here too. Up to 3 messages a chat, `limit` chats (30, up to 100); `chat`: only one chat. What the owner has not read yet, in any
+chat, is in [`read_unread`](#read_unread).
 
 ## Live (right from Telegram)
 

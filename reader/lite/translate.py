@@ -14,6 +14,7 @@ _ESCAPES = {"n": "\n", "t": "\t", "r": "\r"}
 _LIT = "\x01(\\d+)\x02"      # a quoted text while the rest is changed
 _RULES = [(re.compile(pattern), new) for pattern, new in (
     (r"\$(\d+)", r"?\1"),
+    (r"(\w+\.\w+) @> ANY ?\((\?\d+)::jsonb\[\]\)", r"json_holds(\1, \2)"),
     (r"= ANY ?\((\?\d+)(?:::\w+(?:\[\])?)?\)", r"IN (SELECT value FROM json_each(\1))"),
     (r"= ANY ?\(ARRAY(\(SELECT [^()]*\))\)", r"IN \1"),
     (r"<> ALL ?\(ARRAY(\(SELECT [^()]*\))\)", r"NOT IN \1"),

@@ -1746,12 +1746,15 @@ def live_dates(since: str | None, until: str | None) -> dict:
 @tool(READ, "all", title=("What waits for an answer", "Що чекає відповіді"),
       uk="""Що чекає відповіді власника у збережених чатах (days - за скільки останніх днів): особисті чати, де після його останнього
     повідомлення писав лише співрозмовник; у групах - згадки власника і відповіді на його повідомлення, поки він нічого не написав
-    у тому чаті (у форумі - у тій темі). Евристика: прочитане й лишене без відповіді теж тут.""")
+    у тому чаті (у форумі - у тій темі). Реакція власника - теж відповідь: в особистому чаті на це повідомлення і старіші, у групі -
+    лише на це; реакції відомі на час, коли повідомлення востаннє прочитано. Евристика: прочитане й лишене без відповіді теж тут.""")
 async def waiting_for_me(days: int = 7, chat: str | int | None = None, limit: int = 30,
                          account: AccountArg = None) -> str:
     """What waits for the owner's answer in the saved chats (days: in how many last days): private chats where only the other
     person has written since the owner's last message; in groups, mentions of the owner and answers to his messages, until he writes
-    anything in that chat (in a forum: in that topic). A heuristic: what he has read and left without an answer is here too."""
+    anything in that chat (in a forum: in that topic). A reaction of the owner is an answer too: in a private chat to that message and the
+    older ones, in a group to that one alone; reactions are known as of when the message was last read. A heuristic: what he has read
+    and left without an answer is here too."""
     await load_roles()
     await load_topics()
     pool = await db()
@@ -1761,10 +1764,15 @@ async def waiting_for_me(days: int = 7, chat: str | int | None = None, limit: in
     if chat is not None and str(chat).strip():
         chat_id, _ = await saved_chat(chat)
     me_too = [a.tg_id for a in await mine() if a.tg_id and a.id != chosen().id]   # the owner under his other accounts
+    # in the reactions of a message: his own, and one of those Telegram names when it is from another account
+    his = ['[{"mine": true}]', *(f'[{{"by": [{{"id": {i}}}]}}]' for i in me_too)]
     rows = await pool.fetch(
         """WITH mine AS MATERIALIZED (   -- read once: no index finds what he wrote from another account
              SELECT chat_id, date, reply_to, topic_id FROM messages
              WHERE sender_id = ANY($3::bigint[]) AND NOT deleted AND date > now() - make_interval(days => $1)),
+           reacted AS MATERIALIZED (   -- up to which message of a private chat; two of one second only their numbers tell apart
+             SELECT m.chat_id, max(m.msg_id) AS msg_id FROM messages m JOIN open_chats c ON c.id = m.chat_id AND c.kind = 'user'
+             WHERE m.reactions @> ANY($4::jsonb[]) AND NOT m.deleted AND m.date > now() - make_interval(days => $1) GROUP BY m.chat_id),
            w AS (
              SELECT m.*, c.title AS chat, c.kind FROM messages m JOIN open_chats c ON c.id = m.chat_id
              WHERE NOT m.deleted AND NOT m.out AND m.date > now() - make_interval(days => $1)
@@ -1775,11 +1783,19 @@ async def waiting_for_me(days: int = 7, chat: str | int | None = None, limit: in
                                AND o.date >= m.date AND (c.kind = 'user' OR o.reply_to = m.msg_id
                                                          OR coalesce(o.topic_id, 1) = coalesce(m.topic_id, 1)))
                AND NOT EXISTS (SELECT 1 FROM mine o WHERE o.chat_id = m.chat_id AND o.date >= m.date
-                               AND (o.reply_to = m.msg_id OR coalesce(o.topic_id, 1) = coalesce(m.topic_id, 1)))),
+                               AND (o.reply_to = m.msg_id OR coalesce(o.topic_id, 1) = coalesce(m.topic_id, 1)))
+               AND (m.reactions @> ANY($4::jsonb[])) IS NOT TRUE
+               AND NOT EXISTS (SELECT 1 FROM reacted o WHERE o.chat_id = m.chat_id AND o.msg_id > m.msg_id)
+               -- an album: Telegram keeps the reaction on the first of its messages, and there are ten at most, of photos and videos or of files.
+               -- It is not stored which are one: those of one sender and one second
+               AND NOT EXISTS (SELECT 1 FROM messages o WHERE m.media_kind IN ('photo', 'video', 'doc') AND o.chat_id = m.chat_id AND o.msg_id BETWEEN m.msg_id - 9 AND m.msg_id - 1
+                               AND o.date = m.date AND o.media_kind IN ('photo', 'video', 'doc') AND (o.media_kind = 'doc') = (m.media_kind = 'doc')
+                               AND o.sender_id IS NOT DISTINCT FROM m.sender_id AND o.fwd_from IS NOT DISTINCT FROM m.fwd_from
+                               AND NOT o.deleted AND o.reactions @> ANY($4::jsonb[]))),
            r AS (SELECT w.*, row_number() OVER (PARTITION BY chat_id ORDER BY date DESC) AS rn,
                         count(*) OVER (PARTITION BY chat_id) AS n, min(date) OVER (PARTITION BY chat_id) AS since,
                         max(date) OVER (PARTITION BY chat_id) AS last FROM w)
-           SELECT * FROM r WHERE rn <= 3 ORDER BY last DESC, chat_id, date""", days, chat_id, me_too)
+           SELECT * FROM r WHERE rn <= 3 ORDER BY last DESC, chat_id, date""", days, chat_id, me_too, his)
     span = tr(f"in the last {days} days", f"за {days} дн.") + ("" if chat_id is None else tr(" in this chat", " у цьому чаті"))
     if not rows:
         return note + tr(f"Nothing is waiting for the owner's answer {span} (in the saved chats).",

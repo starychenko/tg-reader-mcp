@@ -1,5 +1,6 @@
 # Copyright (c) 2026 Yevhenii Starychenko. AGPL-3.0-only with the additional terms of NOTICE.
 """Functions of Postgres that our SQL uses and SQLite has not, or has for English letters only."""
+import json
 import re
 import sqlite3
 from datetime import date
@@ -88,6 +89,23 @@ def _table(old: str, new: str) -> dict:
     return {ord(c): new[i] if i < len(new) else None for i, c in reversed(list(enumerate(old)))}
 
 
+def _holds(value, part) -> bool:
+    """value @> part of Postgres."""
+    if isinstance(part, dict):
+        return isinstance(value, dict) and all(k in value and _holds(value[k], v) for k, v in part.items())
+    if isinstance(part, list):
+        return isinstance(value, list) and all(any(_holds(x, y) for x in value) for y in part)
+    return type(value) is type(part) and value == part
+
+
+def json_holds(value, parts):
+    """value @> ANY(parts). parts: a list of JSON texts, itself JSON."""
+    if value is None or parts is None:
+        return None
+    value = json.loads(value)
+    return any(_holds(value, json.loads(p)) for p in json.loads(parts))
+
+
 def num(text) -> float | None:
     """A number as 1C and Excel write it in text: num() of schema/core.sql."""
     s = _UNIT.sub("", _SPACES.sub("", str(text if text is not None else "")).replace("−", "-").replace("–", "-"))
@@ -129,6 +147,7 @@ def register(con: sqlite3.Connection, patterns: bool = True) -> None:
     one("like", 2, like)
     one("like", 3, like)
     one("translate", 3, _translate)
+    one("json_holds", 2, json_holds)
     one("starts_with", 2, lambda s, p: None if s is None or p is None else s.startswith(p))
     one("concat_ws", -1, lambda sep, *parts: str(sep).join(str(p) for p in parts if p is not None))
     one("num", 1, num)

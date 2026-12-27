@@ -664,6 +664,69 @@ async def waiting(pool) -> None:
     assert "нагадування собі" in r and "глянь накладну" in r, r
 
 
+async def answered_by_reaction(pool) -> None:
+    """His reaction is an answer: in a private chat to that message and to those before it, in a group to that message alone."""
+    ivan, group, thumb = 9201, -502, {"emoji": "👍", "count": 1}
+    his, hers = json.dumps([{**thumb, "emoji": "🔥"}, {**thumb, "mine": True}]), json.dumps([{**thumb, "by": [{"id": ivan, "name": '"mine": true}'}]}])
+    await pool.execute("INSERT INTO chats (id, title, kind, enabled) VALUES ($1, 'Іван', 'user', true), ($2, 'Зміна', 'group', true)", ivan, group)
+
+    async def waits(chat: int) -> list[str]:
+        return sorted(re.findall(r"слово (\d)", await M.waiting_for_me(chat=chat, account=1)))
+
+    async def reacted(chat: int, msg_id: int, reactions: str | None) -> None:
+        await pool.execute("UPDATE messages SET reactions = $3 WHERE chat_id = $1 AND msg_id = $2", chat, msg_id, reactions)
+    for chat in (ivan, group):
+        for n, minutes in ((1, 9), (2, 5), (3, 5)):   # the last two within one second: which came later its number says
+            await message(pool, chat, n, f"слово {n}", minutes, sender_id=ivan, sender_name="Іван", mentioned=chat == group)
+        assert await waits(chat) == ["1", "2", "3"]
+        await reacted(chat, 2, hers)
+        assert await waits(chat) == ["1", "2", "3"], "somebody else's"
+        await reacted(chat, 2, his)
+        assert await waits(chat) == (["3"] if chat == ivan else ["1", "3"]), await waits(chat)
+        await reacted(chat, 3, his)
+        assert await waits(chat) == ([] if chat == ivan else ["1"]), await waits(chat)
+        await reacted(chat, 3, None)   # taken off
+        await reacted(chat, 2, None)
+        assert await waits(chat) == ["1", "2", "3"]
+    # an album is one message to him: its reaction stands on the first of them
+    for chat in (ivan, group):
+        for n in (5, 6, 7):
+            await message(pool, chat, n, f"слово {n}", 3, sender_id=ivan, sender_name="Іван", mentioned=chat == group)
+        await message(pool, chat, 8, "слово 8", 3, sender_id=ivan, sender_name="Іван", mentioned=chat == group)
+        await pool.execute("UPDATE messages SET media_kind = 'photo', date = (SELECT date FROM messages WHERE chat_id = $1 AND msg_id = 5) WHERE chat_id = $1 AND msg_id IN (5, 6, 7)", chat)
+        await pool.execute("UPDATE messages SET date = (SELECT date FROM messages WHERE chat_id = $1 AND msg_id = 5) WHERE chat_id = $1 AND msg_id = 8", chat)
+        await reacted(chat, 5, his)
+        await pool.execute("UPDATE messages SET deleted = true WHERE chat_id = $1 AND msg_id < 5", chat)
+        assert await waits(chat) == ["8"], await waits(chat)
+        await pool.execute("DELETE FROM messages WHERE chat_id = $1 AND msg_id > 4", chat)
+        await pool.execute("UPDATE messages SET deleted = false WHERE chat_id = $1", chat)
+    # the same second is no album yet: another person, another place it is forwarded from, what Telegram does not put together
+    await pool.execute("UPDATE messages SET deleted = true WHERE chat_id = $1", group)
+    for first, second, sender, source in (("photo", "photo", 9202, None), ("photo", "photo", ivan, "Канал"), ("voice", "voice", ivan, None), ("photo", "doc", ivan, None), ("other", "other", ivan, None),
+                                          ("photo", "video", ivan, None), ("doc", "doc", ivan, None)):
+        for n, kind, who, where in ((5, first, ivan, None), (6, second, sender, source)):
+            await message(pool, group, n, f"слово {n}", 3, sender_id=who, sender_name="Хтось", mentioned=True)
+            await pool.execute("UPDATE messages SET media_kind = $3, fwd_from = $4, date = (SELECT date FROM messages WHERE chat_id = $1 AND msg_id = 5) WHERE chat_id = $1 AND msg_id = $2",
+                               group, n, kind, where)
+        await reacted(group, 5, his)
+        album = (first, second) in (("photo", "video"), ("doc", "doc"))
+        assert await waits(group) == ["6"] * (not album), (first, second, sender, source)
+        await pool.execute("DELETE FROM messages WHERE chat_id = $1 AND msg_id > 4", group)
+    await pool.execute("UPDATE messages SET deleted = false WHERE chat_id = $1", group)
+    await message(pool, ivan, 4, "слово 4", 1, sender_id=ivan, sender_name="Іван")
+    await reacted(ivan, 3, his)
+    assert await waits(ivan) == ["4"], "written after it"
+    try:   # in a group from his other account too: there he is one of those who have reacted
+        await second_account(pool, True)
+        await reacted(group, 1, json.dumps([{**thumb, "count": 2, "by": [{"id": ivan, "name": "Іван"}, {"id": 222, "name": "Другий я"}]}]))
+        assert await waits(group) == ["2", "3"], await waits(group)
+        await second_account(pool, False)
+        assert await waits(group) == ["1", "2", "3"], "with one account it is a stranger"
+    finally:
+        await pool.execute("DELETE FROM messages WHERE chat_id = ANY($1::bigint[])", [ivan, group])
+        await pool.execute("DELETE FROM chats WHERE id = ANY($1::bigint[])", [ivan, group])
+
+
 async def people(pool) -> None:
     """set_person by id: the entry made earlier for the @username, and a username that passed to somebody else."""
     await pool.execute("TRUNCATE directory CASCADE")
@@ -2571,7 +2634,7 @@ async def ten_accounts(pool) -> None:
             assert [re.findall(r"-(\d+)-", s) for s in sections] == [[str(i)] * (2 if name == "search_saved" else 1) for i in range(1, 11)], text
 
 
-CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting,
+CHECKS = (tools_named, not_the_owner, namesakes, titles, one_line_each, besides_the_words, strangers_words, names_with_tags, who_agreed, hidden_all_the_same, found_by_links, english_words, far_cell, of_one_name, album, waiting, answered_by_reaction,
           people, groups_of_people, groups_changed, taken_back, settings_by_agent, forgotten, writing, scheduled, files_sent, broken_off, state_of_service, agreements, told_to_owner, copied_text, closed_chats, chosen_chats, live_topics, unread,
           closed_and_told, closed_file, chats_counted, many_rules, sql_answers, public_search, lost_session, long_id, ceilings, web, ten_accounts)
 
