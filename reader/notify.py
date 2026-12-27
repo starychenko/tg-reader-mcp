@@ -175,25 +175,43 @@ LINES = 15   # one short message, however many changes: a looping agent cannot f
 _ENTRY = "id, at, text, account_id, chat_id, kind, ref, was, became, sent_at, undone_at"
 
 
+async def _undone(pool: asyncpg.Pool, rows: list) -> tuple[dict, dict]:
+    """Of the entries of one notice, which undo what (id: the change), and which of these changes stand in it too (its id: the undoing's), to be one line."""
+    here, claims = {r["id"]: r for r in rows}, {r["id"]: n for r in rows if (n := journal.undoes(r["text"]))}
+    changes = {r["id"]: r for r in await pool.fetch(f"SELECT {_ENTRY} FROM audit WHERE id = ANY($1::bigint[])", list(claims.values()))}
+    changes |= {i: here[i] for i in changes if i in here}   # as they were when the rest was read: one may be undone at this moment
+    back = {i: changes[n] for i, n in claims.items() if n in changes and journal.is_undoing(here[i], changes[n])}
+    pairs = {}
+    for i, change in back.items():
+        if change["id"] in here and not here[i]["undone_at"]:   # which itself holds
+            pairs.setdefault(change["id"], i)
+    return back, pairs
+
+
+async def _only_counted(pool: asyncpg.Pool, changes: list) -> set[int]:
+    """The changes that stood below the last line of the notice he got them in."""
+    notices, counted = {}, set()
+    for r in await pool.fetch(f"SELECT {_ENTRY} FROM audit WHERE sent_at IN (SELECT sent_at FROM audit WHERE id = ANY($1::bigint[])) ORDER BY id", changes):
+        notices.setdefault(r["sent_at"], []).append(r)
+    for rows in notices.values():
+        if len(rows) > LINES:
+            _, pairs = await _undone(pool, rows)
+            counted |= {r["id"] for r in [r for r in rows if r["id"] not in pairs.values()][LINES:]}
+    return counted
+
+
 async def told_as(pool: asyncpg.Pool, rows: list) -> list[tuple[asyncpg.Record, str, int]]:
     """How the entries are told, with how many of them each line stands for. A change that was undone before he heard of it is one line, with all
     that its own would say; an undoing of what he knows of is its number and what it was. The entries themselves stay as they are."""
-    here, claims = {r["id"]: r for r in rows}, {r["id"]: n for r in rows if (n := journal.undoes(r["text"]))}
-    # before: how many stood in the same notice before it. The later ones may have been only counted there
-    changes = {r["id"]: r for r in await pool.fetch(f"SELECT {_ENTRY}, (SELECT count(*) FROM audit b WHERE b.sent_at = a.sent_at AND b.id < a.id) AS before "
-                                                    "FROM audit a WHERE id = ANY($1::bigint[])", list(claims.values()))}
-    changes |= {i: here[i] for i in changes if i in here}   # as they were when the rest was read: one may be undone at this moment
-    back = {i: changes[n] for i, n in claims.items() if n in changes and journal.is_undoing(here[i], changes[n])}
-    pairs = {}   # change: its undoing, which itself holds
-    for i, change in back.items():
-        if change["id"] in here and not here[i]["undone_at"]:
-            pairs.setdefault(change["id"], i)
+    here = {r["id"] for r in rows}
+    back, pairs = await _undone(pool, rows)
+    counted = await _only_counted(pool, [x["id"] for x in back.values() if x["sent_at"] and x["id"] not in here])
 
     def words(r) -> str:
         change = back.get(r["id"])
         if change is None or not change["sent_at"] and change["id"] not in here:
             return _short(r["text"], 200)
-        if change["sent_at"] and change["before"] >= LINES:
+        if change["id"] in counted:
             what = _short(change["text"], 200)
             return tr(f"undone #{change['id']}: {what}", f"скасовано #{change['id']}: {what}")
         # the words of a message are told with the change itself; of a long one the end says more than the middle: what was done, after the title

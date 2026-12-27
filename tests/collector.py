@@ -4890,6 +4890,11 @@ async def write_undone_told() -> None:
     await w.act({"action": "undo", "change": r["change"]})
     line, = await bot()
     assert line.startswith(f"""скасовано #{r['change']}: Telegram, "Олена Нова\""""), line
+    await called("Олена\nі Ко")   # one line all the same
+    r = await w.act({"action": "archive", "chat": OLENA})
+    await w.act({"action": "undo", "change": r["change"]})
+    line, = await bot()
+    assert line.startswith('зроблено і скасовано: Telegram, "Олена і Ко"'), line
     # a chat named so that what is done in it reads as an undoing: it is done, and he is told so
     await called("А: б")
     for told_first in (False, True):
@@ -4907,6 +4912,7 @@ async def write_undone_told() -> None:
         await called("А: б")
     # of a change that was only counted he has not been told: its undoing says it whole
     await called("Олена")
+    w.made[False].clear()
     for i in range(17):
         r = await w.act({"action": "send", "chat": OLENA, "text": f"слово номер {i}"})
     got = await bot()

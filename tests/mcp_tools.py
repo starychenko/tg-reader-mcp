@@ -1876,6 +1876,12 @@ async def undone_in_short(pool) -> None:
     await entry(like)
     await entry(f"скасовано зміну #{n}: довідник, 9301 оновлено: role=каса")
     assert await lines() == ["зроблено і скасовано: довідник, 9301 оновлено: role=каса", like]
+    # whoever has taken over the server of the tools writes what cannot be read: it stops nothing
+    for broken in ("{", "[" * 10 ** 5, "9" * 5000):
+        n = await entry(sent, True)
+        like = f'Telegram, "Олена": скасовано зміну #{n}: {sent}'
+        await entry(like, back=True, was=broken)
+        assert await lines() == [sent, like], broken[:9]
     # what an answer that did not come has made twice: one is folded, the other is told
     n = await entry("a", True)
     for _ in range(2):
@@ -1905,6 +1911,15 @@ async def undone_in_short(pool) -> None:
         await entry(f"скасовано зміну #{n}: зміна {i}")
     r = await from_bot(pool)
     assert len(r) == 16 and r[14].endswith("зроблено і скасовано: зміна 14") and r[15] == "... і ще 4 змін (таблиця audit)", r
+    # a change counted there he has not been told of: its undoing says more. A pair is one line, so many entries before a change do not mean that
+    for i in range(10):
+        n = await entry(f"зміна {i}", True)
+        await entry(f"скасовано зміну #{n}: зміна {i}")
+    many = {n: await entry(f"зміна {n} " + "довга " * 30, True) for n in range(11, 18)}
+    assert len(await from_bot(pool)) == 16
+    for i, n in many.items():
+        await entry(f"скасовано зміну #{n}: зміна {i} " + "довга " * 30)
+    assert [("…" in x[:-1], len(x) > 150) for x in await lines()] == [(True, False)] * 5 + [(False, True)] * 2
     # in the other language, from before it was changed
     n = await entry("a rule", True)
     await entry(f"undone the change #{n}: a rule")

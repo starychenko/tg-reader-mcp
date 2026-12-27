@@ -733,6 +733,7 @@ class Writer:
     async def title(self, chat: int) -> str:
         """With the account, when the owner has several."""
         name, of = tr("Saved Messages", "Збережене") if chat == self.me_id else await self._name(chat), await self._account()
+        name = " ".join(name.split())   # an entry has its words on lines of their own: _quoted()
         return f'"{name}"' + (tr(f' (account "{of}")', f' (акаунт "{of}")') if of else "")
 
     async def record(self, ref: dict, was, became, text: str, owner: bool = False, about: int | None = None) -> int:

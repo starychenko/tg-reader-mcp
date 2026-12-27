@@ -217,7 +217,10 @@ def is_undoing(r, change) -> bool:
         return False
     if not m[1]:   # what was there is gone, and nothing is put back
         return r["kind"] is None
-    return r["kind"] == "telegram" and r["ref"] == change["ref"] and _bare(r["became"]) == _bare(change["was"])
+    try:
+        return r["kind"] == "telegram" and r["ref"] == change["ref"] and _bare(r["became"]) == _bare(change["was"])
+    except (ValueError, RecursionError):   # not ours: an entry nobody can read must not stop the notices
+        return False
 
 
 def _bare(state: str | None):
