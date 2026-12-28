@@ -57,6 +57,20 @@ Ideas for recognition, nothing decided or begun:
 - [ ] Ordinary videos: they are not even downloaded now. To decide: only when the agent or the owner asks, or all of them up to some length; whether to send
       only the sound; what to do with music and videos without speech; a separate limit.
 
+Ideas for the page "Agent" and the bot, nothing decided or begun:
+
+- [ ] The page "Agent": requests and the journal apart, not one under the other. What waits for an answer comes first and is counted in the menu; what has
+      been answered and the journal are history. One sending is now told twice, as a request and as a change: tell it once, with a link between the two.
+- [ ] History by pages, with a search and filters (account, chat, kind, who, dates). Now "Show more" ends at 200 changes and at 100 requests of the last 30
+      days, and what is older cannot be seen in the panel at all.
+- [ ] Shorter rows in both: what was done and where, the rest when opened. The name of the account only when there is something to tell apart, once and not twice.
+- [ ] Notices of the bot that can be read at a glance: grouped by chat, without the account and the chat repeated in every line, with a link to the change in
+      the panel. To decide: what is worth a message at once, what can wait for one summary, and what only the journal needs.
+- [ ] Buttons under a request without editing `.env`. They are off until `BOT_BUTTONS=1`, because a bot that another program listens to would lose messages.
+      The panel should say so, check whether the bot is free and turn them on.
+- [ ] The bot set up in the panel: its token, a check that it works, to whom it writes, the buttons. The token would then lie in the database, so it is to
+      be sealed like the Telegram sessions, and `notifier` must start without a bot.
+
 ## Several users and accounts
 
 The aim is for several people to use one server without seeing anything of each other's. Every stage ends with a working system.
