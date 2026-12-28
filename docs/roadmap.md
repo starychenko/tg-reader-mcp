@@ -45,6 +45,18 @@ Not checked:
 - [ ] Confirming in the window of a real AI client (light edition): checked only at the level of the MCP protocol.
 - [ ] Voice messages in the light edition on the real Telegram, with Premium and without it, and with a real key of one of the services.
 
+Ideas for recognition, nothing decided or begun:
+
+- [ ] Voice messages by Telegram Premium on the server too, for those who do not want a key of another service: one more choice in the panel. Only the
+      light edition has it now. `recognizer` has no Telegram session and should not get one, so `collector` would have to ask Telegram, for the account that
+      has the chat. First compare the quality with ElevenLabs on the same messages.
+- [ ] ElevenLabs without filler words and false starts: `no_verbatim`.
+- [ ] Mixed languages in one message, for Scribe v3: a main language and `secondary_language_codes`.
+- [ ] A dictionary of names and terms, edited in the panel: `keyterms`. It costs extra, and the words go to ElevenLabs.
+- [ ] Audio sent as a file (`.mp3`, `.m4a`): it is stored as a document but not recognized. Its length has to be read from more formats, for the monthly limit.
+- [ ] Ordinary videos: they are not even downloaded now. To decide: only when the agent or the owner asks, or all of them up to some length; whether to send
+      only the sound; what to do with music and videos without speech; a separate limit.
+
 ## Several users and accounts
 
 The aim is for several people to use one server without seeing anything of each other's. Every stage ends with a working system.
